@@ -1,0 +1,209 @@
+#include "PCH.h"
+
+#include "Assets/BsaIndex.h"
+#include "Assets/EffectLibrary.h"
+#include "Assets/MeshVariantResolver.h"
+#include "BOS/BOSConfigParser.h"
+#include "BOS/BOSRuntimeTracker.h"
+#include "MO2/ModIndex.h"
+#include "Preview/PreviewSession.h"
+#include "Runtime/BookmarkManager.h"
+#include "Runtime/EffectShaderEngine.h"
+#include "Runtime/EnbLightEngine.h"
+#include "Runtime/MaterialOverrideEngine.h"
+#include "Runtime/ModelSwapEngine.h"
+#include "Runtime/SoundAttachEngine.h"
+#include "Runtime/TransformOverrideEngine.h"
+#include "Runtime/VfxAttachEngine.h"
+#include "UI/HotkeyManager.h"
+#include "UI/OverlayRenderer.h"
+#include "Utils/FormUtils.h"
+
+#include <cstdlib>
+
+namespace
+{
+	void InitializeLog()
+	{
+		try {
+			auto path = logger::log_directory();
+			if (!path) {
+				return;
+			}
+
+			*path /= "Krypton.log"sv;
+			auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(Krypton::FormUtils::PathToUtf8(*path), true);
+			auto log = std::make_shared<spdlog::logger>("global log"s, std::move(sink));
+
+			log->set_level(spdlog::level::info);
+			log->flush_on(spdlog::level::info);
+
+			spdlog::set_default_logger(std::move(log));
+			spdlog::set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%l] [%t] %v"s);
+		} catch (...) {
+		}
+	}
+
+	void OnRevert(SKSE::SerializationInterface*)
+	{
+		Krypton::Preview::PreviewSession::GetSingleton()->OnGameRevertOrLoad();
+	}
+
+	void OnSave(SKSE::SerializationInterface*)
+	{
+		Krypton::Preview::PreviewSession::GetSingleton()->OnGameSave();
+	}
+
+	void MessageHandler(SKSE::MessagingInterface::Message* a_msg)
+	{
+		if (!a_msg) {
+			return;
+		}
+
+		try {
+			switch (a_msg->type) {
+			case SKSE::MessagingInterface::kPostLoad:
+				logger::info("[Lifecycle] kPostLoad received (BOS hooks install in this phase).");
+				break;
+
+			case SKSE::MessagingInterface::kPostPostLoad:
+				logger::info("[Lifecycle] kPostPostLoad received — installing outer BOS runtime tracker & input hooks...");
+				Krypton::BOS::BOSRuntimeTracker::GetSingleton()->InstallHooks();
+				Krypton::Runtime::ModelSwapEngine::GetSingleton()->InstallHooks();
+				Krypton::UI::HotkeyManager::GetSingleton()->Install();
+				break;
+
+			case SKSE::MessagingInterface::kDataLoaded:
+				// Every other plugin has installed its hooks by now, so this is the
+				// moment to check nobody overwrote our vtable slot.
+				Krypton::Runtime::ModelSwapEngine::GetSingleton()->VerifyHooks();
+				logger::info("[Lifecycle] kDataLoaded received — scanning *_SWAP.ini & installing D3D11 overlay...");
+				Krypton::BOS::BOSRuntimeTracker::GetSingleton()->LogSummary();
+				logger::info("[Lifecycle] Step 1/4: Loading BOS *_SWAP.ini configs...");
+				Krypton::BOS::BOSConfigParser::GetSingleton()->LoadAll("Data");
+				logger::info("[Lifecycle] Step 2/4: Resolving the MO2 build layout (mod overwrite order & BSAs)...");
+				Krypton::MO2::ModIndex::GetSingleton()->Initialize();
+				Krypton::Assets::MeshVariantResolver::CleanupPreviewFiles();
+				logger::info("[Lifecycle] Step 3/6: Loading saved asset (mesh) overrides...");
+				Krypton::Runtime::ModelSwapEngine::GetSingleton()->LoadPatchFile();
+				logger::info("[Lifecycle] Step 4/6: Initializing Object FX & Effect Library...");
+				Krypton::Assets::EffectLibrary::GetSingleton()->Initialize();
+				Krypton::Runtime::EnbLightEngine::GetSingleton()->Initialize();
+				Krypton::Runtime::VfxAttachEngine::GetSingleton()->Initialize();
+				Krypton::Runtime::MaterialOverrideEngine::GetSingleton()->Initialize();
+				Krypton::Runtime::EffectShaderEngine::GetSingleton()->Initialize();
+				Krypton::Runtime::SoundAttachEngine::GetSingleton()->Initialize();
+				Krypton::Runtime::TransformOverrideEngine::GetSingleton()->Initialize();
+				Krypton::Runtime::BookmarkManager::GetSingleton()->Initialize();
+				logger::info("[Lifecycle] Step 5/6: Installing D3D11 Present overlay...");
+				Krypton::UI::OverlayRenderer::GetSingleton()->Install();
+				logger::info("[Lifecycle] Companion DLLs (kDataLoaded): po3_BaseObjectSwapper={}, po3_Tweaks={}",
+					::GetModuleHandleW(L"po3_BaseObjectSwapper.dll") != nullptr,
+					::GetModuleHandleW(L"po3_Tweaks.dll") != nullptr);
+
+				if (auto* console = RE::ConsoleLog::GetSingleton(); console) {
+					const auto toggleName = Krypton::UI::HotkeyManager::GetSingleton()->GetToggleKeyName();
+					console->Print(std::format("[Krypton] Runtime Editor v1.8.2 ready — press {} to toggle panel and pick objects with mouse",
+						toggleName).c_str());
+					const auto* index = Krypton::MO2::ModIndex::GetSingleton();
+					const auto* bsa = Krypton::Assets::BsaIndex::GetSingleton();
+					console->Print(std::format("[Krypton] MO2: {} mods | BSAs: {} ({} NIFs) | Lights:{} VFX:{} Mat:{} Shaders:{} Sounds:{} Trans:{}",
+						index->GetModCount(),
+						bsa->GetArchiveCount(),
+						bsa->GetIndexedNifCount(),
+						Krypton::Runtime::EnbLightEngine::GetSingleton()->GetPersistentCount(),
+						Krypton::Runtime::VfxAttachEngine::GetSingleton()->GetPersistentCount(),
+						Krypton::Runtime::MaterialOverrideEngine::GetSingleton()->GetPersistentCount(),
+						Krypton::Runtime::EffectShaderEngine::GetSingleton()->GetPersistentCount(),
+						Krypton::Runtime::SoundAttachEngine::GetSingleton()->GetPersistentCount(),
+						Krypton::Runtime::TransformOverrideEngine::GetSingleton()->GetPersistentCount())
+									   .c_str());
+				}
+				logger::info("[Lifecycle] Krypton initialization complete (INI files={}, Rules={}, BOSHook={}, ModelHook={}, "
+							 "MeshOverrides={}, Lights={}, VFX={}, Materials={}, Shaders={}, Sounds={}, Transforms={}, MO2Mods={}, BSAs={}, BsaNIFs={}, InputHook={}, D3D11Hook={}).",
+					Krypton::BOS::BOSConfigParser::GetSingleton()->GetIniCount(),
+					Krypton::BOS::BOSConfigParser::GetSingleton()->GetRuleCount(),
+					Krypton::BOS::BOSRuntimeTracker::GetSingleton()->AreHooksInstalled(),
+					Krypton::Runtime::ModelSwapEngine::GetSingleton()->AreHooksInstalled(),
+					Krypton::Runtime::ModelSwapEngine::GetSingleton()->GetPersistentCount(),
+					Krypton::Runtime::EnbLightEngine::GetSingleton()->GetPersistentCount(),
+					Krypton::Runtime::VfxAttachEngine::GetSingleton()->GetPersistentCount(),
+					Krypton::Runtime::MaterialOverrideEngine::GetSingleton()->GetPersistentCount(),
+					Krypton::Runtime::EffectShaderEngine::GetSingleton()->GetPersistentCount(),
+					Krypton::Runtime::SoundAttachEngine::GetSingleton()->GetPersistentCount(),
+					Krypton::Runtime::TransformOverrideEngine::GetSingleton()->GetPersistentCount(),
+					Krypton::MO2::ModIndex::GetSingleton()->GetModCount(),
+					Krypton::Assets::BsaIndex::GetSingleton()->GetArchiveCount(),
+					Krypton::Assets::BsaIndex::GetSingleton()->GetIndexedNifCount(),
+					Krypton::UI::HotkeyManager::GetSingleton()->IsInstalled(),
+					Krypton::UI::OverlayRenderer::GetSingleton()->IsInstalled());
+				break;
+
+			case SKSE::MessagingInterface::kPreLoadGame:
+			case SKSE::MessagingInterface::kNewGame:
+				logger::info("[Lifecycle] Game load/new game started — clearing active preview session.");
+				Krypton::Preview::PreviewSession::GetSingleton()->OnGameRevertOrLoad();
+				break;
+
+			case SKSE::MessagingInterface::kPostLoadGame:
+				logger::info("[Lifecycle] kPostLoadGame received.");
+				Krypton::BOS::BOSRuntimeTracker::GetSingleton()->LogSummary();
+				SKSE::GetTaskInterface()->AddTask([]() {
+					Krypton::Runtime::TransformOverrideEngine::GetSingleton()->RefreshAllLoaded();
+					Krypton::Runtime::MaterialOverrideEngine::GetSingleton()->RefreshAllLoaded();
+					Krypton::Runtime::EnbLightEngine::GetSingleton()->RefreshAllLoaded();
+					Krypton::Runtime::VfxAttachEngine::GetSingleton()->RefreshAllLoaded();
+					Krypton::Runtime::EffectShaderEngine::GetSingleton()->RefreshAllLoaded();
+					Krypton::Runtime::SoundAttachEngine::GetSingleton()->RefreshAllLoaded();
+				});
+				break;
+
+			default:
+				break;
+			}
+		} catch (const std::exception& e) {
+			logger::error("[Lifecycle] Exception in MessageHandler (type={}): {}", a_msg->type, e.what());
+		} catch (...) {
+			logger::error("[Lifecycle] Unknown exception in MessageHandler (type={})", a_msg->type);
+		}
+	}
+}
+
+SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
+{
+	InitializeLog();
+
+	const auto runtimeVer = a_skse ? a_skse->RuntimeVersion() : REL::Version{};
+	const auto skseVer = a_skse ? a_skse->SKSEVersion() : 0;
+
+	logger::info("============================================================");
+	logger::info("Krypton — Runtime Editor v1.8.2 starting...");
+	logger::info("Skyrim Runtime: {} | SKSE Version: 0x{:08X}", runtimeVer.string(), skseVer);
+	logger::info("Companion DLLs: po3_BaseObjectSwapper={}, po3_Tweaks={}",
+		::GetModuleHandleW(L"po3_BaseObjectSwapper.dll") != nullptr,
+		::GetModuleHandleW(L"po3_Tweaks.dll") != nullptr);
+	logger::info("============================================================");
+
+	std::atexit([]() {
+		Krypton::Assets::MeshVariantResolver::CleanupPreviewFiles();
+	});
+
+	SKSE::Init(a_skse);
+	SKSE::AllocTrampoline(256);  // ProcessInputQueue + Renderer::End call hooks
+
+	if (const auto* ser = SKSE::GetSerializationInterface(); ser) {
+		ser->SetUniqueID('KRYP');
+		ser->SetRevertCallback(OnRevert);
+		ser->SetSaveCallback(OnSave);
+		logger::info("[Lifecycle] Registered SKSE serialization callbacks (UID='KRYP').");
+	}
+
+	const auto* messaging = SKSE::GetMessagingInterface();
+	if (!messaging || !messaging->RegisterListener(MessageHandler)) {
+		logger::error("[Lifecycle] Failed to register SKSE messaging listener.");
+		return false;
+	}
+
+	logger::info("[Lifecycle] Krypton registered successfully.");
+	return true;
+}

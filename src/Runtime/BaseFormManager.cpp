@@ -1,0 +1,73 @@
+#include "Runtime/BaseFormManager.h"
+#include "Runtime/ObjectTransformManager.h"
+#include "Runtime/Reference3DRefresher.h"
+#include "Utils/FormUtils.h"
+
+namespace Krypton::Runtime
+{
+	void BaseFormManager::ApplyBaseFormAsync(
+		RE::ObjectRefHandle a_handle,
+		RE::FormID          a_newBaseID,
+		CompletionFn        a_onComplete)
+	{
+		auto* taskIfc = SKSE::GetTaskInterface();
+		if (!taskIfc) {
+			if (a_onComplete) {
+				a_onComplete(false, "SKSE TaskInterface unavailable");
+			}
+			return;
+		}
+
+		taskIfc->AddTask([a_handle, a_newBaseID, a_onComplete]() {
+			auto refPtr = a_handle.get();
+			auto* ref = refPtr.get();
+			if (!ref) {
+				logger::warn("[BaseFormManager] Ref handle became invalid before swap.");
+				if (a_onComplete) {
+					a_onComplete(false, "Target reference no longer valid");
+				}
+				return;
+			}
+
+			if (ref->As<RE::Actor>() || ref->IsPlayerRef()) {
+				logger::warn("[BaseFormManager] Blocked actor swap for Ref {}", FormUtils::FormatHexFormID(ref->GetFormID()));
+				if (a_onComplete) {
+					a_onComplete(false, "Actor references cannot be swapped");
+				}
+				return;
+			}
+
+			auto* newBase = RE::TESForm::LookupByID<RE::TESBoundObject>(a_newBaseID);
+			if (!newBase || !newBase->IsBoundObject()) {
+				logger::error("[BaseFormManager] Invalid target base form {}", FormUtils::FormatHexFormID(a_newBaseID));
+				if (a_onComplete) {
+					a_onComplete(false, "Target base form invalid or not BoundObject");
+				}
+				return;
+			}
+
+			const auto prevBaseID = ref->GetBaseObject() ? ref->GetBaseObject()->GetFormID() : 0;
+			const auto refID = ref->GetFormID();
+
+			ref->SetObjectReference(newBase);
+
+			logger::info("[BaseFormManager] Ref {}: base {} -> {}, queueing 3D rebuild.",
+				FormUtils::FormatHexFormID(refID),
+				FormUtils::FormatHexFormID(prevBaseID),
+				FormUtils::FormatHexFormID(a_newBaseID));
+
+			Reference3DRefresher::GetSingleton()->Request(a_handle, "base form swap",
+				[refID, a_newBaseID, a_onComplete](bool a_ok, const std::string& a_msg) {
+					if (!a_ok) {
+						logger::warn("[BaseFormManager] Ref {} -> {}: 3D rebuild said '{}'.",
+							FormUtils::FormatHexFormID(refID),
+							FormUtils::FormatHexFormID(a_newBaseID),
+							a_msg);
+					}
+					if (a_onComplete) {
+						a_onComplete(a_ok, a_msg);
+					}
+				});
+		});
+	}
+}

@@ -1,0 +1,527 @@
+#include "UI/OverlayRenderer.h"
+#include "Preview/PreviewSession.h"
+#include "Runtime/EffectShaderEngine.h"
+#include "Runtime/EnbLightEngine.h"
+#include "Runtime/Reference3DRefresher.h"
+#include "Runtime/SoundAttachEngine.h"
+#include "Runtime/VfxAttachEngine.h"
+#include "UI/InspectorUI.h"
+#include "UI/Theme.h"
+#include "UI/TransformGizmo.h"
+#include "Utils/FormUtils.h"
+
+extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
+
+namespace Krypton::UI
+{
+	namespace
+	{
+		void DrawTargetHighlight(const Preview::SessionSnapshot& a_snap, float a_viewW, float a_viewH)
+		{
+			if (!a_snap.active || !a_snap.hasTargetWorldPos || a_viewW <= 1.0f || a_viewH <= 1.0f) {
+				return;
+			}
+
+			auto* cam = RE::Main::WorldRootCamera();
+			if (!cam) {
+				return;
+			}
+
+			float sx = 0.0f;
+			float sy = 0.0f;
+			float sz = 0.0f;
+			if (!RE::NiCamera::WorldPtToScreenPt3(cam->GetRuntimeData().worldToCam, cam->GetRuntimeData2().port,
+					a_snap.targetWorldPos, sx, sy, sz, 1e-5f)) {
+				return;
+			}
+			if (sz <= 0.0f || sx < -0.05f || sx > 1.05f || sy < -0.05f || sy > 1.05f) {
+				return;
+			}
+
+			const float px = sx * a_viewW;
+			const float py = (1.0f - sy) * a_viewH;
+
+			const bool dirty = a_snap.isDirty || a_snap.meshDirty;
+			const ImU32 ringCol = dirty ? Theme::kTargetWarnCol32 :
+										  (a_snap.report.isBosSwapped ? Theme::kTargetGoodCol32 : Theme::kTargetRingCol32);
+
+			ImDrawList* bg = ImGui::GetBackgroundDrawList();
+			bg->AddCircle(ImVec2(px, py), 14.0f, IM_COL32(0, 0, 0, 185), 24, 3.5f);
+			bg->AddCircle(ImVec2(px, py), 14.0f, ringCol, 24, 2.0f);
+			bg->AddCircleFilled(ImVec2(px, py), 3.0f, ringCol, 12);
+
+			const auto& baseName = a_snap.report.objectDisplayName;
+			std::string tag = a_snap.rayHitCount > 1 ?
+								  std::format("{} [{}/{}]", baseName, a_snap.rayHitIndex + 1, a_snap.rayHitCount) :
+								  baseName;
+			if (!tag.empty()) {
+				const ImVec2 textSize = ImGui::CalcTextSize(tag.c_str());
+				const ImVec2 boxMin(px - textSize.x * 0.5f - 7.0f, py - 24.0f - textSize.y - 6.0f);
+				const ImVec2 boxMax(px + textSize.x * 0.5f + 7.0f, py - 20.0f);
+				bg->AddRectFilled(boxMin, boxMax, IM_COL32(17, 18, 20, 225), 5.0f);
+				bg->AddRect(boxMin, boxMax, ringCol, 5.0f, 0, 1.2f);
+				bg->AddText(ImVec2(boxMin.x + 7.0f, boxMin.y + 3.0f), ringCol, tag.c_str());
+			}
+		}
+	}
+
+	OverlayRenderer* OverlayRenderer::GetSingleton()
+	{
+		static OverlayRenderer instance;
+		return &instance;
+	}
+
+	OverlayRenderer::ScopedContext::ScopedContext(ImGuiContext* a_ours)
+	{
+		if (!a_ours) {
+			return;
+		}
+		previous_ = ImGui::GetCurrentContext();
+		if (previous_ != a_ours) {
+			ImGui::SetCurrentContext(a_ours);
+			switched_ = true;
+		}
+	}
+
+	OverlayRenderer::ScopedContext::~ScopedContext()
+	{
+		if (switched_) {
+			ImGui::SetCurrentContext(previous_);
+		}
+	}
+
+	void OverlayRenderer::Install()
+	{
+		if (hookInstalled_) {
+			return;
+		}
+
+		try {
+			REL::Relocation<std::uintptr_t> target{ RELOCATION_ID(75461, 77246), 0x9 };
+			EndFrameHook::orig = SKSE::GetTrampoline().write_call<5>(target.address(), EndFrameHook::thunk);
+			hookInstalled_ = true;
+
+			logger::info("[OverlayRenderer] Hooked BSGraphics::Renderer::End+0x9 (call at 0x{:X}).", target.address());
+		} catch (const std::exception& e) {
+			logger::error("[OverlayRenderer] Install exception: {}", e.what());
+		} catch (...) {
+			logger::error("[OverlayRenderer] Install unknown exception");
+		}
+	}
+
+	void OverlayRenderer::SetVisible(bool a_visible)
+	{
+		const bool was = visible_.exchange(a_visible);
+		pendingWheel_.store(0.0f);
+		if (a_visible && !was) {
+			diagRequested_.store(true);
+		} else if (!a_visible) {
+			TransformGizmo::GetSingleton()->ResetDrag();
+		}
+	}
+
+	void OverlayRenderer::AddMouseWheel(float a_delta)
+	{
+		float expected = pendingWheel_.load(std::memory_order_relaxed);
+		while (!pendingWheel_.compare_exchange_weak(expected, expected + a_delta, std::memory_order_relaxed)) {
+		}
+	}
+
+	void OverlayRenderer::LockGameControls(bool a_lock)
+	{
+		auto* cm = RE::ControlMap::GetSingleton();
+		if (!cm) {
+			return;
+		}
+
+		using UEFlag = RE::UserEvents::USER_EVENT_FLAG;
+		constexpr std::uint32_t kBlockMask =
+			static_cast<std::uint32_t>(UEFlag::kMovement) |
+			static_cast<std::uint32_t>(UEFlag::kLooking) |
+			static_cast<std::uint32_t>(UEFlag::kActivate) |
+			static_cast<std::uint32_t>(UEFlag::kMenu) |
+			static_cast<std::uint32_t>(UEFlag::kConsole) |
+			static_cast<std::uint32_t>(UEFlag::kPOVSwitch) |
+			static_cast<std::uint32_t>(UEFlag::kFighting) |
+			static_cast<std::uint32_t>(UEFlag::kSneaking) |
+			static_cast<std::uint32_t>(UEFlag::kMainFour) |
+			static_cast<std::uint32_t>(UEFlag::kWheelZoom) |
+			static_cast<std::uint32_t>(UEFlag::kJumping);
+
+		if (a_lock) {
+			const auto enabled = cm->enabledControls.underlying();
+			const auto toDisable = enabled & kBlockMask;
+			if (toDisable != 0) {
+				cm->ToggleControls(static_cast<UEFlag>(toDisable), false);
+				disabledControlFlags_ |= toDisable;
+			}
+		} else {
+			if (disabledControlFlags_ != 0) {
+				cm->ToggleControls(static_cast<UEFlag>(disabledControlFlags_), true);
+				disabledControlFlags_ = 0;
+			}
+		}
+	}
+
+	void OverlayRenderer::ResetGameControlsOnLoad()
+	{
+		visible_.store(false);
+		pendingWheel_.store(0.0f);
+		disabledControlFlags_ = 0;
+		TransformGizmo::GetSingleton()->ResetDrag();
+	}
+
+	void OverlayRenderer::LogDiagnostics(const char* a_stage)
+	{
+		const ImGuiIO& io = ImGui::GetIO();
+		logger::info("[OverlayRenderer] DIAG ({}): frames={}, renders={}, visible={}, "
+					 "displaySize={}x{}, target={}x{}, fallbackRTV={}, lastVtx={}, fonts={}",
+			a_stage,
+			frameCount_.load(),
+			renderCount_.load(),
+			visible_.load(),
+			io.DisplaySize.x, io.DisplaySize.y,
+			targetWidth_, targetHeight_,
+			usedFallbackRTV_,
+			lastVtxCount_,
+			io.Fonts && io.Fonts->IsBuilt());
+	}
+
+	bool OverlayRenderer::InitImGui()
+	{
+		if (imguiInitialized_) {
+			return true;
+		}
+
+		auto* data = RE::BSGraphics::Renderer::GetRendererData();
+		if (!data) {
+			return false;
+		}
+
+		device_ = reinterpret_cast<ID3D11Device*>(data->forwarder);
+		context_ = reinterpret_cast<ID3D11DeviceContext*>(data->context);
+		hwnd_ = reinterpret_cast<HWND>(data->renderWindows[0].hWnd);
+
+		if (!device_ || !context_ || !hwnd_) {
+			logger::error("[OverlayRenderer] RendererData incomplete (device={}, context={}, hwnd={}).",
+				device_ != nullptr, context_ != nullptr, hwnd_ != nullptr);
+			return false;
+		}
+
+		IMGUI_CHECKVERSION();
+		imguiContext_ = ImGui::CreateContext();
+
+		ScopedContext ctx(imguiContext_);
+
+		ImGuiIO& io = ImGui::GetIO();
+		static std::string s_uiIniPath;
+		{
+			const auto uiIniFs = std::filesystem::path{ "Data" } / "SKSE" / "Plugins" / "Krypton" / "Krypton_UI.ini";
+			std::error_code dirEc;
+			if (uiIniFs.has_parent_path()) {
+				std::filesystem::create_directories(uiIniFs.parent_path(), dirEc);
+			}
+			s_uiIniPath = FormUtils::PathToUtf8(uiIniFs);
+			io.IniFilename = s_uiIniPath.c_str();
+			if (std::filesystem::exists(uiIniFs, dirEc)) {
+				ImGui::LoadIniSettingsFromDisk(io.IniFilename);
+			}
+		}
+		io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+
+		constexpr const char* fontPath = "C:\\Windows\\Fonts\\segoeui.ttf";
+		std::error_code       ec;
+		if (std::filesystem::exists(fontPath, ec)) {
+			io.Fonts->AddFontFromFileTTF(fontPath, 18.0f, nullptr, io.Fonts->GetGlyphRangesCyrillic());
+		} else {
+			io.Fonts->AddFontDefault();
+		}
+
+		Theme::ApplyKryptonStyle(ImGui::GetStyle());
+
+		if (!ImGui_ImplWin32_Init(hwnd_) || !ImGui_ImplDX11_Init(device_, context_)) {
+			logger::error("[OverlayRenderer] ImGui backend initialisation failed.");
+			return false;
+		}
+
+		if (!origWndProc_) {
+			origWndProc_ = reinterpret_cast<WNDPROC>(
+				::SetWindowLongPtrW(hwnd_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(WndProcHook)));
+		}
+
+		imguiInitialized_ = true;
+		logger::info("[OverlayRenderer] ImGui initialized from RendererData (HWND=0x{:X}, device=0x{:X}, window={}x{}).",
+			reinterpret_cast<std::uintptr_t>(hwnd_),
+			reinterpret_cast<std::uintptr_t>(device_),
+			data->renderWindows[0].windowWidth,
+			data->renderWindows[0].windowHeight);
+		return true;
+	}
+
+	void OverlayRenderer::RenderFrame()
+	{
+		if (!imguiInitialized_ || !context_) {
+			return;
+		}
+
+		ID3D11RenderTargetView* boundRTV = nullptr;
+		ID3D11DepthStencilView* boundDSV = nullptr;
+		context_->OMGetRenderTargets(1, &boundRTV, &boundDSV);
+
+		usedFallbackRTV_ = false;
+		ID3D11RenderTargetView* fallbackRTV = nullptr;
+		if (!boundRTV) {
+			if (auto* data = RE::BSGraphics::Renderer::GetRendererData(); data) {
+				fallbackRTV = reinterpret_cast<ID3D11RenderTargetView*>(data->renderWindows[0].renderView);
+			}
+			if (!fallbackRTV) {
+				if (boundDSV) {
+					boundDSV->Release();
+				}
+				return;
+			}
+			usedFallbackRTV_ = true;
+			context_->OMSetRenderTargets(1, &fallbackRTV, nullptr);
+		}
+
+		UINT width = 0;
+		UINT height = 0;
+		if (ID3D11Resource* resource = nullptr; true) {
+			auto* rtvForSize = boundRTV ? boundRTV : fallbackRTV;
+			rtvForSize->GetResource(&resource);
+			if (resource) {
+				ID3D11Texture2D* texture = nullptr;
+				if (SUCCEEDED(resource->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&texture))) && texture) {
+					D3D11_TEXTURE2D_DESC desc{};
+					texture->GetDesc(&desc);
+					width = desc.Width;
+					height = desc.Height;
+					texture->Release();
+				}
+				resource->Release();
+			}
+		}
+		if (width == 0 || height == 0) {
+			if (auto* data = RE::BSGraphics::Renderer::GetRendererData(); data) {
+				width = static_cast<UINT>(data->renderWindows[0].windowWidth);
+				height = static_cast<UINT>(data->renderWindows[0].windowHeight);
+			}
+		}
+		if (width == 0 || height == 0) {
+			if (boundRTV) {
+				boundRTV->Release();
+			}
+			if (boundDSV) {
+				boundDSV->Release();
+			}
+			return;
+		}
+		targetWidth_ = width;
+		targetHeight_ = height;
+
+		{
+			ScopedContext ctx(imguiContext_);
+
+			ImGuiIO&   io = ImGui::GetIO();
+			const bool visible = visible_.load();
+			const bool hasFocus = (::GetForegroundWindow() == hwnd_);
+			io.MouseDrawCursor = visible;
+
+			ImGui_ImplDX11_NewFrame();
+			ImGui_ImplWin32_NewFrame();
+			io.DisplaySize = ImVec2(static_cast<float>(width), static_cast<float>(height));
+
+			if (visible && hasFocus) {
+				POINT cursor{};
+				RECT  client{};
+				if (::GetCursorPos(&cursor) && ::ScreenToClient(hwnd_, &cursor) && ::GetClientRect(hwnd_, &client)) {
+					const float clientW = static_cast<float>(client.right - client.left);
+					const float clientH = static_cast<float>(client.bottom - client.top);
+					if (clientW > 0.0f && clientH > 0.0f) {
+						const float scaleX = static_cast<float>(width) / clientW;
+						const float scaleY = static_cast<float>(height) / clientH;
+						io.AddMousePosEvent(static_cast<float>(cursor.x) * scaleX,
+							static_cast<float>(cursor.y) * scaleY);
+					}
+				}
+				io.AddMouseButtonEvent(0, (::GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0);
+				io.AddMouseButtonEvent(1, (::GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0);
+				io.AddMouseButtonEvent(2, (::GetAsyncKeyState(VK_MBUTTON) & 0x8000) != 0);
+
+				const float wheel = pendingWheel_.exchange(0.0f);
+				if (wheel != 0.0f) {
+					io.AddMouseWheelEvent(0.0f, wheel);
+				}
+			} else {
+				pendingWheel_.store(0.0f);
+				io.AddMouseButtonEvent(0, false);
+				io.AddMouseButtonEvent(1, false);
+				io.AddMouseButtonEvent(2, false);
+			}
+
+			ImGui::NewFrame();
+
+			const auto snap = Preview::PreviewSession::GetSingleton()->GetSnapshot();
+			DrawTargetHighlight(snap, io.DisplaySize.x, io.DisplaySize.y);
+
+			InspectorUI::Render();
+
+			const bool canInteractScene =
+				visible && hasFocus &&
+				!io.WantCaptureMouse &&
+				!ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) &&
+				!ImGui::IsAnyItemHovered() &&
+				!ImGui::IsAnyItemActive();
+
+			const bool gizmoCaptured = TransformGizmo::GetSingleton()->RenderAndHandleInput(
+				snap, io.DisplaySize.x, io.DisplaySize.y, canInteractScene);
+
+			// Clicking anywhere in the 3D scene outside the panel and gizmo inspects the object under the cursor.
+			if (canInteractScene && !gizmoCaptured) {
+				if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+					const float mx = io.MousePos.x;
+					const float my = io.MousePos.y;
+					const float vw = io.DisplaySize.x;
+					const float vh = io.DisplaySize.y;
+					if (mx >= 0.0f && my >= 0.0f && mx <= vw && my <= vh) {
+						SKSE::GetTaskInterface()->AddTask([mx, my, vw, vh]() {
+							Preview::PreviewSession::GetSingleton()->InspectAtScreenPoint(mx, my, vw, vh);
+						});
+					}
+				}
+				if (io.MouseWheel != 0.0f) {
+					const int step = io.MouseWheel > 0.0f ? -1 : 1;
+					SKSE::GetTaskInterface()->AddTask([step]() {
+						Preview::PreviewSession::GetSingleton()->CycleRayHit(step);
+					});
+				}
+			}
+
+			ImGui::Render();
+
+			if (io.WantSaveIniSettings && io.IniFilename) {
+				ImGui::SaveIniSettingsToDisk(io.IniFilename);
+				io.WantSaveIniSettings = false;
+			}
+
+			const auto* drawData = ImGui::GetDrawData();
+			lastVtxCount_ = drawData ? drawData->TotalVtxCount : -1;
+			if (drawData) {
+				ImGui_ImplDX11_RenderDrawData(const_cast<ImDrawData*>(drawData));
+			}
+
+			const auto frame = renderCount_.fetch_add(1) + 1;
+			if (frame == 1 || diagRequested_.exchange(false)) {
+				lastDiagFrame_ = frame;
+				LogDiagnostics("RenderFrame");
+			}
+		}
+
+		if (boundRTV) {
+			context_->OMSetRenderTargets(1, &boundRTV, boundDSV);
+			boundRTV->Release();
+		} else if (usedFallbackRTV_) {
+			context_->OMSetRenderTargets(0, nullptr, nullptr);
+		}
+		if (boundDSV) {
+			boundDSV->Release();
+		}
+	}
+
+	void OverlayRenderer::EndFrameHook::thunk(std::uint32_t a_windowID)
+	{
+		auto* self = GetSingleton();
+		self->frameCount_.fetch_add(1, std::memory_order_relaxed);
+
+		Runtime::Reference3DRefresher::GetSingleton()->OnFrameTick();
+
+		const auto now = std::chrono::steady_clock::now();
+		if (now - self->lastAnimTick_ >= std::chrono::milliseconds(50)) {
+			self->lastAnimTick_ = now;
+			if (Runtime::EnbLightEngine::GetSingleton()->HasAnimatedLights() &&
+				!self->animTickPending_.exchange(true, std::memory_order_acq_rel)) {
+				const float elapsed = std::chrono::duration<float>(now - self->effectStartTime_).count();
+				SKSE::GetTaskInterface()->AddTask([self, elapsed]() {
+					Runtime::EnbLightEngine::GetSingleton()->OnAnimationTick(elapsed);
+					self->animTickPending_.store(false, std::memory_order_release);
+				});
+			}
+		}
+
+		if (now - self->lastCondTick_ >= std::chrono::milliseconds(1000)) {
+			self->lastCondTick_ = now;
+			const bool anyCond =
+				Runtime::EnbLightEngine::GetSingleton()->HasConditionedLights() ||
+				Runtime::VfxAttachEngine::GetSingleton()->HasConditionedRules() ||
+				Runtime::EffectShaderEngine::GetSingleton()->HasConditionedRules() ||
+				Runtime::SoundAttachEngine::GetSingleton()->HasActiveSounds() ||
+				Runtime::SoundAttachEngine::GetSingleton()->HasConditionedRules();
+			if (anyCond && !self->condTickPending_.exchange(true, std::memory_order_acq_rel)) {
+				SKSE::GetTaskInterface()->AddTask([self]() {
+					Runtime::EnbLightEngine::GetSingleton()->OnConditionTick();
+					Runtime::VfxAttachEngine::GetSingleton()->OnConditionTick();
+					Runtime::EffectShaderEngine::GetSingleton()->OnConditionTick();
+					Runtime::SoundAttachEngine::GetSingleton()->OnHygieneAndConditionTick();
+					self->condTickPending_.store(false, std::memory_order_release);
+				});
+			}
+		}
+
+		try {
+			if (!self->imguiInitialized_) {
+				self->InitImGui();
+			}
+			if (self->imguiInitialized_ && self->IsVisible()) {
+				self->RenderFrame();
+			}
+		} catch (const std::exception& e) {
+			logger::error("[OverlayRenderer] Render exception: {}", e.what());
+		} catch (...) {
+		}
+
+		orig(a_windowID);
+	}
+
+	LRESULT CALLBACK OverlayRenderer::WndProcHook(HWND a_hwnd, UINT a_msg, WPARAM a_wParam, LPARAM a_lParam)
+	{
+		auto* self = GetSingleton();
+
+		if (self->imguiInitialized_ && self->visible_.load()) {
+			// Mouse wheel is sourced exclusively from DirectInput in HotkeyManager to avoid double-scrolling.
+			if (a_msg == WM_MOUSEWHEEL || a_msg == WM_MOUSEHWHEEL) {
+				return TRUE;
+			}
+
+			{
+				ScopedContext ctx(self->imguiContext_);
+				if (ImGui_ImplWin32_WndProcHandler(a_hwnd, a_msg, a_wParam, a_lParam)) {
+					return TRUE;
+				}
+			}
+
+			switch (a_msg) {
+			case WM_MOUSEMOVE:
+			case WM_LBUTTONDOWN:
+			case WM_LBUTTONUP:
+			case WM_LBUTTONDBLCLK:
+			case WM_RBUTTONDOWN:
+			case WM_RBUTTONUP:
+			case WM_MBUTTONDOWN:
+			case WM_MBUTTONUP:
+			case WM_CHAR:
+			case WM_KEYDOWN:
+			case WM_KEYUP:
+				return TRUE;
+			default:
+				break;
+			}
+		}
+
+		if (a_msg == WM_KILLFOCUS && self->imguiInitialized_) {
+			ScopedContext ctx(self->imguiContext_);
+			ImGui::GetIO().ClearInputKeys();
+		}
+
+		return ::CallWindowProcW(origWndProc_, a_hwnd, a_msg, a_wParam, a_lParam);
+	}
+}

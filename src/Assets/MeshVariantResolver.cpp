@@ -1,0 +1,443 @@
+#include "Assets/MeshVariantResolver.h"
+#include "Utils/FormUtils.h"
+
+namespace Krypton::Assets
+{
+	namespace
+	{
+		// Where materialized variants land, relative to the (virtual) Data folder.
+		constexpr std::string_view kVariantRoot = "Krypton";
+		constexpr std::string_view kPreviewSubdir = "_preview";
+
+		std::filesystem::path VirtualDataDir()
+		{
+			// SkyrimSE.exe runs with its own folder as the working directory, so a
+			// relative "Data\..." write goes through the MO2 VFS.
+			return std::filesystem::path{ "Data" };
+		}
+
+		std::string StripExtensionIgnoreCase(std::string_view a_name, std::string_view a_ext)
+		{
+			if (FormUtils::EndsWithIgnoreCase(a_name, a_ext)) {
+				a_name.remove_suffix(a_ext.size());
+			}
+			return std::string{ a_name };
+		}
+	}
+
+	MeshVariantResolver* MeshVariantResolver::GetSingleton()
+	{
+		static MeshVariantResolver singleton;
+		return &singleton;
+	}
+
+	std::string MeshVariantResolver::NormalizeModelPath(std::string_view a_modelPath)
+	{
+		std::string out{ a_modelPath };
+		std::ranges::replace(out, '/', '\\');
+		while (!out.empty() && (out.front() == '\\' || out.front() == ' ')) {
+			out.erase(out.begin());
+		}
+		// TESModel paths are stored relative to meshes\ but some records include it.
+		if (FormUtils::ToLower(out).starts_with("meshes\\")) {
+			out.erase(0, 7);
+		}
+		return out;
+	}
+
+	std::string MeshVariantResolver::SanitizeModSlug(std::string_view a_modName)
+	{
+		std::string out;
+		out.reserve(a_modName.size());
+		for (const char ch : a_modName) {
+			const auto uch = static_cast<unsigned char>(ch);
+			if (std::isalnum(uch) || ch == '-' || ch == '_' || ch == '.') {
+				out.push_back(ch);
+			} else if (ch == ' ') {
+				out.push_back('_');
+			}
+			// Everything else (including non-ASCII) is dropped to keep the path
+			// inside the engine's single-byte asset path handling.
+		}
+		while (!out.empty() && (out.back() == '.' || out.back() == '_')) {
+			out.pop_back();
+		}
+		if (out.empty()) {
+			out = "mod";
+		}
+		if (out.size() > 48) {
+			out.resize(48);
+		}
+		return out;
+	}
+
+	std::string MeshVariantResolver::MakeSourceSlug(
+		std::string_view a_modName,
+		bool             a_isFromBsa,
+		std::string_view a_bsaName)
+	{
+		if (!a_isFromBsa) {
+			return SanitizeModSlug(a_modName);
+		}
+		auto modPart = SanitizeModSlug(a_modName);
+		if (modPart.size() > 28) {
+			modPart.resize(28);
+		}
+		auto bsaPart = SanitizeModSlug(StripExtensionIgnoreCase(a_bsaName, ".bsa"));
+		if (bsaPart.size() > 28) {
+			bsaPart.resize(28);
+		}
+		return std::format("{}__bsa_{}", modPart, bsaPart);
+	}
+
+	std::string MeshVariantResolver::FormatSourceSpec(const MeshVariant& a_variant)
+	{
+		auto stripPipe = [](std::string_view sv) {
+			std::string s{ sv };
+			std::ranges::replace(s, '|', '_');
+			return s;
+		};
+		if (a_variant.isFromBsa && !a_variant.bsaName.empty()) {
+			return std::format("bsa:{}@{}", stripPipe(a_variant.bsaName), stripPipe(a_variant.modName));
+		}
+		return stripPipe(a_variant.modName);
+	}
+
+	std::string MeshVariantResolver::MakeVariantModelPath(std::string_view a_modName, std::string_view a_modelPath)
+	{
+		return std::format("{}\\{}\\{}", kVariantRoot, SanitizeModSlug(a_modName), NormalizeModelPath(a_modelPath));
+	}
+
+	std::string MeshVariantResolver::MakePermanentModelPath(const MeshVariant& a_variant)
+	{
+		return std::format("{}\\{}\\{}",
+			kVariantRoot,
+			MakeSourceSlug(a_variant.modName, a_variant.isFromBsa, a_variant.bsaName),
+			NormalizeModelPath(a_variant.originalModel));
+	}
+
+	std::string MeshVariantResolver::MakePreviewModelPath(const MeshVariant& a_variant)
+	{
+		return std::format("{}\\{}\\{}\\{}",
+			kVariantRoot,
+			kPreviewSubdir,
+			MakeSourceSlug(a_variant.modName, a_variant.isFromBsa, a_variant.bsaName),
+			NormalizeModelPath(a_variant.originalModel));
+	}
+
+	std::vector<MeshVariant> MeshVariantResolver::Resolve(std::string_view a_modelPath) const
+	{
+		std::vector<MeshVariant> out;
+
+		const auto model = NormalizeModelPath(a_modelPath);
+		if (model.empty()) {
+			return out;
+		}
+
+		// A variant we materialized earlier (either permanent Krypton\<slug>\...
+		// or temporary Krypton\_preview\<slug>\...) must resolve the underlying
+		// original model's overwrite chain rather than treating itself as original.
+		const auto lowerModel = FormUtils::ToLower(model);
+		if (lowerModel.starts_with(FormUtils::ToLower(std::string(kVariantRoot)) + "\\")) {
+			const auto firstSep = model.find('\\');
+			const auto secondSep = model.find('\\', firstSep + 1);
+			if (secondSep == std::string::npos) {
+				return out;
+			}
+			const auto secondSeg = lowerModel.substr(firstSep + 1, secondSep - firstSep - 1);
+			if (secondSeg == kPreviewSubdir) {
+				const auto thirdSep = model.find('\\', secondSep + 1);
+				if (thirdSep == std::string::npos) {
+					return out;
+				}
+				return Resolve(model.substr(thirdSep + 1));
+			}
+			return Resolve(model.substr(secondSep + 1));
+		}
+
+		const auto* index = MO2::ModIndex::GetSingleton();
+		if (!index->IsReady()) {
+			return out;
+		}
+
+		const auto providers = index->FindProviders(std::format("meshes\\{}", model));
+		out.reserve(providers.size());
+		for (const auto& p : providers) {
+			MeshVariant v;
+			v.modName = p.modName;
+			v.realPath = p.realPath;
+			v.originalModel = model;
+			v.priority = p.priority;
+			v.isWinner = p.isWinner;
+			v.fileSize = p.fileSize;
+			v.isFromBsa = p.isFromBsa;
+			v.bsaName = p.bsaName;
+			v.bsaRank = p.bsaRank;
+			v.bsaLocation = p.bsaLocation;
+			// Non-winners default to their temporary preview path until explicitly saved.
+			v.modelPath = p.isWinner ? model : MakePreviewModelPath(v);
+			out.push_back(std::move(v));
+		}
+		return out;
+	}
+
+	bool MeshVariantResolver::Materialize(MeshVariant& a_variant, bool a_forPreview, std::string& a_outError) const
+	{
+		a_outError.clear();
+
+		if (a_variant.isWinner) {
+			a_variant.modelPath = a_variant.originalModel;
+			a_variant.materialized = true;
+			return true;
+		}
+		if (!a_variant.isFromBsa && a_variant.realPath.empty()) {
+			a_outError = "variant has no loose source file";
+			return false;
+		}
+		if (a_variant.isFromBsa && a_variant.bsaLocation.archivePath.empty()) {
+			a_outError = "variant has no BSA source archive";
+			return false;
+		}
+
+		std::string target;
+		if (a_forPreview) {
+			target = NormalizeModelPath(MakePreviewModelPath(a_variant));
+		} else {
+			target = NormalizeModelPath(a_variant.modelPath.empty() ?
+											MakePermanentModelPath(a_variant) :
+											a_variant.modelPath);
+			// Ensure permanent materialization never writes under _preview.
+			const auto lowerT = FormUtils::ToLower(target);
+			if (lowerT.starts_with(FormUtils::ToLower(std::string(kVariantRoot)) + "\\" + std::string(kPreviewSubdir) + "\\")) {
+				target = NormalizeModelPath(MakePermanentModelPath(a_variant));
+			}
+		}
+		a_variant.modelPath = target;
+
+		const auto key = FormUtils::ToLower(target);
+		const auto destination = VirtualDataDir() / "meshes" / std::filesystem::path(target);
+		const auto& sourceTimePath = a_variant.isFromBsa ? a_variant.bsaLocation.archivePath : a_variant.realPath;
+		std::error_code ec;
+
+		if (std::filesystem::exists(destination, ec)) {
+			const auto dstSize = std::filesystem::file_size(destination, ec);
+			const auto srcTime = std::filesystem::last_write_time(sourceTimePath, ec);
+			const auto dstTime = std::filesystem::last_write_time(destination, ec);
+			if (!ec && dstSize > 0 && dstTime >= srcTime) {
+				std::scoped_lock lock(mutex_);
+				materialized_[key] = true;
+				a_variant.materialized = true;
+				return true;
+			}
+		}
+
+		std::filesystem::create_directories(destination.parent_path(), ec);
+		if (ec) {
+			a_outError = std::format("cannot create '{}': {}",
+				FormUtils::PathToUtf8(destination.parent_path()), ec.message());
+			logger::error("[MeshVariantResolver] {}", a_outError);
+			return false;
+		}
+
+		if (a_variant.isFromBsa) {
+			if (!BsaIndex::ExtractToFile(a_variant.bsaLocation, destination, a_outError)) {
+				logger::error("[MeshVariantResolver] BSA extraction failed for '{}' [{}]: {}",
+					a_variant.originalModel, a_variant.bsaName, a_outError);
+				return false;
+			}
+		} else {
+			std::filesystem::copy_file(a_variant.realPath, destination,
+				std::filesystem::copy_options::overwrite_existing, ec);
+			if (ec) {
+				a_outError = std::format("cannot copy '{}' -> '{}': {}",
+					FormUtils::PathToUtf8(a_variant.realPath),
+					FormUtils::PathToUtf8(destination),
+					ec.message());
+				logger::error("[MeshVariantResolver] {}", a_outError);
+				return false;
+			}
+		}
+
+		{
+			std::scoped_lock lock(mutex_);
+			materialized_[key] = true;
+		}
+		a_variant.materialized = true;
+
+		logger::info("[MeshVariantResolver] Materialized ({}) '{}' from {} '{}' -> 'meshes\\{}' ({} bytes).",
+			a_forPreview ? "PREVIEW" : "PERMANENT",
+			a_variant.originalModel,
+			a_variant.isFromBsa ? std::format("BSA [{}]", a_variant.bsaName) : "mod",
+			a_variant.modName,
+			target,
+			a_variant.fileSize);
+		return true;
+	}
+
+	std::size_t MeshVariantResolver::CleanupPreviewFiles(const std::unordered_set<std::string>& a_keepLowerModelPaths)
+	{
+		const auto      meshesRoot = VirtualDataDir() / "meshes";
+		const auto      previewRoot = meshesRoot / kVariantRoot / kPreviewSubdir;
+		std::error_code ec;
+		if (!std::filesystem::exists(previewRoot, ec)) {
+			return 0;
+		}
+
+		std::vector<std::filesystem::path> filesToDelete;
+		std::vector<std::filesystem::path> dirs;
+		std::size_t                        keptCount = 0;
+
+		for (const auto& entry : std::filesystem::recursive_directory_iterator(
+				 previewRoot, std::filesystem::directory_options::skip_permission_denied, ec)) {
+			if (ec) {
+				break;
+			}
+			if (entry.is_directory(ec)) {
+				dirs.push_back(entry.path());
+				continue;
+			}
+			if (!entry.is_regular_file(ec)) {
+				continue;
+			}
+
+			const auto rel = std::filesystem::relative(entry.path(), meshesRoot, ec);
+			const auto relNorm = FormUtils::ToLower(NormalizeModelPath(FormUtils::PathToUtf8(rel)));
+			if (a_keepLowerModelPaths.contains(relNorm)) {
+				++keptCount;
+				continue;
+			}
+			filesToDelete.push_back(entry.path());
+		}
+
+		std::size_t   removed = 0;
+		std::uintmax_t freedBytes = 0;
+		for (const auto& f : filesToDelete) {
+			const auto sz = std::filesystem::file_size(f, ec);
+			ec.clear();
+			if (std::filesystem::remove(f, ec)) {
+				++removed;
+				freedBytes += sz;
+			} else {
+				logger::warn("[MeshVariantResolver] Failed to remove preview file '{}': {}",
+					FormUtils::PathToUtf8(f), ec.message());
+			}
+		}
+
+		// Clear removed paths out of the in-memory cache as well.
+		{
+			auto* self = GetSingleton();
+			std::scoped_lock lock(self->mutex_);
+			std::erase_if(self->materialized_, [&](const auto& kv) {
+				const std::string previewPrefix = FormUtils::ToLower(std::format("{}\\{}\\", kVariantRoot, kPreviewSubdir));
+				return kv.first.starts_with(previewPrefix) && !a_keepLowerModelPaths.contains(kv.first);
+			});
+		}
+
+		std::ranges::sort(dirs, [](const auto& a, const auto& b) {
+			return a.native().size() > b.native().size();
+		});
+		for (const auto& d : dirs) {
+			if (std::filesystem::is_empty(d, ec)) {
+				std::filesystem::remove(d, ec);
+			}
+		}
+		if (std::filesystem::is_empty(previewRoot, ec)) {
+			std::filesystem::remove(previewRoot, ec);
+		}
+
+		if (removed > 0 || keptCount > 0) {
+			logger::info("[MeshVariantResolver] Cleaned up {} preview NIF(s) ({:.1f} KB), kept {} active.",
+				removed, static_cast<double>(freedBytes) / 1024.0, keptCount);
+		}
+		return removed;
+	}
+
+	std::size_t MeshVariantResolver::CleanupOrphanedPermanentFiles(
+		const std::unordered_set<std::string>& a_keepLowerModelPaths,
+		std::uintmax_t*                        a_outFreedBytes)
+	{
+		const auto      meshesRoot = VirtualDataDir() / "meshes";
+		const auto      inspRoot = meshesRoot / kVariantRoot;
+		std::error_code ec;
+		if (a_outFreedBytes) {
+			*a_outFreedBytes = 0;
+		}
+		if (!std::filesystem::exists(inspRoot, ec)) {
+			return 0;
+		}
+
+		const std::string previewPrefix = FormUtils::ToLower(std::format("{}\\{}\\", kVariantRoot, kPreviewSubdir));
+		const std::string templatesPrefix = FormUtils::ToLower(std::format("{}\\_templates\\", kVariantRoot));
+
+		std::vector<std::filesystem::path> filesToDelete;
+		std::vector<std::filesystem::path> dirs;
+		std::size_t                        keptCount = 0;
+
+		for (const auto& entry : std::filesystem::recursive_directory_iterator(
+				 inspRoot, std::filesystem::directory_options::skip_permission_denied, ec)) {
+			if (ec) {
+				break;
+			}
+			const auto rel = std::filesystem::relative(entry.path(), meshesRoot, ec);
+			const auto relNorm = FormUtils::ToLower(NormalizeModelPath(FormUtils::PathToUtf8(rel)));
+
+			if (relNorm == FormUtils::ToLower(std::format("{}\\{}", kVariantRoot, kPreviewSubdir)) ||
+				relNorm.starts_with(previewPrefix) ||
+				relNorm == FormUtils::ToLower(std::format("{}\\_templates", kVariantRoot)) ||
+				relNorm.starts_with(templatesPrefix)) {
+				continue;
+			}
+
+			if (entry.is_directory(ec)) {
+				dirs.push_back(entry.path());
+				continue;
+			}
+			if (!entry.is_regular_file(ec)) {
+				continue;
+			}
+
+			if (a_keepLowerModelPaths.contains(relNorm)) {
+				++keptCount;
+				continue;
+			}
+			filesToDelete.push_back(entry.path());
+		}
+
+		std::size_t    removed = 0;
+		std::uintmax_t freedBytes = 0;
+		for (const auto& f : filesToDelete) {
+			const auto sz = std::filesystem::file_size(f, ec);
+			ec.clear();
+			if (std::filesystem::remove(f, ec)) {
+				++removed;
+				freedBytes += sz;
+			} else {
+				logger::warn("[MeshVariantResolver] Failed to remove unused permanent NIF '{}': {}",
+					FormUtils::PathToUtf8(f), ec.message());
+			}
+		}
+
+		std::ranges::sort(dirs, [](const auto& a, const auto& b) {
+			return a.native().size() > b.native().size();
+		});
+		for (const auto& d : dirs) {
+			if (std::filesystem::is_empty(d, ec)) {
+				std::filesystem::remove(d, ec);
+			}
+		}
+		if (a_outFreedBytes) {
+			*a_outFreedBytes = freedBytes;
+		}
+		if (removed > 0) {
+			logger::info("[MeshVariantResolver] Cleaned {} unused permanent NIF(s) ({:.1f} KB), kept {} active.",
+				removed, static_cast<double>(freedBytes) / 1024.0, keptCount);
+		}
+		return removed;
+	}
+
+	std::size_t MeshVariantResolver::GetMaterializedCount() const
+	{
+		std::scoped_lock lock(mutex_);
+		return materialized_.size();
+	}
+}
