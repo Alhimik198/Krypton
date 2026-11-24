@@ -209,6 +209,10 @@ namespace Krypton::Runtime
 			if (const auto it = protoCache_.find(key); it != protoCache_.end()) {
 				return it->second;
 			}
+			if (const auto it = protoFailedAt_.find(key);
+				it != protoFailedAt_.end() && std::chrono::steady_clock::now() - it->second < std::chrono::seconds(30)) {
+				return {};
+			}
 		}
 
 		// Register if present as an unindexed loose file under Data\meshes\ first
@@ -238,12 +242,15 @@ namespace Krypton::Runtime
 		}
 
 		if (err != RE::BSResource::ErrorCode::kNone || !proto) {
-			logger::warn("[VfxAttachEngine] Failed loading FX NIF '{}' (err={}, node={}).",
+			logger::warn("[VfxAttachEngine] Failed loading FX NIF '{}' (err={}, node={}); next retry in 30 s.",
 				key, static_cast<int>(err), proto != nullptr);
+			std::unique_lock lock(mutex_);
+			protoFailedAt_[key] = std::chrono::steady_clock::now();
 			return {};
 		}
 
 		std::unique_lock lock(mutex_);
+		protoFailedAt_.erase(key);
 		protoCache_[key] = proto;
 		return proto;
 	}

@@ -119,7 +119,45 @@ namespace Krypton::UI
 			diagRequested_.store(true);
 		} else if (!a_visible) {
 			TransformGizmo::GetSingleton()->ResetDrag();
+			if (was && imguiInitialized_ && imguiContext_) {
+				// Persist the window layout when the panel closes instead of waiting for ImGui's timer.
+				ScopedContext ctx(imguiContext_);
+				SaveUiIniAsync();
+			}
 		}
+	}
+
+	void OverlayRenderer::SaveUiIniAsync()
+	{
+		if (uiIniPath_.empty()) {
+			return;
+		}
+		std::size_t len = 0;
+		const char* data = ImGui::SaveIniSettingsToMemory(&len);
+		if (!data || len == 0) {
+			return;
+		}
+		std::thread([path = uiIniPath_, text = std::string(data, len)]() {
+			static std::mutex s_writeMutex;
+			std::scoped_lock  lk(s_writeMutex);
+			auto              tmp = path;
+			tmp += ".tmp";
+			{
+				std::ofstream ofs(tmp, std::ios::trunc | std::ios::binary);
+				if (!ofs.is_open()) {
+					return;
+				}
+				ofs.write(text.data(), static_cast<std::streamsize>(text.size()));
+				if (!ofs.good()) {
+					return;
+				}
+			}
+			std::error_code ec;
+			std::filesystem::rename(tmp, path, ec);
+			if (ec) {
+				std::filesystem::remove(tmp, ec);
+			}
+		}).detach();
 	}
 
 	void OverlayRenderer::AddMouseWheel(float a_delta)
@@ -224,9 +262,13 @@ namespace Krypton::UI
 				std::filesystem::create_directories(uiIniFs.parent_path(), dirEc);
 			}
 			s_uiIniPath = FormUtils::PathToUtf8(uiIniFs);
-			io.IniFilename = s_uiIniPath.c_str();
+			uiIniPath_ = uiIniFs;
+			// IniFilename stays null: ImGui would otherwise write the file synchronously inside NewFrame()
+			// (every 5 s after a window moves), which stalls the frame on MO2's virtual file system.
+			// The layout is saved from a worker thread instead (SaveUiIniAsync).
+			io.IniFilename = nullptr;
 			if (std::filesystem::exists(uiIniFs, dirEc)) {
-				ImGui::LoadIniSettingsFromDisk(io.IniFilename);
+				ImGui::LoadIniSettingsFromDisk(s_uiIniPath.c_str());
 			}
 		}
 		io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
@@ -401,9 +443,9 @@ namespace Krypton::UI
 
 			ImGui::Render();
 
-			if (io.WantSaveIniSettings && io.IniFilename) {
-				ImGui::SaveIniSettingsToDisk(io.IniFilename);
+			if (io.WantSaveIniSettings) {
 				io.WantSaveIniSettings = false;
+				SaveUiIniAsync();
 			}
 
 			const auto* drawData = ImGui::GetDrawData();

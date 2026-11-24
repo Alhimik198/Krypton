@@ -88,6 +88,10 @@ namespace Krypton::Runtime
 			return clone;
 		}
 
+		// The snapshot clone is owned by the snapshot alone: restores always go through
+		// SetMaterial(clone, true), which gives the property its own copy. Sharing it with
+		// SetMaterial(clone, false) left the property pointing at memory deleted here when
+		// the snapshot was released (rule removed, preview cancelled, 3D reloaded).
 		void DestroyUncachedClone(RE::BSShaderMaterial*& a_clone)
 		{
 			if (a_clone) {
@@ -407,7 +411,7 @@ namespace Krypton::Runtime
 						sp->flags = static_cast<RE::BSShaderProperty::EShaderPropertyFlag>(gs.origFlags);
 						sp->alpha = gs.origPropAlpha;
 						if (gs.origMaterialClone) {
-							sp->SetMaterial(gs.origMaterialClone, false);
+							sp->SetMaterial(gs.origMaterialClone, true);
 						}
 						if (auto* lp = skyrim_cast<RE::BSLightingShaderProperty*>(sp); lp) {
 							lp->emissiveMult = gs.origEmissiveMult;
@@ -485,7 +489,7 @@ namespace Krypton::Runtime
 						sp->flags = static_cast<RE::BSShaderProperty::EShaderPropertyFlag>(orig->origFlags);
 						sp->alpha = orig->origPropAlpha;
 						if (orig->origMaterialClone) {
-							sp->SetMaterial(orig->origMaterialClone, false);
+							sp->SetMaterial(orig->origMaterialClone, true);
 						}
 						if (auto* lp = skyrim_cast<RE::BSLightingShaderProperty*>(sp); lp) {
 							lp->emissiveMult = orig->origEmissiveMult;
@@ -557,7 +561,7 @@ namespace Krypton::Runtime
 				if (ov->overrideSpecular || ov->overrideEnvMap || ov->overrideAlpha) {
 					CloneLightingMaterialAndApply(lp, orig ? orig->origMaterialClone : nullptr, *ov);
 				} else if (orig && orig->origMaterialClone) {
-					lp->SetMaterial(orig->origMaterialClone, false);
+					lp->SetMaterial(orig->origMaterialClone, true);
 				}
 
 				if (ov->overrideAlpha && ov->alpha < 0.999f) {
@@ -590,7 +594,7 @@ namespace Krypton::Runtime
 						}
 					}
 				} else if (orig && orig->origMaterialClone) {
-					ep->SetMaterial(orig->origMaterialClone, false);
+					ep->SetMaterial(orig->origMaterialClone, true);
 				}
 			}
 

@@ -85,6 +85,9 @@ namespace Krypton::Runtime
 		std::atomic<bool>                                      hasAny_{ false };
 		std::atomic<bool>                                      hasConditioned_{ false };
 		std::unordered_map<std::string, RE::NiPointer<RE::NiNode>> protoCache_;
+		// NIFs that failed to load: retried only after this many seconds, so a broken path
+		// does not redo disk lookups / BSA extraction on every Load3D of a matching ref.
+		std::unordered_map<std::string, std::chrono::steady_clock::time_point> protoFailedAt_;
 		std::unordered_map<RE::FormID, VfxRule>                previewByRef_;
 		std::unordered_map<std::string, VfxRule>               byRefKey_;
 		std::unordered_map<std::string, VfxRule>               byBaseKey_;

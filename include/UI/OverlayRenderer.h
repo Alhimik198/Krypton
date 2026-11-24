@@ -37,6 +37,7 @@ namespace Krypton::UI
 
 		bool InitImGui();
 		void RenderFrame();
+		void SaveUiIniAsync();  // needs the Krypton ImGui context current
 		void LogDiagnostics(const char* a_stage);
 
 		class ScopedContext
@@ -54,6 +55,7 @@ namespace Krypton::UI
 
 		static inline WNDPROC origWndProc_{ nullptr };
 
+		std::filesystem::path uiIniPath_;
 		bool          hookInstalled_{ false };
 		bool          imguiInitialized_{ false };
 		ImGuiContext* imguiContext_{ nullptr };

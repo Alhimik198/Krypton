@@ -188,7 +188,11 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	logger::info("============================================================");
 
 	std::atexit([]() {
-		Krypton::Assets::MeshVariantResolver::CleanupPreviewFiles();
+		// Runs during process teardown, when the MO2 VFS or the logger may already be gone.
+		try {
+			Krypton::Assets::MeshVariantResolver::CleanupPreviewFiles();
+		} catch (...) {
+		}
 	});
 
 	SKSE::Init(a_skse);
