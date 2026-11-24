@@ -1,4 +1,5 @@
 #include "Runtime/Reference3DRefresher.h"
+#include "Core/MainTask.h"
 #include "Runtime/TransformOverrideEngine.h"
 #include "Utils/FormUtils.h"
 
@@ -87,7 +88,7 @@ namespace Krypton::Runtime
 			return;
 		}
 
-		taskIfc->AddTask([this]() {
+		Core::QueueMainTask([this]() {
 			try {
 				Step();
 			} catch (const std::exception& e) {

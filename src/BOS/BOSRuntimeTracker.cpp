@@ -1,4 +1,5 @@
 #include "BOS/BOSRuntimeTracker.h"
+#include "Core/PerfMonitor.h"
 #include "Utils/FormUtils.h"
 
 namespace Krypton::BOS
@@ -25,6 +26,7 @@ namespace Krypton::BOS
 
 	void BOSRuntimeTracker::InitItemImplHook::thunk(RE::TESObjectREFR* a_ref)
 	{
+		Core::PerfMonitor::ScopedHook timer(Core::PerfMonitor::Hook::InitItemImpl, a_ref ? a_ref->GetFormID() : 0);
 		RE::FormID    preBaseID = 0;
 		RE::NiPoint3  prePos{};
 		RE::NiPoint3  preRot{};
@@ -41,7 +43,11 @@ namespace Krypton::BOS
 			preFlags = a_ref->formFlags;
 		}
 
-		func(a_ref);
+		{
+			const auto t0 = Core::PerfMonitor::NowUs();
+			func(a_ref);
+			timer.Exclude(Core::PerfMonitor::NowUs() - t0);
+		}
 
 		if (a_ref && preBaseID != 0) {
 			try {

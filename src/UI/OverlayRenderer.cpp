@@ -1,4 +1,6 @@
 #include "UI/OverlayRenderer.h"
+#include "Core/MainTask.h"
+#include "Core/PerfMonitor.h"
 #include "Preview/PreviewSession.h"
 #include "Runtime/EffectShaderEngine.h"
 #include "Runtime/EnbLightEngine.h"
@@ -384,14 +386,14 @@ namespace Krypton::UI
 					const float vw = io.DisplaySize.x;
 					const float vh = io.DisplaySize.y;
 					if (mx >= 0.0f && my >= 0.0f && mx <= vw && my <= vh) {
-						SKSE::GetTaskInterface()->AddTask([mx, my, vw, vh]() {
+						Core::QueueMainTask([mx, my, vw, vh]() {
 							Preview::PreviewSession::GetSingleton()->InspectAtScreenPoint(mx, my, vw, vh);
 						});
 					}
 				}
 				if (io.MouseWheel != 0.0f) {
 					const int step = io.MouseWheel > 0.0f ? -1 : 1;
-					SKSE::GetTaskInterface()->AddTask([step]() {
+					Core::QueueMainTask([step]() {
 						Preview::PreviewSession::GetSingleton()->CycleRayHit(step);
 					});
 				}
@@ -433,6 +435,10 @@ namespace Krypton::UI
 		auto* self = GetSingleton();
 		self->frameCount_.fetch_add(1, std::memory_order_relaxed);
 
+		Core::PerfMonitor::GetSingleton()->OnFrame();
+		std::optional<Core::PerfMonitor::ScopedHook> overlayTimer;
+		overlayTimer.emplace(Core::PerfMonitor::Hook::Overlay);
+
 		Runtime::Reference3DRefresher::GetSingleton()->OnFrameTick();
 
 		const auto now = std::chrono::steady_clock::now();
@@ -441,7 +447,7 @@ namespace Krypton::UI
 			if (Runtime::EnbLightEngine::GetSingleton()->HasAnimatedLights() &&
 				!self->animTickPending_.exchange(true, std::memory_order_acq_rel)) {
 				const float elapsed = std::chrono::duration<float>(now - self->effectStartTime_).count();
-				SKSE::GetTaskInterface()->AddTask([self, elapsed]() {
+				Core::QueueMainTask([self, elapsed]() {
 					Runtime::EnbLightEngine::GetSingleton()->OnAnimationTick(elapsed);
 					self->animTickPending_.store(false, std::memory_order_release);
 				});
@@ -457,7 +463,7 @@ namespace Krypton::UI
 				Runtime::SoundAttachEngine::GetSingleton()->HasActiveSounds() ||
 				Runtime::SoundAttachEngine::GetSingleton()->HasConditionedRules();
 			if (anyCond && !self->condTickPending_.exchange(true, std::memory_order_acq_rel)) {
-				SKSE::GetTaskInterface()->AddTask([self]() {
+				Core::QueueMainTask([self]() {
 					Runtime::EnbLightEngine::GetSingleton()->OnConditionTick();
 					Runtime::VfxAttachEngine::GetSingleton()->OnConditionTick();
 					Runtime::EffectShaderEngine::GetSingleton()->OnConditionTick();
@@ -479,6 +485,7 @@ namespace Krypton::UI
 		} catch (...) {
 		}
 
+		overlayTimer.reset();  // the game's own Renderer::End is not Krypton's cost
 		orig(a_windowID);
 	}
 

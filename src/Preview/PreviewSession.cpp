@@ -1,4 +1,5 @@
 #include "Preview/PreviewSession.h"
+#include "Core/MainTask.h"
 #include "Assets/EffectLibrary.h"
 #include "Assets/MeshVariantResolver.h"
 #include "BOS/BOSConfigParser.h"
@@ -96,7 +97,7 @@ namespace Krypton::Preview
 			RE::FormID          a_refID,
 			const RuleT&        a_rule)
 		{
-			SKSE::GetTaskInterface()->AddTask([a_handle, a_refID, a_rule]() {
+			Core::QueueMainTask([a_handle, a_refID, a_rule]() {
 				auto* eng = EngineT::GetSingleton();
 				eng->SetPreviewRule(a_refID, a_rule);
 				eng->ApplyToHandle(a_handle);
@@ -113,7 +114,7 @@ namespace Krypton::Preview
 			RE::FormID           a_refID,
 			ClearDirtyFn&&       a_onSuccess)
 		{
-			SKSE::GetTaskInterface()->AddTask([&a_mtx, &a_active, &a_currentRefID, &a_statusMessage, a_rule, a_refID,
+			Core::QueueMainTask([&a_mtx, &a_active, &a_currentRefID, &a_statusMessage, a_rule, a_refID,
 												  onSuccess = std::forward<ClearDirtyFn>(a_onSuccess)]() {
 				auto*       eng = EngineT::GetSingleton();
 				std::string msg;
@@ -549,7 +550,7 @@ namespace Krypton::Preview
 		}
 
 		if (hadMeshDirty) {
-			SKSE::GetTaskInterface()->AddTask([refID]() {
+			Core::QueueMainTask([refID]() {
 				Runtime::ModelSwapEngine::GetSingleton()->ClearPreviewOverride(refID);
 			});
 		}
@@ -792,7 +793,7 @@ namespace Krypton::Preview
 		History::HistoryManager::GetSingleton()->RecordNote(refID, History::HistoryEventType::UserPreview,
 			std::format("Mesh preview -> {} ({})", modName, target));
 
-		SKSE::GetTaskInterface()->AddTask([this, handle, refID, target, isWinner, modName, prevIndex, prevModel, prevDirty, prevStatus]() {
+		Core::QueueMainTask([this, handle, refID, target, isWinner, modName, prevIndex, prevModel, prevDirty, prevStatus]() {
 			auto* engine = Runtime::ModelSwapEngine::GetSingleton();
 			if (isWinner) {
 				engine->ClearPreviewOverride(refID);
@@ -973,7 +974,7 @@ namespace Krypton::Preview
 				if (!meshVariants_.empty()) {
 					meshIndex_ = 0;
 				}
-				SKSE::GetTaskInterface()->AddTask([refID, handle, formWillChange]() {
+				Core::QueueMainTask([refID, handle, formWillChange]() {
 					auto* eng = Runtime::ModelSwapEngine::GetSingleton();
 					eng->ClearPreviewOverride(refID);
 					if (!formWillChange) {
@@ -1286,7 +1287,7 @@ namespace Krypton::Preview
 			} else {
 				a_outMessage = std::format("Already active: mod '{}' wins the overwrite order", modName);
 			}
-			SKSE::GetTaskInterface()->AddTask([engine, refID, handle]() {
+			Core::QueueMainTask([engine, refID, handle]() {
 				engine->ClearPreviewOverride(refID);
 				if (auto* ref = handle.get().get(); ref) {
 					std::string msg;
@@ -1329,7 +1330,7 @@ namespace Krypton::Preview
 		}
 
 		const std::string permModel = rec.targetModel;
-		SKSE::GetTaskInterface()->AddTask([engine, refID, handle, permModel]() {
+		Core::QueueMainTask([engine, refID, handle, permModel]() {
 			std::string regErr;
 			Runtime::ModelSwapEngine::RegisterLooseAsset(permModel, &regErr);
 			engine->ClearPreviewOverride(refID);
@@ -1494,7 +1495,7 @@ namespace Krypton::Preview
 		StopAllAuditions();
 
 		if (shouldRevertLight || shouldRevertVfx || shouldRevertMat || shouldRevertShader || shouldRevertSound || shouldRevertTrans) {
-			SKSE::GetTaskInterface()->AddTask([handle, refID, shouldRevert, shouldRevertMesh,
+			Core::QueueMainTask([handle, refID, shouldRevert, shouldRevertMesh,
 												   shouldRevertLight, shouldRevertVfx, shouldRevertMat,
 												   shouldRevertShader, shouldRevertSound, shouldRevertTrans]() {
 				if (shouldRevertLight)  Runtime::EnbLightEngine::GetSingleton()->ClearPreviewLight(refID);
@@ -1520,7 +1521,7 @@ namespace Krypton::Preview
 		}
 
 		if (shouldRevertMesh) {
-			SKSE::GetTaskInterface()->AddTask([handle, refID, shouldRevert]() {
+			Core::QueueMainTask([handle, refID, shouldRevert]() {
 				auto* eng = Runtime::ModelSwapEngine::GetSingleton();
 				eng->ClearPreviewOverride(refID);
 				if (!shouldRevert) {
@@ -1577,7 +1578,7 @@ namespace Krypton::Preview
 			hadMeshDirty = meshDirty_;
 		}
 
-		SKSE::GetTaskInterface()->AddTask([this, handle, refID, refSpec, displayName, hadMeshDirty]() {
+		Core::QueueMainTask([this, handle, refID, refSpec, displayName, hadMeshDirty]() {
 			auto* ref = handle.get().get();
 			if (!ref) {
 				std::scoped_lock lock(mutex_);
@@ -1652,7 +1653,7 @@ namespace Krypton::Preview
 			deletedStack_.pop_back();
 		}
 
-		SKSE::GetTaskInterface()->AddTask([this, rec]() {
+		Core::QueueMainTask([this, rec]() {
 			std::string msg;
 			if (!Override::OverrideGenerator::RemoveDisableTransform(rec.refBosSpec, msg)) {
 				logger::warn("[PreviewSession] UndoDelete INI removal warning: {}", msg);
@@ -1699,7 +1700,7 @@ namespace Krypton::Preview
 				normalized.scope, normalized.key).has_value();
 		}
 
-		SKSE::GetTaskInterface()->AddTask([handle, refID, normalized]() {
+		Core::QueueMainTask([handle, refID, normalized]() {
 			auto* le = Runtime::EnbLightEngine::GetSingleton();
 			le->StopAudition();
 			le->SetPreviewLight(refID, normalized);
@@ -1728,7 +1729,7 @@ namespace Krypton::Preview
 			return;
 		}
 
-		SKSE::GetTaskInterface()->AddTask([this, rec, refID]() {
+		Core::QueueMainTask([this, rec, refID]() {
 			auto*       le = Runtime::EnbLightEngine::GetSingleton();
 			std::string msg;
 			if (!le->SaveRecord(rec, msg)) {
@@ -1764,7 +1765,7 @@ namespace Krypton::Preview
 			refID = report_.refFormID;
 		}
 
-		SKSE::GetTaskInterface()->AddTask([this, handle, refID]() {
+		Core::QueueMainTask([this, handle, refID]() {
 			auto* le = Runtime::EnbLightEngine::GetSingleton();
 			le->ClearPreviewLight(refID);
 			le->ApplyToHandle(handle);
@@ -1812,7 +1813,7 @@ namespace Krypton::Preview
 			RevertActiveLight();
 			return;
 		}
-		SKSE::GetTaskInterface()->AddTask([this, refID, formID, scope, key]() {
+		Core::QueueMainTask([this, refID, formID, scope, key]() {
 			auto*       le = Runtime::EnbLightEngine::GetSingleton();
 			std::string msg;
 			le->ClearPreviewLight(refID);
@@ -1839,7 +1840,7 @@ namespace Krypton::Preview
 	{
 		const std::string section{ a_section };
 		const std::string lhsSpec{ a_lhsSpec };
-		SKSE::GetTaskInterface()->AddTask([this, section, lhsSpec, a_isDelete]() {
+		Core::QueueMainTask([this, section, lhsSpec, a_isDelete]() {
 			std::string msg;
 			if (!Override::OverrideGenerator::RemoveRule(section, lhsSpec, msg)) {
 				std::scoped_lock lock(mutex_);
@@ -1890,7 +1891,7 @@ namespace Krypton::Preview
 
 	void PreviewSession::RevertSavedMeshRule(RE::FormID a_formID, bool a_byReference)
 	{
-		SKSE::GetTaskInterface()->AddTask([this, a_formID, a_byReference]() {
+		Core::QueueMainTask([this, a_formID, a_byReference]() {
 			auto* eng = Runtime::ModelSwapEngine::GetSingleton();
 			if (!eng->RemovePersistentOverride(a_formID, a_byReference)) {
 				std::scoped_lock lock(mutex_);
@@ -1945,7 +1946,7 @@ namespace Krypton::Preview
 	void PreviewSession::RevertSavedLightRule(Runtime::LightScope a_scope, std::string_view a_key)
 	{
 		const std::string key{ a_key };
-		SKSE::GetTaskInterface()->AddTask([this, a_scope, key]() {
+		Core::QueueMainTask([this, a_scope, key]() {
 			auto*       le = Runtime::EnbLightEngine::GetSingleton();
 			std::string msg;
 			if (!le->RemoveRecord(a_scope, key, msg)) {
@@ -1994,7 +1995,7 @@ namespace Krypton::Preview
 			vfxDirty_ = true;
 			hasSavedVfxForTarget_ = Runtime::VfxAttachEngine::GetSingleton()->FindPersistentRecord(norm.scope, norm.key).has_value();
 		}
-		SKSE::GetTaskInterface()->AddTask([]() {
+		Core::QueueMainTask([]() {
 			Runtime::VfxAttachEngine::GetSingleton()->StopAudition();
 		});
 		ApplyPreviewRuleTask<Runtime::VfxAttachEngine>(handle, refID, norm);
@@ -2042,7 +2043,7 @@ namespace Krypton::Preview
 			handle = refHandle_;
 			refID = report_.refFormID;
 		}
-		SKSE::GetTaskInterface()->AddTask([this, handle, refID]() {
+		Core::QueueMainTask([this, handle, refID]() {
 			auto* eng = Runtime::VfxAttachEngine::GetSingleton();
 			eng->ClearPreviewRule(refID);
 			eng->ApplyToHandle(handle);
@@ -2086,7 +2087,7 @@ namespace Krypton::Preview
 			RevertActiveVfx();
 			return;
 		}
-		SKSE::GetTaskInterface()->AddTask([refID]() {
+		Core::QueueMainTask([refID]() {
 			Runtime::VfxAttachEngine::GetSingleton()->ClearPreviewRule(refID);
 		});
 		RevertSavedVfxRule(scope, key);
@@ -2103,7 +2104,7 @@ namespace Krypton::Preview
 			std::scoped_lock lock(mutex_);
 			handle = refHandle_;
 		}
-		SKSE::GetTaskInterface()->AddTask([this, handle]() {
+		Core::QueueMainTask([this, handle]() {
 			auto* target = handle.get().get();
 			auto* origin = target ? target : static_cast<RE::TESObjectREFR*>(RE::PlayerCharacter::GetSingleton());
 			auto  tHits = target ? Assets::EffectLibrary::ScanTargetFx(target) : std::vector<Assets::NearbyFxHit>{};
@@ -2119,7 +2120,7 @@ namespace Krypton::Preview
 	void PreviewSession::RevertSavedVfxRule(Runtime::EffectScope a_scope, std::string_view a_key)
 	{
 		const std::string key{ a_key };
-		SKSE::GetTaskInterface()->AddTask([this, a_scope, key]() {
+		Core::QueueMainTask([this, a_scope, key]() {
 			auto*       eng = Runtime::VfxAttachEngine::GetSingleton();
 			std::string msg;
 			if (!eng->RemoveRecord(a_scope, key, msg)) {
@@ -2215,7 +2216,7 @@ namespace Krypton::Preview
 			handle = refHandle_;
 			refID = report_.refFormID;
 		}
-		SKSE::GetTaskInterface()->AddTask([this, handle, refID]() {
+		Core::QueueMainTask([this, handle, refID]() {
 			auto* eng = Runtime::MaterialOverrideEngine::GetSingleton();
 			eng->ClearPreviewRule(refID);
 			eng->ApplyToHandle(handle);
@@ -2262,7 +2263,7 @@ namespace Krypton::Preview
 			RevertActiveMaterial();
 			return;
 		}
-		SKSE::GetTaskInterface()->AddTask([refID]() {
+		Core::QueueMainTask([refID]() {
 			Runtime::MaterialOverrideEngine::GetSingleton()->ClearPreviewRule(refID);
 		});
 		RevertSavedMaterialRule(scope, key);
@@ -2284,7 +2285,7 @@ namespace Krypton::Preview
 			handle = refHandle_;
 			refID = report_.refFormID;
 		}
-		SKSE::GetTaskInterface()->AddTask([this, handle, refID]() {
+		Core::QueueMainTask([this, handle, refID]() {
 			auto* ref = handle.get().get();
 			auto  list = ref ? Runtime::MaterialOverrideEngine::InspectSubMeshes(ref) : std::vector<Runtime::SubMeshInfo>{};
 			std::scoped_lock lock(mutex_);
@@ -2297,7 +2298,7 @@ namespace Krypton::Preview
 	void PreviewSession::RevertSavedMaterialRule(Runtime::EffectScope a_scope, std::string_view a_key)
 	{
 		const std::string key{ a_key };
-		SKSE::GetTaskInterface()->AddTask([this, a_scope, key]() {
+		Core::QueueMainTask([this, a_scope, key]() {
 			auto*       eng = Runtime::MaterialOverrideEngine::GetSingleton();
 			std::string msg;
 			if (!eng->RemoveRecord(a_scope, key, msg)) {
@@ -2348,7 +2349,7 @@ namespace Krypton::Preview
 			shaderDirty_ = true;
 			hasSavedShaderForTarget_ = Runtime::EffectShaderEngine::GetSingleton()->FindPersistentRecord(norm.scope, norm.key).has_value();
 		}
-		SKSE::GetTaskInterface()->AddTask([]() {
+		Core::QueueMainTask([]() {
 			Runtime::EffectShaderEngine::GetSingleton()->StopAudition();
 		});
 		ApplyPreviewRuleTask<Runtime::EffectShaderEngine>(handle, refID, norm);
@@ -2396,7 +2397,7 @@ namespace Krypton::Preview
 			handle = refHandle_;
 			refID = report_.refFormID;
 		}
-		SKSE::GetTaskInterface()->AddTask([this, handle, refID]() {
+		Core::QueueMainTask([this, handle, refID]() {
 			auto* eng = Runtime::EffectShaderEngine::GetSingleton();
 			eng->ClearPreviewRule(refID);
 			eng->ApplyToHandle(handle);
@@ -2440,7 +2441,7 @@ namespace Krypton::Preview
 			RevertActiveShaders();
 			return;
 		}
-		SKSE::GetTaskInterface()->AddTask([refID]() {
+		Core::QueueMainTask([refID]() {
 			Runtime::EffectShaderEngine::GetSingleton()->ClearPreviewRule(refID);
 		});
 		RevertSavedShaderRule(scope, key);
@@ -2457,7 +2458,7 @@ namespace Krypton::Preview
 			std::scoped_lock lock(mutex_);
 			handle = refHandle_;
 		}
-		SKSE::GetTaskInterface()->AddTask([this, handle]() {
+		Core::QueueMainTask([this, handle]() {
 			auto* target = handle.get().get();
 			auto  hits = Runtime::EffectShaderEngine::CollectActiveShaders(target, 1400.0f);
 			std::scoped_lock lock(mutex_);
@@ -2469,7 +2470,7 @@ namespace Krypton::Preview
 	void PreviewSession::RevertSavedShaderRule(Runtime::EffectScope a_scope, std::string_view a_key)
 	{
 		const std::string key{ a_key };
-		SKSE::GetTaskInterface()->AddTask([this, a_scope, key]() {
+		Core::QueueMainTask([this, a_scope, key]() {
 			auto*       eng = Runtime::EffectShaderEngine::GetSingleton();
 			std::string msg;
 			if (!eng->RemoveRecord(a_scope, key, msg)) {
@@ -2562,7 +2563,7 @@ namespace Krypton::Preview
 			handle = refHandle_;
 			refID = report_.refFormID;
 		}
-		SKSE::GetTaskInterface()->AddTask([this, handle, refID]() {
+		Core::QueueMainTask([this, handle, refID]() {
 			auto* eng = Runtime::SoundAttachEngine::GetSingleton();
 			eng->ClearPreviewRule(refID);
 			eng->ApplyToHandle(handle);
@@ -2606,7 +2607,7 @@ namespace Krypton::Preview
 			RevertActiveSounds();
 			return;
 		}
-		SKSE::GetTaskInterface()->AddTask([refID]() {
+		Core::QueueMainTask([refID]() {
 			Runtime::SoundAttachEngine::GetSingleton()->ClearPreviewRule(refID);
 		});
 		RevertSavedSoundRule(scope, key);
@@ -2623,7 +2624,7 @@ namespace Krypton::Preview
 			std::scoped_lock lock(mutex_);
 			handle = refHandle_;
 		}
-		SKSE::GetTaskInterface()->AddTask([this, handle]() {
+		Core::QueueMainTask([this, handle]() {
 			auto* origin = handle.get().get();
 			if (!origin) {
 				origin = RE::PlayerCharacter::GetSingleton();
@@ -2642,14 +2643,14 @@ namespace Krypton::Preview
 			std::scoped_lock lock(mutex_);
 			handle = refHandle_;
 		}
-		SKSE::GetTaskInterface()->AddTask([a_descID, handle, a_volume]() {
+		Core::QueueMainTask([a_descID, handle, a_volume]() {
 			Runtime::SoundAttachEngine::GetSingleton()->TestPlaySound(a_descID, handle, a_volume);
 		});
 	}
 
 	void PreviewSession::StopTestSound()
 	{
-		SKSE::GetTaskInterface()->AddTask([]() {
+		Core::QueueMainTask([]() {
 			Runtime::SoundAttachEngine::GetSingleton()->StopTestSound();
 		});
 	}
@@ -2657,7 +2658,7 @@ namespace Krypton::Preview
 	void PreviewSession::RevertSavedSoundRule(Runtime::EffectScope a_scope, std::string_view a_key)
 	{
 		const std::string key{ a_key };
-		SKSE::GetTaskInterface()->AddTask([this, a_scope, key]() {
+		Core::QueueMainTask([this, a_scope, key]() {
 			auto*       eng = Runtime::SoundAttachEngine::GetSingleton();
 			std::string msg;
 			if (!eng->RemoveRecord(a_scope, key, msg)) {
@@ -2708,7 +2709,7 @@ namespace Krypton::Preview
 			transDirty_ = true;
 			hasSavedTransForTarget_ = Runtime::TransformOverrideEngine::GetSingleton()->FindPersistentRecord(norm.refSpec).has_value();
 		}
-		SKSE::GetTaskInterface()->AddTask([this, handle, refID, norm, a_isLiveDrag]() {
+		Core::QueueMainTask([this, handle, refID, norm, a_isLiveDrag]() {
 			auto* eng = Runtime::TransformOverrideEngine::GetSingleton();
 			eng->SetPreviewRule(refID, norm);
 			eng->ApplyToHandle(handle, a_isLiveDrag);
@@ -2740,7 +2741,7 @@ namespace Krypton::Preview
 			statusMessage_ = "Save failed: dynamic (0xFF...) reference cannot be persisted.";
 			return;
 		}
-		SKSE::GetTaskInterface()->AddTask([this, rec, refID]() {
+		Core::QueueMainTask([this, rec, refID]() {
 			auto*       eng = Runtime::TransformOverrideEngine::GetSingleton();
 			std::string msg;
 			if (!eng->SaveRecord(rec, msg)) {
@@ -2776,7 +2777,7 @@ namespace Krypton::Preview
 			handle = refHandle_;
 			refID = report_.refFormID;
 		}
-		SKSE::GetTaskInterface()->AddTask([this, handle, refID]() {
+		Core::QueueMainTask([this, handle, refID]() {
 			auto* eng = Runtime::TransformOverrideEngine::GetSingleton();
 			eng->ClearPreviewRule(refID);
 			auto* ref = handle.get().get();
@@ -2819,7 +2820,7 @@ namespace Krypton::Preview
 			RevertActiveTransform();
 			return;
 		}
-		SKSE::GetTaskInterface()->AddTask([refID]() {
+		Core::QueueMainTask([refID]() {
 			Runtime::TransformOverrideEngine::GetSingleton()->ClearPreviewRule(refID);
 		});
 		RevertSavedTransformRule(refSpec);
@@ -2843,7 +2844,7 @@ namespace Krypton::Preview
 			refID = report_.refFormID;
 			cur = activeTransform_;
 		}
-		SKSE::GetTaskInterface()->AddTask([this, handle, refID, cur]() mutable {
+		Core::QueueMainTask([this, handle, refID, cur]() mutable {
 			auto* ref = handle.get().get();
 			if (!ref) {
 				return;
@@ -2870,7 +2871,7 @@ namespace Krypton::Preview
 	void PreviewSession::RevertSavedTransformRule(std::string_view a_refSpec)
 	{
 		const std::string spec{ a_refSpec };
-		SKSE::GetTaskInterface()->AddTask([this, spec]() {
+		Core::QueueMainTask([this, spec]() {
 			auto*       eng = Runtime::TransformOverrideEngine::GetSingleton();
 			std::string msg;
 			if (!eng->RemoveRecord(spec, msg)) {
@@ -2902,7 +2903,7 @@ namespace Krypton::Preview
 			handle = refHandle_;
 		}
 		const std::string path{ a_nifPath };
-		SKSE::GetTaskInterface()->AddTask([handle, path]() {
+		Core::QueueMainTask([handle, path]() {
 			if (auto* ref = handle.get().get(); ref) {
 				Runtime::VfxAttachEngine::GetSingleton()->ShowAudition(ref, path);
 			}
@@ -2919,7 +2920,7 @@ namespace Krypton::Preview
 			}
 			handle = refHandle_;
 		}
-		SKSE::GetTaskInterface()->AddTask([handle, a_shaderID]() {
+		Core::QueueMainTask([handle, a_shaderID]() {
 			if (auto* ref = handle.get().get(); ref) {
 				Runtime::EffectShaderEngine::GetSingleton()->ShowAudition(ref, a_shaderID);
 			}
@@ -2937,7 +2938,7 @@ namespace Krypton::Preview
 			handle = refHandle_;
 		}
 		const std::string label{ a_presetName };
-		SKSE::GetTaskInterface()->AddTask([handle, label, a_emitter]() {
+		Core::QueueMainTask([handle, label, a_emitter]() {
 			if (auto* ref = handle.get().get(); ref) {
 				Runtime::EnbLightEngine::GetSingleton()->ShowAuditionEmitter(ref, label, a_emitter);
 			}
@@ -2946,7 +2947,7 @@ namespace Krypton::Preview
 
 	void PreviewSession::StopAllAuditions()
 	{
-		SKSE::GetTaskInterface()->AddTask([]() {
+		Core::QueueMainTask([]() {
 			Runtime::SoundAttachEngine::GetSingleton()->StopTestSound();
 			Runtime::VfxAttachEngine::GetSingleton()->StopAudition();
 			Runtime::EffectShaderEngine::GetSingleton()->StopAudition();
@@ -3029,7 +3030,7 @@ namespace Krypton::Preview
 	void PreviewSession::TeleportToRule(std::string_view a_key)
 	{
 		const std::string key{ a_key };
-		SKSE::GetTaskInterface()->AddTask([this, key]() {
+		Core::QueueMainTask([this, key]() {
 			StopAllAuditions();
 			bool        crossCell = false;
 			std::string msg;
@@ -3056,7 +3057,7 @@ namespace Krypton::Preview
 
 	void PreviewSession::TeleportBack()
 	{
-		SKSE::GetTaskInterface()->AddTask([this]() {
+		Core::QueueMainTask([this]() {
 			StopAllAuditions();
 			bool        crossCell = false;
 			std::string msg;
@@ -3078,7 +3079,7 @@ namespace Krypton::Preview
 	void PreviewSession::InspectByRefSpec(std::string_view a_refSpec)
 	{
 		const std::string spec{ a_refSpec };
-		SKSE::GetTaskInterface()->AddTask([this, spec]() {
+		Core::QueueMainTask([this, spec]() {
 			const auto formID = FormUtils::ResolveFormSpec(spec);
 			auto*      ref = formID != 0 ? RE::TESForm::LookupByID<RE::TESObjectREFR>(formID) : nullptr;
 			if (!ref || ref->IsDeleted() || ref->IsDisabled() || !ref->Get3D()) {
@@ -3093,7 +3094,7 @@ namespace Krypton::Preview
 	void PreviewSession::RestoreBackup(const std::filesystem::path& a_backupPath, std::string_view a_prefix)
 	{
 		const std::string prefix{ a_prefix };
-		SKSE::GetTaskInterface()->AddTask([this, a_backupPath, prefix]() {
+		Core::QueueMainTask([this, a_backupPath, prefix]() {
 			std::string msg;
 			if (!Runtime::RestoreBackupFile(a_backupPath, prefix, msg)) {
 				std::scoped_lock lock(mutex_);

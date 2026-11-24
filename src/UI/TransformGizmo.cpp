@@ -1,4 +1,5 @@
 #include "UI/TransformGizmo.h"
+#include "Core/MainTask.h"
 
 #include "UI/Theme.h"
 
@@ -219,7 +220,7 @@ namespace Krypton::UI
 		}
 		const Runtime::TransformRule copy = a_rule;
 		const bool                   isLiveDrag = !a_commit;
-		SKSE::GetTaskInterface()->AddTask([this, copy, isLiveDrag]() {
+		Core::QueueMainTask([this, copy, isLiveDrag]() {
 			Preview::PreviewSession::GetSingleton()->PreviewTransform(copy, isLiveDrag);
 			taskPending_.store(false, std::memory_order_release);
 		});

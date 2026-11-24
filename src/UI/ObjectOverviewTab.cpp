@@ -1,4 +1,5 @@
 #include "UI/ObjectOverviewTab.h"
+#include "Core/MainTask.h"
 
 #include "Runtime/ModelSwapEngine.h"
 #include "UI/Theme.h"
@@ -7,9 +8,9 @@ namespace Krypton::UI::ObjectOverview
 {
 	namespace
 	{
-		void Queue(std::function<void()> a_fn)
+		void Queue(std::function<void()> a_fn, std::source_location a_loc = std::source_location::current())
 		{
-			SKSE::GetTaskInterface()->AddTask(std::move(a_fn));
+			Core::QueueMainTask(std::move(a_fn), a_loc);
 		}
 
 		bool HasFormOverride(const Preview::SessionSnapshot& a_snap)

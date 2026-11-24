@@ -1,4 +1,5 @@
 #include "Runtime/BaseFormManager.h"
+#include "Core/MainTask.h"
 #include "Runtime/ObjectTransformManager.h"
 #include "Runtime/Reference3DRefresher.h"
 #include "Utils/FormUtils.h"
@@ -18,7 +19,7 @@ namespace Krypton::Runtime
 			return;
 		}
 
-		taskIfc->AddTask([a_handle, a_newBaseID, a_onComplete]() {
+		Core::QueueMainTask([a_handle, a_newBaseID, a_onComplete]() {
 			auto refPtr = a_handle.get();
 			auto* ref = refPtr.get();
 			if (!ref) {

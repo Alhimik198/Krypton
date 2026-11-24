@@ -1,4 +1,5 @@
 #include "UI/EffectsTabsUI.h"
+#include "Core/MainTask.h"
 
 #include "Assets/EffectLibrary.h"
 #include "Runtime/EffectCommon.h"
@@ -22,9 +23,9 @@ namespace Krypton::UI::EffectsTabs
 		using Theme::kMuted;
 		using Theme::kWarn;
 
-		void Queue(std::function<void()> a_fn)
+		void Queue(std::function<void()> a_fn, std::source_location a_loc = std::source_location::current())
 		{
-			SKSE::GetTaskInterface()->AddTask(std::move(a_fn));
+			Core::QueueMainTask(std::move(a_fn), a_loc);
 		}
 
 		std::string ExtractFileName(std::string_view a_path)

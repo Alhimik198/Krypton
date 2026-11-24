@@ -1,4 +1,6 @@
 #include "UI/HotkeyManager.h"
+#include "Core/PerfMonitor.h"
+#include "Core/MainTask.h"
 #include "Preview/PreviewSession.h"
 #include "UI/OverlayRenderer.h"
 #include "Utils/FormUtils.h"
@@ -159,8 +161,16 @@ namespace Krypton::UI
 
 	void HotkeyManager::ProcessInputQueueHook::thunk(RE::BSTEventSource<RE::InputEvent*>* a_dispatcher, RE::InputEvent* const* a_events)
 	{
+		// Only Krypton's filtering is timed; orig() below dispatches to the whole game.
+		std::optional<Core::PerfMonitor::ScopedHook> timer;
+		timer.emplace(Core::PerfMonitor::Hook::InputQueue);
+		auto callOrig = [&](RE::InputEvent* const* a_ev) {
+			timer.reset();
+			orig(a_dispatcher, a_ev);
+		};
+
 		if (!a_events) {
-			orig(a_dispatcher, a_events);
+			callOrig(a_events);
 			return;
 		}
 
@@ -179,7 +189,7 @@ namespace Krypton::UI
 
 		// Never hijack keys while Skyrim menus are open unless our overlay itself is already active.
 		if (inMenu && !overlayVisible) {
-			orig(a_dispatcher, a_events);
+			callOrig(a_events);
 			return;
 		}
 
@@ -196,11 +206,11 @@ namespace Krypton::UI
 
 				if (dev == RE::INPUT_DEVICE::kKeyboard && btn->IsDown() && code == self->keyToggle_) {
 					if (overlayVisible) {
-						SKSE::GetTaskInterface()->AddTask([]() {
+						Core::QueueMainTask([]() {
 							Preview::PreviewSession::GetSingleton()->ClosePanel();
 						});
 					} else {
-						SKSE::GetTaskInterface()->AddTask([]() {
+						Core::QueueMainTask([]() {
 							Preview::PreviewSession::GetSingleton()->OpenPanel();
 						});
 					}
@@ -234,10 +244,10 @@ namespace Krypton::UI
 
 		if (keptCount == 0) {
 			constexpr RE::InputEvent* const empty[] = { nullptr };
-			orig(a_dispatcher, empty);
+			callOrig(empty);
 		} else {
 			RE::InputEvent* const out[] = { first };
-			orig(a_dispatcher, out);
+			callOrig(out);
 		}
 	}
 }

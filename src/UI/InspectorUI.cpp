@@ -1,4 +1,5 @@
 #include "UI/InspectorUI.h"
+#include "Core/MainTask.h"
 #include "Assets/BsaIndex.h"
 #include "Assets/MeshVariantResolver.h"
 #include "BOS/BOSConfigParser.h"
@@ -34,9 +35,9 @@ namespace Krypton::UI
 		using Theme::kMuted;
 		using Theme::kWarn;
 
-		void Queue(std::function<void()> a_fn)
+		void Queue(std::function<void()> a_fn, std::source_location a_loc = std::source_location::current())
 		{
-			SKSE::GetTaskInterface()->AddTask(std::move(a_fn));
+			Core::QueueMainTask(std::move(a_fn), a_loc);
 		}
 
 		void CopyButton(const char* a_id, const std::string& a_value)

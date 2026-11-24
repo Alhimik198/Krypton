@@ -1,4 +1,6 @@
 #include "Runtime/ModelSwapEngine.h"
+#include "Core/MainTask.h"
+#include "Core/PerfMonitor.h"
 
 #include "Assets/MeshVariantResolver.h"
 #include "MO2/ModIndex.h"
@@ -26,9 +28,102 @@ namespace Krypton::Runtime
 		constexpr std::size_t kLoad3DSlot = 0x6A;
 		constexpr std::size_t kShouldBackgroundCloneSlot = 0x6D;
 
-		// Load3D runs on worker threads during cell streaming, and nested loads
-		// happen for a single reference, so the lock has to be recursive.
-		std::recursive_mutex g_swapMutex;
+		// Load3D runs on streaming worker threads as well as the main thread. A model swap
+		// rewrites the base form's TESModel path for the duration of one Load3D, and that
+		// base is shared by every reference of it, so loads of the same base must not
+		// overlap a swap. Bases are hashed onto stripes: a swap holds its stripe exclusive,
+		// any other load while overrides exist holds it shared. Nested Load3D calls on the
+		// same thread (a ref loading its children) re-enter a stripe they already hold
+		// without locking it again, which a plain shared_mutex would deadlock on.
+		constexpr std::size_t                   kBaseStripeCount = 256;
+		std::array<std::shared_mutex, kBaseStripeCount> g_baseStripes;
+		thread_local std::vector<std::uint32_t> t_heldStripes;
+		std::atomic<bool>                       g_loggedNestedSwap{ false };
+
+		// Bases that a swap may touch. Only ever grows; tiny (one entry per overridden base).
+		std::shared_mutex              g_swapBasesMutex;
+		std::unordered_set<RE::FormID> g_swapBases;
+		std::atomic<bool>              g_anySwapBase{ false };
+
+		void MarkSwapBase(RE::FormID a_baseID)
+		{
+			if (a_baseID == 0) {
+				return;
+			}
+			{
+				std::shared_lock lk(g_swapBasesMutex);
+				if (g_swapBases.contains(a_baseID)) {
+					return;
+				}
+			}
+			std::unique_lock lk(g_swapBasesMutex);
+			g_swapBases.insert(a_baseID);
+			g_anySwapBase.store(true, std::memory_order_release);
+		}
+
+		bool IsSwapBase(RE::FormID a_baseID)
+		{
+			if (a_baseID == 0 || !g_anySwapBase.load(std::memory_order_acquire)) {
+				return false;
+			}
+			std::shared_lock lk(g_swapBasesMutex);
+			return g_swapBases.contains(a_baseID);
+		}
+
+		std::uint32_t BaseStripe(RE::FormID a_baseID) noexcept
+		{
+			return static_cast<std::uint32_t>((a_baseID * 2654435761u) >> 24) & (kBaseStripeCount - 1);
+		}
+
+		class BaseModelGuard
+		{
+		public:
+			BaseModelGuard(RE::FormID a_baseID, bool a_exclusive)
+			{
+				if (a_baseID == 0) {
+					return;
+				}
+				stripe_ = BaseStripe(a_baseID);
+				if (std::ranges::find(t_heldStripes, stripe_) != t_heldStripes.end()) {
+					if (a_exclusive && !g_loggedNestedSwap.exchange(true)) {
+						logger::warn("[ModelSwapEngine] Nested Load3D swaps a base on a stripe this thread already holds; "
+									 "running it without the exclusive lock (logged once).");
+					}
+					return;
+				}
+				if (a_exclusive) {
+					g_baseStripes[stripe_].lock();
+				} else {
+					g_baseStripes[stripe_].lock_shared();
+				}
+				exclusive_ = a_exclusive;
+				locked_ = true;
+				t_heldStripes.push_back(stripe_);
+			}
+
+			~BaseModelGuard()
+			{
+				if (!locked_) {
+					return;
+				}
+				if (const auto it = std::ranges::find(t_heldStripes, stripe_); it != t_heldStripes.end()) {
+					t_heldStripes.erase(it);
+				}
+				if (exclusive_) {
+					g_baseStripes[stripe_].unlock();
+				} else {
+					g_baseStripes[stripe_].unlock_shared();
+				}
+			}
+
+			BaseModelGuard(const BaseModelGuard&) = delete;
+			BaseModelGuard& operator=(const BaseModelGuard&) = delete;
+
+		private:
+			std::uint32_t stripe_{ 0 };
+			bool          exclusive_{ false };
+			bool          locked_{ false };
+		};
 
 		std::string_view TrimPipeField(std::string_view a_field)
 		{
@@ -89,9 +184,17 @@ namespace Krypton::Runtime
 	{
 		auto* engine = ModelSwapEngine::GetSingleton();
 		engine->load3DCalls_.fetch_add(1, std::memory_order_relaxed);
+		// Krypton's own cost only: time spent inside the game's Load3D is excluded.
+		Core::PerfMonitor::ScopedHook timer(Core::PerfMonitor::Hook::Load3D, a_ref ? a_ref->GetFormID() : 0);
+		auto callOrig = [&]() {
+			const auto t0 = Core::PerfMonitor::NowUs();
+			auto*      res = orig(a_ref, a_backgroundLoading);
+			timer.Exclude(Core::PerfMonitor::NowUs() - t0);
+			return res;
+		};
 
 		if (!a_ref) {
-			return orig(a_ref, a_backgroundLoading);
+			return callOrig();
 		}
 
 		// Apply persistent/preview Pos/Rot/Scale BEFORE Load3D builds 3D & Havok bodies
@@ -112,7 +215,7 @@ namespace Krypton::Runtime
 				return;
 			}
 			const auto handle = a_ref->GetHandle();
-			SKSE::GetTaskInterface()->AddTask([handle, needTrans, needMat, needLight, needVfx, needShader, needSound]() {
+			Core::QueueMainTask([handle, needTrans, needMat, needLight, needVfx, needShader, needSound]() {
 				if (needTrans) {
 					TransformOverrideEngine::GetSingleton()->ApplyToHandle(handle);
 				}
@@ -134,32 +237,44 @@ namespace Krypton::Runtime
 			});
 		};
 
-		std::optional<std::string> override;
-		if (engine->hasAnyOverride_.load(std::memory_order_relaxed)) {
-			try {
-				override = engine->ResolveOverride(a_ref->GetFormID(),
-					a_ref->GetBaseObject() ? a_ref->GetBaseObject()->GetFormID() : 0);
-			} catch (...) {
-				override.reset();
-			}
-		}
-
-		if (!override || override->empty()) {
-			auto* res = orig(a_ref, a_backgroundLoading);
+		if (!engine->hasAnyOverride_.load(std::memory_order_relaxed)) {
+			auto* res = callOrig();
 			queueObjectEffectsIfNeeded(res);
 			return res;
 		}
 
-		std::scoped_lock lock(g_swapMutex);
-		RE::NiAVObject*  result = nullptr;
-		bool             applied = false;
+		auto*            base = a_ref->GetBaseObject();
+		const RE::FormID baseID = base ? base->GetFormID() : 0;
+
+		std::optional<std::string> override;
+		try {
+			override = engine->ResolveOverride(a_ref->GetFormID(), baseID);
+		} catch (...) {
+			override.reset();
+		}
+
+		if (!override || override->empty()) {
+			// A swap rewrites the base form's TESModel path for the duration of a Load3D,
+			// and that base is shared by every reference of it. For bases that can be
+			// swapped, hold the base's stripe shared so this load never reads a path
+			// another thread has swapped in. Other bases take no lock at all.
+			BaseModelGuard guard(IsSwapBase(baseID) ? baseID : 0, false);
+			auto*          res = callOrig();
+			queueObjectEffectsIfNeeded(res);
+			return res;
+		}
+
+		RE::NiAVObject* result = nullptr;
+		bool            applied = false;
+		MarkSwapBase(baseID);  // covers refs whose base could not be looked up at registration
 		{
-			ScopedModelSwap swap(a_ref->GetBaseObject(), *override);
+			BaseModelGuard  guard(baseID, true);
+			ScopedModelSwap swap(base, *override);
 			applied = swap.Applied();
 			if (applied) {
 				engine->swapCount_.fetch_add(1);
 			}
-			result = orig(a_ref, a_backgroundLoading);
+			result = callOrig();
 		}
 
 		// Safe fallback (C): if the engine failed to produce 3D for the overridden path,
@@ -176,7 +291,10 @@ namespace Krypton::Runtime
 			logger::error("[ModelSwapEngine] Load3D Ref={}: {} — running fallback orig Load3D...",
 				FormUtils::FormatHexFormID(a_ref->GetFormID()), err);
 
-			result = orig(a_ref, a_backgroundLoading);
+			{
+				BaseModelGuard guard(baseID, false);  // baseID is a swap base by now
+				result = callOrig();
+			}
 			logger::info("[ModelSwapEngine] Fallback Load3D Ref={} -> node={}{}",
 				FormUtils::FormatHexFormID(a_ref->GetFormID()),
 				result != nullptr,
@@ -262,6 +380,24 @@ namespace Krypton::Runtime
 
 	void ModelSwapEngine::RecomputeFastPathLocked()
 	{
+		// Register the bases that can be swapped before the fast path turns on, so loads of
+		// those bases start taking their stripe before the first swap can happen.
+		for (const auto& [baseID, rec] : persistentByBase_) {
+			MarkSwapBase(baseID);
+		}
+		auto markRefBase = [](RE::FormID a_refID) {
+			if (const auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_refID); ref) {
+				if (const auto* base = ref->GetBaseObject(); base) {
+					MarkSwapBase(base->GetFormID());
+				}
+			}
+		};
+		for (const auto& [refID, path] : previewByRef_) {
+			markRefBase(refID);
+		}
+		for (const auto& [refID, rec] : persistentByRef_) {
+			markRefBase(refID);
+		}
 		hasAnyOverride_.store(!previewByRef_.empty() || !persistentByRef_.empty() || !persistentByBase_.empty());
 	}
 

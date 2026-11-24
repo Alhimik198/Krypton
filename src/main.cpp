@@ -1,4 +1,5 @@
 #include "PCH.h"
+#include "Core/MainTask.h"
 
 #include "KryptonVersion.h"
 
@@ -150,7 +151,7 @@ namespace
 			case SKSE::MessagingInterface::kPostLoadGame:
 				logger::info("[Lifecycle] kPostLoadGame received.");
 				Krypton::BOS::BOSRuntimeTracker::GetSingleton()->LogSummary();
-				SKSE::GetTaskInterface()->AddTask([]() {
+				Krypton::Core::QueueMainTask([]() {
 					Krypton::Runtime::TransformOverrideEngine::GetSingleton()->RefreshAllLoaded();
 					Krypton::Runtime::MaterialOverrideEngine::GetSingleton()->RefreshAllLoaded();
 					Krypton::Runtime::EnbLightEngine::GetSingleton()->RefreshAllLoaded();

@@ -15,6 +15,7 @@
 #include <imgui_impl_dx11.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -31,6 +32,7 @@
 #include <optional>
 #include <ranges>
 #include <shared_mutex>
+#include <source_location>
 #include <sstream>
 #include <string>
 #include <string_view>
