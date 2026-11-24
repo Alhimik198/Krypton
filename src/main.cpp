@@ -1,5 +1,7 @@
 #include "PCH.h"
 
+#include "KryptonVersion.h"
+
 #include "Assets/BsaIndex.h"
 #include "Assets/EffectLibrary.h"
 #include "Assets/MeshVariantResolver.h"
@@ -103,8 +105,8 @@ namespace
 
 				if (auto* console = RE::ConsoleLog::GetSingleton(); console) {
 					const auto toggleName = Krypton::UI::HotkeyManager::GetSingleton()->GetToggleKeyName();
-					console->Print(std::format("[Krypton] Runtime Editor v1.8.2 ready — press {} to toggle panel and pick objects with mouse",
-						toggleName).c_str());
+					console->Print(std::format("[Krypton] Runtime Editor v{} ready — press {} to toggle panel and pick objects with mouse",
+						KRYPTON_VERSION_STRING, toggleName).c_str());
 					const auto* index = Krypton::MO2::ModIndex::GetSingleton();
 					const auto* bsa = Krypton::Assets::BsaIndex::GetSingleton();
 					console->Print(std::format("[Krypton] MO2: {} mods | BSAs: {} ({} NIFs) | Lights:{} VFX:{} Mat:{} Shaders:{} Sounds:{} Trans:{}",
@@ -177,7 +179,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	const auto skseVer = a_skse ? a_skse->SKSEVersion() : 0;
 
 	logger::info("============================================================");
-	logger::info("Krypton — Runtime Editor v1.8.2 starting...");
+	logger::info("Krypton — Runtime Editor v{} starting...", KRYPTON_VERSION_STRING);
 	logger::info("Skyrim Runtime: {} | SKSE Version: 0x{:08X}", runtimeVer.string(), skseVer);
 	logger::info("Companion DLLs: po3_BaseObjectSwapper={}, po3_Tweaks={}",
 		::GetModuleHandleW(L"po3_BaseObjectSwapper.dll") != nullptr,

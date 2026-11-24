@@ -44,12 +44,17 @@ configure_file(
     ${CMAKE_CURRENT_BINARY_DIR}/version.rc
     @ONLY
 )
+configure_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/Version.h.in
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/KryptonVersion.h
+    @ONLY
+)
 
 add_commonlibsse_plugin(
     ${PROJECT_NAME}
     NAME "Krypton"
     AUTHOR "Krypton"
-    VERSION 1.8.2.0
+    VERSION ${PROJECT_VERSION}
     MINIMUM_SKSE_VERSION 0.0.0.0
     SOURCES
         ${SOURCES}
@@ -76,6 +81,7 @@ target_include_directories(
     ${PROJECT_NAME}
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_BINARY_DIR}/generated
 )
 
 target_link_libraries(
@@ -91,11 +97,40 @@ target_link_libraries(
         d3dcompiler.lib
 )
 
-# Output copy strictly to MO2 test mod SKSE\Plugins directory (1 DLL, no extra files)
-set(SKYRIM_PLUGINS_OUTPUT "X:/LastriumApp/legacy-build-9/modpack/mods/test/SKSE/Plugins")
-add_custom_command(
-    TARGET ${PROJECT_NAME} POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${SKYRIM_PLUGINS_OUTPUT}"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:${PROJECT_NAME}>" "${SKYRIM_PLUGINS_OUTPUT}/$<TARGET_FILE_NAME:${PROJECT_NAME}>"
-    COMMENT "Deploying Krypton.dll to X:/LastriumApp/legacy-build-9/modpack/mods/test/SKSE/Plugins"
-)
+# ---------------------------------------------------------------------------
+# Deployment (optional)
+#   KRYPTON_DEPLOY_DIR            - target SKSE/Plugins folder; empty disables deploy.
+#                                   Can also come from the KRYPTON_DEPLOY_DIR env var.
+#   KRYPTON_DEPLOY_OVERWRITE_INI  - OFF (default): Krypton.ini is copied only if missing,
+#                                   so user edits of the deployed ini survive rebuilds.
+# ---------------------------------------------------------------------------
+if(DEFINED ENV{KRYPTON_DEPLOY_DIR})
+    set(_kr_default_deploy "$ENV{KRYPTON_DEPLOY_DIR}")
+else()
+    set(_kr_default_deploy "")
+endif()
+set(KRYPTON_DEPLOY_DIR "${_kr_default_deploy}" CACHE PATH "SKSE/Plugins folder to deploy Krypton.dll/Krypton.ini into (empty = no deploy)")
+option(KRYPTON_DEPLOY_OVERWRITE_INI "Overwrite an existing deployed Krypton.ini on every build" OFF)
+
+if(KRYPTON_DEPLOY_DIR)
+    set(_kr_ini_src "${CMAKE_CURRENT_SOURCE_DIR}/config/Krypton.ini")
+    set(_kr_ini_dst "${KRYPTON_DEPLOY_DIR}/Krypton.ini")
+    if(KRYPTON_DEPLOY_OVERWRITE_INI)
+        set(_kr_ini_cmd ${CMAKE_COMMAND} -E copy_if_different "${_kr_ini_src}" "${_kr_ini_dst}")
+    else()
+        set(_kr_ini_cmd ${CMAKE_COMMAND} -DSRC=${_kr_ini_src} -DDST=${_kr_ini_dst}
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CopyIfMissing.cmake")
+    endif()
+
+    add_custom_command(
+        TARGET ${PROJECT_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${KRYPTON_DEPLOY_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:${PROJECT_NAME}>" "${KRYPTON_DEPLOY_DIR}/$<TARGET_FILE_NAME:${PROJECT_NAME}>"
+        COMMAND ${_kr_ini_cmd}
+        COMMENT "Deploying Krypton ${PROJECT_VERSION} to ${KRYPTON_DEPLOY_DIR}"
+        VERBATIM
+    )
+    message(STATUS "Krypton: deploy -> ${KRYPTON_DEPLOY_DIR} (overwrite ini: ${KRYPTON_DEPLOY_OVERWRITE_INI})")
+else()
+    message(STATUS "Krypton: KRYPTON_DEPLOY_DIR not set, post-build deploy disabled")
+endif()
