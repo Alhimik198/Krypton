@@ -1,5 +1,6 @@
 #include "BOS/BOSRuntimeTracker.h"
 #include "Core/PerfMonitor.h"
+#include "Core/SaveGuard.h"
 #include "Utils/FormUtils.h"
 
 namespace Krypton::BOS
@@ -47,6 +48,11 @@ namespace Krypton::BOS
 			const auto t0 = Core::PerfMonitor::NowUs();
 			func(a_ref);
 			timer.Exclude(Core::PerfMonitor::NowUs() - t0);
+		}
+
+		// Deleted with Krypton this session: BOS has not read the new ini yet, hide it the way BOS would.
+		if (a_ref && Core::SaveGuard::IsDeletedThisSession(a_ref->GetFormID())) {
+			a_ref->formFlags |= RE::TESForm::RecordFlags::kDisabled;
 		}
 
 		if (a_ref && preBaseID != 0) {

@@ -587,6 +587,26 @@ namespace Krypton::Runtime
 			}
 		}
 
+		if (!REL::Module::IsSE()) {
+			// The loose-file tree registration addresses are only known for SE 1.5.97. On AE, files
+			// created after startup (generated previews) may not be found until the game restarts.
+			static std::once_flag s_warned;
+			std::call_once(s_warned, []() {
+				logger::warn("[ModelSwapEngine] RegisterLooseAsset: loose-file registration is SE-only; "
+							 "on this runtime newly generated meshes may need a game restart.");
+			});
+		}
+
+		if (!REL::Module::IsSE()) {
+			// The loose-file tree registration addresses are only known for SE 1.5.97. On AE, files
+			// created after startup (generated previews) may not be found until the game restarts.
+			static std::once_flag s_warned;
+			std::call_once(s_warned, []() {
+				logger::warn("[ModelSwapEngine] RegisterLooseAsset: loose-file registration is SE-only; "
+							 "on this runtime newly generated meshes may need a game restart.");
+			});
+		}
+
 		RE::NiPointer<RE::NiNode>       modelNode;
 		RE::BSModelDB::DBTraits::ArgsType args{};
 		const auto                        demandErr = RE::BSModelDB::Demand(relModel.c_str(), modelNode, args);

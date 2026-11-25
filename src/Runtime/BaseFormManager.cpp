@@ -1,5 +1,6 @@
 #include "Runtime/BaseFormManager.h"
 #include "Core/MainTask.h"
+#include "Core/SaveGuard.h"
 #include "Runtime/ObjectTransformManager.h"
 #include "Runtime/Reference3DRefresher.h"
 #include "Utils/FormUtils.h"
@@ -51,6 +52,8 @@ namespace Krypton::Runtime
 			const auto refID = ref->GetFormID();
 
 			ref->SetObjectReference(newBase);
+			// Previews and live BOS reverts must not pin the base object in the save.
+			Core::SaveGuard::Track(refID, Core::SaveGuard::kBaseObjectBits);
 
 			logger::info("[BaseFormManager] Ref {}: base {} -> {}, queueing 3D rebuild.",
 				FormUtils::FormatHexFormID(refID),

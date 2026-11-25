@@ -1,4 +1,5 @@
 #include "Runtime/TransformOverrideEngine.h"
+#include "Core/SaveGuard.h"
 
 #include "Runtime/Reference3DRefresher.h"
 #include "Utils/FormUtils.h"
@@ -721,6 +722,10 @@ namespace Krypton::Runtime
 
 		if ((!effective || !effective->enabled || !effective->HasAnyEffect()) && !wasTouchedByUs) {
 			return false;
+		}
+		if ((effective && (effective->hasTransform || effective->hasOriginal)) || virgin.valid) {
+			// MoveTo / SetPosition / SetAngle below mark the ref as moved; keep that out of the save.
+			Core::SaveGuard::Track(refID, Core::SaveGuard::kTransformBits);
 		}
 
 		std::vector<RE::NiAVObject*> nodes;

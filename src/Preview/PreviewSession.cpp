@@ -1,5 +1,6 @@
 #include "Preview/PreviewSession.h"
 #include "Core/MainTask.h"
+#include "Core/SaveGuard.h"
 #include "Assets/EffectLibrary.h"
 #include "Assets/MeshVariantResolver.h"
 #include "BOS/BOSConfigParser.h"
@@ -1611,6 +1612,10 @@ namespace Krypton::Preview
 
 			Runtime::BookmarkManager::GetSingleton()->RecordCurrentPlayerLocation(refSpec, displayName, ref);
 			ref->Disable();
+			// The BOS ini rule hides it on every future load; the save must not pin the disabled flag,
+			// or the object would stay hidden after the rule (or Krypton) is removed.
+			Core::SaveGuard::Track(refID, Core::SaveGuard::kFormFlagsBits);
+			Core::SaveGuard::MarkDeleted(refID);
 			BOS::BOSConfigParser::GetSingleton()->LoadAll();
 			History::HistoryManager::GetSingleton()->RecordNote(refID, History::HistoryEventType::UserSaved,
 				std::format("Deleted reference {} [posA(..., -30000), flags(0x800)]", refSpec));
@@ -1654,6 +1659,8 @@ namespace Krypton::Preview
 		}
 
 		Core::QueueMainTask([this, rec]() {
+			Core::SaveGuard::UnmarkDeleted(rec.refFormID);
+			Core::SaveGuard::Untrack(rec.refFormID, Core::SaveGuard::kFormFlagsBits);
 			std::string msg;
 			if (!Override::OverrideGenerator::RemoveDisableTransform(rec.refBosSpec, msg)) {
 				logger::warn("[PreviewSession] UndoDelete INI removal warning: {}", msg);
@@ -1853,6 +1860,8 @@ namespace Krypton::Preview
 			bool             updatedLive = false;
 
 			if (a_isDelete && formID != 0) {
+				Core::SaveGuard::UnmarkDeleted(formID);
+				Core::SaveGuard::Untrack(formID, Core::SaveGuard::kFormFlagsBits);
 				if (auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(formID); ref) {
 					if (ref->GetPosition().z < -25000.0f) {
 						if (const auto bm = Runtime::BookmarkManager::GetSingleton()->FindBookmark(lhsSpec); bm && bm->hasObjOrigPos) {

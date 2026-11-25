@@ -1,5 +1,6 @@
 #include "PCH.h"
 #include "Core/MainTask.h"
+#include "Core/SaveGuard.h"
 
 #include "KryptonVersion.h"
 
@@ -142,6 +143,12 @@ namespace
 					Krypton::UI::OverlayRenderer::GetSingleton()->IsInstalled());
 				break;
 
+			case SKSE::MessagingInterface::kSaveGame:
+				// Sent before the game serializes: drop Krypton's change data so edits never get baked
+				// into the save (they are re-applied from the rule files on every load).
+				Krypton::Core::SaveGuard::OnBeforeSave();
+				break;
+
 			case SKSE::MessagingInterface::kPreLoadGame:
 			case SKSE::MessagingInterface::kNewGame:
 				logger::info("[Lifecycle] Game load/new game started — clearing active preview session.");
@@ -152,6 +159,7 @@ namespace
 				logger::info("[Lifecycle] kPostLoadGame received.");
 				Krypton::BOS::BOSRuntimeTracker::GetSingleton()->LogSummary();
 				Krypton::Core::QueueMainTask([]() {
+					Krypton::Core::SaveGuard::ReapplyDeletes();
 					Krypton::Runtime::TransformOverrideEngine::GetSingleton()->RefreshAllLoaded();
 					Krypton::Runtime::MaterialOverrideEngine::GetSingleton()->RefreshAllLoaded();
 					Krypton::Runtime::EnbLightEngine::GetSingleton()->RefreshAllLoaded();
