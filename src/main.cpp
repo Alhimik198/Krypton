@@ -21,6 +21,7 @@
 #include "Runtime/VfxAttachEngine.h"
 #include "UI/HotkeyManager.h"
 #include "UI/OverlayRenderer.h"
+#include "UI/Settings.h"
 #include "Utils/FormUtils.h"
 
 #include <cstdlib>
@@ -99,6 +100,7 @@ namespace
 				Krypton::Runtime::SoundAttachEngine::GetSingleton()->Initialize();
 				Krypton::Runtime::TransformOverrideEngine::GetSingleton()->Initialize();
 				Krypton::Runtime::BookmarkManager::GetSingleton()->Initialize();
+				Krypton::UI::Settings::GetSingleton()->ApplyLanguage();
 				logger::info("[Lifecycle] Step 5/6: Installing D3D11 Present overlay...");
 				Krypton::UI::OverlayRenderer::GetSingleton()->Install();
 				logger::info("[Lifecycle] Companion DLLs (kDataLoaded): po3_BaseObjectSwapper={}, po3_Tweaks={}",

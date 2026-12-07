@@ -1,0 +1,60 @@
+#pragma once
+
+#include "UI/Localization.h"
+
+namespace Krypton::UI::Widgets
+{
+	// ---- Dialogs ---------------------------------------------------------------------------------
+	// One modal at a time, drawn by DrawDialogs() at the end of the Krypton window.
+	struct DialogChoice
+	{
+		std::string           label;
+		std::function<void()> action;  // may be empty (just closes)
+		bool                  danger{ false };
+		bool                  primary{ false };
+	};
+
+	// Generic modal with up to three buttons plus "Cancel".
+	void Ask(std::string a_title, std::string a_body, std::vector<DialogChoice> a_choices);
+
+	// Asks before a destructive action (respects the "confirm dangerous actions" setting).
+	void Confirm(std::string a_title, std::string a_body, std::string a_okLabel, std::function<void()> a_onOk);
+
+	bool IsDialogOpen();
+	void DrawDialogs();
+
+	// ---- Status messages -------------------------------------------------------------------------
+	// Feed the session status every frame; changes become toasts and log entries.
+	void TrackStatus(const std::string& a_status);
+	void Notify(const std::string& a_text);  // UI-side message (already translated)
+	void DrawToasts();                        // bottom-right corner of the screen
+	void DrawStatusBar(const char* a_idleHint);
+	std::string TranslateStatus(std::string_view a_status);
+
+	// ---- Small controls --------------------------------------------------------------------------
+	void HelpMarker(const char* a_text);  // "(?)" with a tooltip
+	void Tooltip(const char* a_text);     // tooltip for the last item (also when disabled)
+	bool Chip(const char* a_label, bool a_active, const char* a_tooltip = nullptr);
+	bool DangerButton(const char* a_label, const ImVec2& a_size = ImVec2(0, 0), bool a_small = false);
+	bool PrimaryButton(const char* a_label, const ImVec2& a_size = ImVec2(0, 0), bool a_small = false);
+	void SectionTitle(const char* a_text);
+	void Badge(const char* a_text, const ImVec4& a_color);
+	bool SearchBox(const char* a_id, char* a_buf, std::size_t a_bufSize, const char* a_hint, float a_width = -1.0f);
+
+	// Human names for rule scopes ("only this object", "all copies", ...).
+	const char* ScopeName(int a_scope);  // Runtime::EffectScope as int
+
+	// ---- Search ----------------------------------------------------------------------------------
+	// Splits a query into lower-case words. "fire -small" -> must contain "fire", must not contain "small".
+	struct Query
+	{
+		std::vector<std::string> include;
+		std::vector<std::string> exclude;
+		bool                     Empty() const { return include.empty() && exclude.empty(); }
+	};
+	Query ParseQuery(std::string_view a_text);
+
+	// Returns -1 when the lower-case haystack does not match, otherwise a relevance score
+	// (higher = better: whole-word and prefix hits rank first).
+	int MatchScore(std::string_view a_hayLower, const Query& a_q);
+}

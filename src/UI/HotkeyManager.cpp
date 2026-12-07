@@ -2,7 +2,9 @@
 #include "Core/PerfMonitor.h"
 #include "Core/MainTask.h"
 #include "Preview/PreviewSession.h"
+#include "UI/InspectorUI.h"
 #include "UI/OverlayRenderer.h"
+#include "UI/Settings.h"
 #include "Utils/FormUtils.h"
 
 namespace Krypton::UI
@@ -206,16 +208,24 @@ namespace Krypton::UI
 
 				if (dev == RE::INPUT_DEVICE::kKeyboard && btn->IsDown() && code == self->keyToggle_) {
 					if (overlayVisible) {
-						Core::QueueMainTask([]() {
-							Preview::PreviewSession::GetSingleton()->ClosePanel();
-						});
+						// Asks first when there are unsaved previews (handled by the panel).
+						InspectorUI::RequestClose();
 					} else {
 						Core::QueueMainTask([]() {
 							Preview::PreviewSession::GetSingleton()->OpenPanel();
 						});
 					}
 					suppress = true;
-				} else if (overlayVisible && dev == RE::INPUT_DEVICE::kMouse && btn->IsDown()) {
+				} else if (overlayVisible && dev == RE::INPUT_DEVICE::kMouse &&
+						   code == RE::BSWin32MouseDevice::Key::kRightButton) {
+					// Hold RMB over the scene: walk and look around without closing the panel.
+					if (btn->IsDown() && !overlay->IsMouseOverUi() && Settings::GetSingleton()->Get().freeLook) {
+						overlay->SetFreeLook(true);
+					} else if (btn->IsUp()) {
+						overlay->SetFreeLook(false);
+					}
+					suppress = true;
+				} else if (overlayVisible && dev == RE::INPUT_DEVICE::kMouse && btn->IsDown() && !overlay->IsFreeLook()) {
 					if (code == RE::BSWin32MouseDevice::Key::kWheelUp) {
 						overlay->AddMouseWheel(1.0f);
 					} else if (code == RE::BSWin32MouseDevice::Key::kWheelDown) {
@@ -224,8 +234,9 @@ namespace Krypton::UI
 				}
 			}
 
-			// While the panel is open, lock all game input so mouse/keyboard stay exclusively in the overlay.
-			if (overlayVisible) {
+			// While the panel is open, lock all game input so mouse/keyboard stay exclusively in the overlay
+			// (free look hands movement and camera back to the game).
+			if (overlayVisible && !overlay->IsFreeLook()) {
 				suppress = true;
 			}
 

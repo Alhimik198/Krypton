@@ -22,6 +22,12 @@ namespace Krypton::UI
 
 		// Main-thread control locking via RE::ControlMap::ToggleControls.
 		void LockGameControls(bool a_lock);
+
+		// Free look: while the right mouse button is held over the scene, the game gets mouse and
+		// keyboard back (walk / look around) and the panel stays open. Main thread only.
+		void SetFreeLook(bool a_on);
+		bool IsFreeLook() const { return freeLook_.load(); }
+		bool IsMouseOverUi() const { return mouseOverUi_.load(); }
 		void ResetGameControlsOnLoad();
 
 	private:
@@ -63,6 +69,8 @@ namespace Krypton::UI
 		std::atomic<bool>          visible_{ false };
 		std::atomic<bool>          diagRequested_{ false };
 		std::atomic<float>         pendingWheel_{ 0.0f };
+		std::atomic<bool>          freeLook_{ false };
+		std::atomic<bool>          mouseOverUi_{ false };
 		std::uint32_t              disabledControlFlags_{ 0 };
 
 		std::atomic<std::uint64_t> frameCount_{ 0 };

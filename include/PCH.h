@@ -17,6 +17,9 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <deque>
+#include <set>
+#include <span>
 #include <chrono>
 #include <cmath>
 #include <cctype>

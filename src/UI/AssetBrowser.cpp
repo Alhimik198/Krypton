@@ -1,0 +1,342 @@
+#include "UI/AssetBrowser.h"
+#include "Assets/BsaIndex.h"
+#include "MO2/ModIndex.h"
+#include "UI/Theme.h"
+#include "UI/Widgets.h"
+#include "Utils/FastFileWalk.h"
+#include "Utils/FormUtils.h"
+
+namespace Krypton::UI::AssetBrowser
+{
+	namespace
+	{
+		struct FileEntry
+		{
+			std::string rel;     // lower-case, relative to Data\meshes, backslashes
+			std::string name;    // file name
+			std::string source;  // winning mod / archive
+			bool        loose{ false };
+		};
+
+		struct Folder
+		{
+			std::string      name;
+			std::string      path;  // relative, "" for the root
+			std::vector<int> children;
+			std::vector<int> files;
+			int              total{ 0 };  // files in this folder and below
+		};
+
+		struct Index
+		{
+			std::vector<FileEntry> files;
+			std::vector<Folder>    folders;  // [0] = root
+			std::size_t            looseCount{ 0 };
+			std::size_t            bsaCount{ 0 };
+			double                 buildSeconds{ 0.0 };
+		};
+
+		std::mutex                   s_mutex;
+		std::shared_ptr<const Index> s_index;
+		std::atomic<bool>            s_building{ false };
+		std::atomic<std::size_t>     s_progress{ 0 };
+
+		void AddLoose(std::unordered_map<std::string, FileEntry>& a_map, const std::filesystem::path& a_root, const std::string& a_source)
+		{
+			Utils::WalkFilesWin32(a_root / "meshes", "", [&](const std::string& a_rel, std::uint32_t) {
+				if (!a_rel.ends_with(".nif")) {
+					return;
+				}
+				auto& e = a_map[a_rel];
+				e.rel = a_rel;
+				e.source = a_source;
+				e.loose = true;
+				s_progress.fetch_add(1, std::memory_order_relaxed);
+			});
+		}
+
+		std::shared_ptr<const Index> BuildIndex(std::vector<MO2::ModEntry> a_mods, std::filesystem::path a_overwrite, std::filesystem::path a_game)
+		{
+			const auto t0 = std::chrono::steady_clock::now();
+			std::unordered_map<std::string, FileEntry> map;
+			map.reserve(120000);
+
+			for (auto& [rel, src] : Assets::BsaIndex::GetSingleton()->ListAllPaths()) {
+				auto& e = map[rel];
+				e.rel = rel;
+				e.source = std::move(src);
+				e.loose = false;
+			}
+
+			if (!a_game.empty()) {
+				std::error_code ec;
+				const auto      data = std::filesystem::is_directory(a_game / "Data", ec) ? a_game / "Data" : a_game;
+				AddLoose(map, data, "Data");
+			}
+			std::ranges::sort(a_mods, {}, &MO2::ModEntry::priority);
+			for (const auto& m : a_mods) {
+				if (m.enabled) {
+					AddLoose(map, m.path, m.name);
+				}
+			}
+			if (!a_overwrite.empty()) {
+				AddLoose(map, a_overwrite, "Overwrite");
+			}
+			if (a_mods.empty() && a_overwrite.empty()) {
+				AddLoose(map, std::filesystem::path("Data"), "Data");  // no MO2 layout: walk the (virtual) Data folder
+			}
+
+			auto idx = std::make_shared<Index>();
+			idx->files.reserve(map.size());
+			for (auto& [_, e] : map) {
+				const auto slash = e.rel.find_last_of('\\');
+				e.name = slash == std::string::npos ? e.rel : e.rel.substr(slash + 1);
+				(e.loose ? idx->looseCount : idx->bsaCount)++;
+				idx->files.push_back(std::move(e));
+			}
+			std::ranges::sort(idx->files, {}, &FileEntry::rel);
+
+			idx->folders.push_back(Folder{ "meshes", "", {}, {}, 0 });
+			std::unordered_map<std::string, int> byPath;
+			byPath[""] = 0;
+			for (int fi = 0; fi < static_cast<int>(idx->files.size()); ++fi) {
+				const auto& rel = idx->files[fi].rel;
+				int         parent = 0;
+				std::size_t start = 0;
+				while (true) {
+					const auto slash = rel.find('\\', start);
+					if (slash == std::string::npos) {
+						break;
+					}
+					const std::string path = rel.substr(0, slash);
+					auto              it = byPath.find(path);
+					if (it == byPath.end()) {
+						Folder f;
+						f.name = rel.substr(start, slash - start);
+						f.path = path;
+						idx->folders.push_back(std::move(f));
+						const int id = static_cast<int>(idx->folders.size()) - 1;
+						idx->folders[parent].children.push_back(id);
+						it = byPath.emplace(path, id).first;
+					}
+					idx->folders[parent].total++;
+					parent = it->second;
+					start = slash + 1;
+				}
+				idx->folders[parent].total++;
+				idx->folders[parent].files.push_back(fi);
+			}
+			for (auto& f : idx->folders) {
+				std::ranges::sort(f.children, [&](int a, int b) { return idx->folders[a].name < idx->folders[b].name; });
+			}
+			idx->buildSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+			logger::info("[AssetBrowser] Indexed {} NIFs ({} loose, {} in BSAs) in {:.1f} s.",
+				idx->files.size(), idx->looseCount, idx->bsaCount, idx->buildSeconds);
+			return idx;
+		}
+
+		void StartBuild()
+		{
+			if (s_building.exchange(true)) {
+				return;
+			}
+			s_progress.store(0);
+			const auto* mo2 = MO2::ModIndex::GetSingleton();
+			std::vector<MO2::ModEntry> mods = mo2->GetMods();  // copied here: the worker never touches ModIndex
+			std::thread([mods = std::move(mods), ow = mo2->GetOverwriteDir(), game = mo2->GetGameDir()]() mutable {
+				std::shared_ptr<const Index> idx;
+				try {
+					idx = BuildIndex(std::move(mods), std::move(ow), std::move(game));
+				} catch (const std::exception& e) {
+					logger::error("[AssetBrowser] Index build failed: {}", e.what());
+					idx = std::make_shared<Index>();
+				}
+				{
+					std::scoped_lock lk(s_mutex);
+					s_index = std::move(idx);
+				}
+				s_building.store(false);
+			}).detach();
+		}
+
+		std::shared_ptr<const Index> Current()
+		{
+			std::scoped_lock lk(s_mutex);
+			return s_index;
+		}
+
+		struct BrowserState
+		{
+			int              folder{ -1 };
+			char             search[128]{};
+			std::string      lastQuery;
+			std::vector<int> results;
+			const Index*     resultsFor{ nullptr };
+		};
+
+		BrowserState& StateFor(const char* a_id)
+		{
+			static std::unordered_map<std::string, BrowserState> s_states;
+			return s_states[a_id];
+		}
+
+		void DrawFolderNode(const Index& a_idx, int a_id, BrowserState& a_st)
+		{
+			const auto& f = a_idx.folders[a_id];
+			ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick |
+			                           ImGuiTreeNodeFlags_SpanAvailWidth;
+			if (f.children.empty()) flags |= ImGuiTreeNodeFlags_Leaf;
+			if (a_st.folder == a_id) flags |= ImGuiTreeNodeFlags_Selected;
+			if (a_id == 0) flags |= ImGuiTreeNodeFlags_DefaultOpen;
+			const bool open = ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<std::intptr_t>(a_id + 1)), flags,
+				"%s  (%d)", f.name.c_str(), f.total);
+			if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
+				a_st.folder = a_id;
+				a_st.search[0] = '\0';
+			}
+			if (open) {
+				for (const int c : f.children) {
+					DrawFolderNode(a_idx, c, a_st);
+				}
+				ImGui::TreePop();
+			}
+		}
+	}
+
+	void Invalidate()
+	{
+		{
+			std::scoped_lock lk(s_mutex);
+			s_index.reset();
+		}
+	}
+
+	void DrawMeshBrowser(const char* a_id, float a_height, const Callbacks& a_cb)
+	{
+		ImGui::PushID(a_id);
+		auto& st = StateFor(a_id);
+		const auto idx = Current();
+		if (!idx) {
+			StartBuild();
+			ImGui::Spacing();
+			ImGui::TextColored(Theme::kAccent, "%s", Tr("Indexing the Data\\meshes folder of your load order..."));
+			ImGui::TextColored(Theme::kMuted, "%s", TrF("{} files found so far. This runs in the background, the game keeps going.",
+				s_progress.load()).c_str());
+			ImGui::Dummy(ImVec2(0.0f, std::max(0.0f, a_height - 60.0f)));
+			ImGui::PopID();
+			return;
+		}
+
+		if (st.folder < 0 || st.folder >= static_cast<int>(idx->folders.size())) {
+			st.folder = 0;
+			for (const int c : idx->folders[0].children) {
+				if (idx->folders[c].name == "effects") {
+					st.folder = c;
+				}
+			}
+		}
+
+		// Toolbar
+		Widgets::SearchBox("##abSearch", st.search, sizeof(st.search),
+			Tr("Search all meshes: words in any order, -word excludes (e.g. fire torch -small)"),
+			ImGui::GetContentRegionAvail().x - 90.0f);
+		ImGui::SameLine();
+		if (ImGui::SmallButton(Tr("Rescan##ab"))) {
+			Invalidate();
+		}
+		Widgets::Tooltip(Tr("Read the folders again (after installing or enabling mods)."));
+
+		const std::string q = FormUtils::Trim(st.search);
+		if (q != st.lastQuery || st.resultsFor != idx.get()) {
+			st.lastQuery = q;
+			st.resultsFor = idx.get();
+			st.results.clear();
+			if (!q.empty()) {
+				const auto query = Widgets::ParseQuery(q);
+				std::vector<std::pair<int, int>> scored;
+				for (int i = 0; i < static_cast<int>(idx->files.size()); ++i) {
+					const auto& e = idx->files[i];
+					int         s = Widgets::MatchScore(e.rel, query);
+					if (s < 0) continue;
+					if (Widgets::MatchScore(e.name, query) >= 0) s += 15;  // name hits beat folder hits
+					scored.emplace_back(-s, i);
+				}
+				std::ranges::sort(scored);
+				for (std::size_t i = 0; i < scored.size() && i < 3000; ++i) {
+					st.results.push_back(scored[i].second);
+				}
+			}
+		}
+
+		const float treeW = std::max(150.0f, ImGui::GetContentRegionAvail().x * 0.34f);
+		const float bodyH = std::max(120.0f, a_height - ImGui::GetFrameHeightWithSpacing());
+
+		ImGui::BeginChild("##abTree", ImVec2(treeW, bodyH), ImGuiChildFlags_Borders);
+		DrawFolderNode(*idx, 0, st);
+		ImGui::EndChild();
+		ImGui::SameLine();
+
+		ImGui::BeginChild("##abFiles", ImVec2(0.0f, bodyH), ImGuiChildFlags_Borders);
+		const bool         searching = !q.empty();
+		const auto&        folder = idx->folders[st.folder];
+		const std::vector<int>& list = searching ? st.results : folder.files;
+		if (searching) {
+			ImGui::TextColored(Theme::kMuted, "%s", TrF("{} matches{}", st.results.size(), st.results.size() >= 3000 ? "+" : "").c_str());
+		} else {
+			ImGui::TextColored(Theme::kMuted, "meshes\\%s", folder.path.c_str());
+			if (folder.files.empty()) {
+				ImGui::TextColored(Theme::kMuted, "%s", Tr("No .nif files directly here: open a sub-folder on the left, or search."));
+			}
+		}
+
+		constexpr auto tflags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
+		if (!list.empty() && ImGui::BeginTable("##abTbl", 3, tflags)) {
+			ImGui::TableSetupScrollFreeze(0, 1);
+			ImGui::TableSetupColumn(Tr("File"), ImGuiTableColumnFlags_WidthStretch, 1.3f);
+			ImGui::TableSetupColumn(Tr("From"), ImGuiTableColumnFlags_WidthStretch, 0.7f);
+			ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, 96.0f);
+			ImGui::TableHeadersRow();
+			ImGuiListClipper clip;
+			clip.Begin(static_cast<int>(list.size()));
+			while (clip.Step()) {
+				for (int row = clip.DisplayStart; row < clip.DisplayEnd; ++row) {
+					const auto& e = idx->files[list[row]];
+					const bool  previewing = a_cb.isPreviewing && a_cb.isPreviewing(e.rel);
+					ImGui::PushID(list[row]);
+					ImGui::TableNextRow();
+					if (previewing) {
+						ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, Theme::kRowSelectedCol32);
+					}
+					ImGui::TableNextColumn();
+					const std::string label = searching ? e.rel : e.name;
+					if (ImGui::Selectable(label.c_str(), previewing, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) {
+						if (a_cb.preview) a_cb.preview(e.rel);
+					}
+					if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+						ImGui::SetTooltip("%s\nmeshes\\%s\n%s: %s%s", Tr("Click to preview on the object"), e.rel.c_str(),
+							Tr("From"), e.source.c_str(), e.loose ? "" : " (BSA)");
+					}
+					ImGui::TableNextColumn();
+					ImGui::TextColored(e.loose ? Theme::kTabTextIdle : Theme::kBsaTint, "%s", e.source.c_str());
+					ImGui::TableNextColumn();
+					if (a_cb.attach && ImGui::SmallButton(Tr("Attach"))) {
+						a_cb.attach(e.rel, e.name);
+					}
+					Widgets::Tooltip(Tr("Add this effect to the object (as an unsaved preview)."));
+					if (a_cb.toggleLibrary) {
+						ImGui::SameLine(0.0f, 3.0f);
+						const bool inLib = a_cb.inLibrary && a_cb.inLibrary(e.rel);
+						if (Widgets::Chip(inLib ? "*##lib" : "+##lib", inLib,
+								inLib ? Tr("In your library (click to remove)") : Tr("Add to your library for quick access"))) {
+							a_cb.toggleLibrary(e.rel, e.name, e.source);
+						}
+					}
+					ImGui::PopID();
+				}
+			}
+			ImGui::EndTable();
+		}
+		ImGui::EndChild();
+		ImGui::PopID();
+	}
+}

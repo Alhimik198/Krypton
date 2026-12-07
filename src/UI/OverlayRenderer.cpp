@@ -8,6 +8,8 @@
 #include "Runtime/SoundAttachEngine.h"
 #include "Runtime/VfxAttachEngine.h"
 #include "UI/InspectorUI.h"
+#include "UI/Settings.h"
+#include "UI/Widgets.h"
 #include "UI/Theme.h"
 #include "UI/TransformGizmo.h"
 #include "Utils/FormUtils.h"
@@ -111,9 +113,22 @@ namespace Krypton::UI
 		}
 	}
 
+	void OverlayRenderer::SetFreeLook(bool a_on)
+	{
+		if (freeLook_.exchange(a_on) == a_on) {
+			return;
+		}
+		if (visible_.load()) {
+			LockGameControls(!a_on);
+		}
+	}
+
 	void OverlayRenderer::SetVisible(bool a_visible)
 	{
 		const bool was = visible_.exchange(a_visible);
+		if (!a_visible) {
+			freeLook_.store(false);
+		}
 		pendingWheel_.store(0.0f);
 		if (a_visible && !was) {
 			diagRequested_.store(true);
@@ -276,7 +291,16 @@ namespace Krypton::UI
 		constexpr const char* fontPath = "C:\\Windows\\Fonts\\segoeui.ttf";
 		std::error_code       ec;
 		if (std::filesystem::exists(fontPath, ec)) {
-			io.Fonts->AddFontFromFileTTF(fontPath, 18.0f, nullptr, io.Fonts->GetGlyphRangesCyrillic());
+			// Cyrillic + typographic punctuation used by the translations (dashes, quotes, ellipsis, No. sign, arrows).
+			static ImVector<ImWchar> s_ranges;
+			if (s_ranges.empty()) {
+				ImFontGlyphRangesBuilder builder;
+				builder.AddRanges(io.Fonts->GetGlyphRangesCyrillic());
+				static constexpr ImWchar kExtra[] = { 0x2010, 0x2044, 0x2116, 0x2116, 0x2190, 0x21FF, 0x2022, 0x2022, 0 };
+				builder.AddRanges(kExtra);
+				builder.BuildRanges(&s_ranges);
+			}
+			io.Fonts->AddFontFromFileTTF(fontPath, 18.0f, nullptr, s_ranges.Data);
 		} else {
 			io.Fonts->AddFontDefault();
 		}
@@ -368,8 +392,10 @@ namespace Krypton::UI
 
 			ImGuiIO&   io = ImGui::GetIO();
 			const bool visible = visible_.load();
-			const bool hasFocus = (::GetForegroundWindow() == hwnd_);
-			io.MouseDrawCursor = visible;
+			const bool freeLook = freeLook_.load();
+			const bool hasFocus = (::GetForegroundWindow() == hwnd_) && !freeLook;
+			io.MouseDrawCursor = visible && !freeLook;
+			io.FontGlobalScale = Settings::GetSingleton()->Get().uiScale;
 
 			ImGui_ImplDX11_NewFrame();
 			ImGui_ImplWin32_NewFrame();
@@ -410,12 +436,13 @@ namespace Krypton::UI
 
 			InspectorUI::Render();
 
-			const bool canInteractScene =
-				visible && hasFocus &&
-				!io.WantCaptureMouse &&
-				!ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) &&
-				!ImGui::IsAnyItemHovered() &&
-				!ImGui::IsAnyItemActive();
+			const bool overUi = io.WantCaptureMouse ||
+			                    ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) ||
+			                    ImGui::IsAnyItemHovered() ||
+			                    ImGui::IsAnyItemActive() ||
+			                    Widgets::IsDialogOpen();
+			mouseOverUi_.store(overUi);
+			const bool canInteractScene = visible && hasFocus && !overUi;
 
 			const bool gizmoCaptured = TransformGizmo::GetSingleton()->RenderAndHandleInput(
 				snap, io.DisplaySize.x, io.DisplaySize.y, canInteractScene);
@@ -428,19 +455,24 @@ namespace Krypton::UI
 					const float vw = io.DisplaySize.x;
 					const float vh = io.DisplaySize.y;
 					if (mx >= 0.0f && my >= 0.0f && mx <= vw && my <= vh) {
-						Core::QueueMainTask([mx, my, vw, vh]() {
-							Preview::PreviewSession::GetSingleton()->InspectAtScreenPoint(mx, my, vw, vh);
+						InspectorUI::GuardedSwitch(snap, [mx, my, vw, vh]() {
+							Core::QueueMainTask([mx, my, vw, vh]() {
+								Preview::PreviewSession::GetSingleton()->InspectAtScreenPoint(mx, my, vw, vh);
+							});
 						});
 					}
 				}
-				if (io.MouseWheel != 0.0f) {
+				if (io.MouseWheel != 0.0f && snap.rayHitCount > 1) {
 					const int step = io.MouseWheel > 0.0f ? -1 : 1;
-					Core::QueueMainTask([step]() {
-						Preview::PreviewSession::GetSingleton()->CycleRayHit(step);
+					InspectorUI::GuardedSwitch(snap, [step]() {
+						Core::QueueMainTask([step]() {
+							Preview::PreviewSession::GetSingleton()->CycleRayHit(step);
+						});
 					});
 				}
 			}
 
+			Widgets::DrawToasts();
 			ImGui::Render();
 
 			if (io.WantSaveIniSettings) {

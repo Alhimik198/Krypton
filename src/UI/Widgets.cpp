@@ -1,0 +1,439 @@
+#include "UI/Widgets.h"
+#include "UI/Settings.h"
+#include "UI/Theme.h"
+#include "Utils/FormUtils.h"
+
+namespace Krypton::UI::Widgets
+{
+	namespace
+	{
+		struct Dialog
+		{
+			std::string               title;
+			std::string               body;
+			std::vector<DialogChoice> choices;
+		};
+
+		std::optional<Dialog> s_pending;   // requested, popup not opened yet
+		std::optional<Dialog> s_open;      // currently shown
+
+		struct LogEntry
+		{
+			std::string text;
+			std::string time;
+			ImVec4      color;
+		};
+
+		std::deque<LogEntry> s_log;  // newest first
+		std::string          s_lastStatus;
+
+		struct Toast
+		{
+			std::string                           text;
+			ImVec4                                color;
+			std::chrono::steady_clock::time_point born;
+		};
+		std::deque<Toast> s_toasts;
+
+		bool IsErrorText(std::string_view a_s)
+		{
+			const auto l = FormUtils::ToLower(a_s);
+			for (const char* k : { "error", "fail", "cannot", "refused", "not loaded", "no object", "invalid",
+					 "ошиб", "не удал", "нельзя", "отказ", "не загруж" }) {
+				if (l.find(k) != std::string::npos) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		bool IsSuccessText(std::string_view a_s)
+		{
+			const auto l = FormUtils::ToLower(a_s);
+			for (const char* k : { "saved", "reverted", "restored", "deleted", "removed", "сохран", "отмен", "восстанов",
+					 "удал" }) {
+				if (l.starts_with(k)) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		ImVec4 ColorFor(std::string_view a_s)
+		{
+			if (IsErrorText(a_s)) return Theme::kBad;
+			if (IsSuccessText(a_s)) return Theme::kGood;
+			return Theme::kTabTextIdle;
+		}
+
+		void AddLog(std::string a_text)
+		{
+			const auto color = ColorFor(a_text);
+			s_log.push_front({ a_text, FormUtils::FormatTimestampNow(), color });
+			if (s_log.size() > 60) {
+				s_log.pop_back();
+			}
+			if (Settings::GetSingleton()->Get().showToasts) {
+				s_toasts.push_back({ std::move(a_text), color, std::chrono::steady_clock::now() });
+				if (s_toasts.size() > 4) {
+					s_toasts.pop_front();
+				}
+			}
+		}
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	void Ask(std::string a_title, std::string a_body, std::vector<DialogChoice> a_choices)
+	{
+		s_pending = Dialog{ std::move(a_title), std::move(a_body), std::move(a_choices) };
+	}
+
+	void Confirm(std::string a_title, std::string a_body, std::string a_okLabel, std::function<void()> a_onOk)
+	{
+		if (!Settings::GetSingleton()->Get().confirmDangerous) {
+			if (a_onOk) a_onOk();
+			return;
+		}
+		Ask(std::move(a_title), std::move(a_body), { DialogChoice{ std::move(a_okLabel), std::move(a_onOk), true, false } });
+	}
+
+	bool IsDialogOpen()
+	{
+		return s_pending.has_value() || s_open.has_value();
+	}
+
+	void DrawDialogs()
+	{
+		constexpr const char* kPopupId = "##kryptonDialog";
+		if (s_pending) {
+			s_open = std::move(*s_pending);
+			s_pending.reset();
+			ImGui::OpenPopup(kPopupId);
+		}
+		if (!s_open) {
+			return;
+		}
+
+		const ImGuiViewport* vp = ImGui::GetMainViewport();
+		ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+		ImGui::SetNextWindowSizeConstraints(ImVec2(360.0f, 0.0f), ImVec2(560.0f, FLT_MAX));
+		ImGui::PushStyleColor(ImGuiCol_PopupBg, Theme::kCardBg);
+		const bool visible = ImGui::BeginPopupModal(kPopupId, nullptr,
+			ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings);
+		ImGui::PopStyleColor();
+		if (!visible) {
+			s_open.reset();
+			return;
+		}
+
+		ImGui::TextColored(Theme::kAccent, "%s", s_open->title.c_str());
+		ImGui::Separator();
+		ImGui::Spacing();
+		ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 520.0f);
+		ImGui::TextUnformatted(s_open->body.c_str());
+		ImGui::PopTextWrapPos();
+		ImGui::Spacing();
+		ImGui::Separator();
+
+		std::function<void()> toRun;
+		bool                  close = false;
+		for (std::size_t i = 0; i < s_open->choices.size(); ++i) {
+			const auto& c = s_open->choices[i];
+			if (i > 0) ImGui::SameLine();
+			const bool clicked = c.danger ? DangerButton(c.label.c_str(), ImVec2(0, 0)) :
+			                     (c.primary ? PrimaryButton(c.label.c_str(), ImVec2(0, 0)) : ImGui::Button(c.label.c_str()));
+			if (clicked) {
+				toRun = c.action;
+				close = true;
+			}
+		}
+		ImGui::SameLine();
+		if (ImGui::Button(Tr("Cancel##dlg")) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+			close = true;
+		}
+		if (close) {
+			ImGui::CloseCurrentPopup();
+			s_open.reset();
+		}
+		ImGui::EndPopup();
+		if (toRun) {
+			toRun();
+		}
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	std::string TranslateStatus(std::string_view a_status)
+	{
+		if (a_status.empty()) {
+			return {};
+		}
+		const std::string s(a_status);
+		const char*       whole = Tr(s.c_str());
+		if (whole != s.c_str() && std::string_view(whole) != s) {
+			return whole;
+		}
+		// "Prefix: details" -> translate the prefix only.
+		if (const auto colon = s.find(": "); colon != std::string::npos && colon < 48) {
+			const std::string head = s.substr(0, colon);
+			const char*       tr = Tr(head.c_str());
+			if (std::string_view(tr) != head) {
+				return std::string(tr) + s.substr(colon);
+			}
+		}
+		return s;
+	}
+
+	void TrackStatus(const std::string& a_status)
+	{
+		if (a_status == s_lastStatus) {
+			return;
+		}
+		s_lastStatus = a_status;
+		if (!a_status.empty()) {
+			AddLog(TranslateStatus(a_status));
+		}
+	}
+
+	void Notify(const std::string& a_text)
+	{
+		if (!a_text.empty()) {
+			AddLog(a_text);
+		}
+	}
+
+	void DrawToasts()
+	{
+		if (s_toasts.empty()) {
+			return;
+		}
+		using namespace std::chrono;
+		const auto now = steady_clock::now();
+		while (!s_toasts.empty() && now - s_toasts.front().born > seconds(5)) {
+			s_toasts.pop_front();
+		}
+		const ImGuiViewport* vp = ImGui::GetMainViewport();
+		float                y = vp->WorkPos.y + vp->WorkSize.y - 24.0f;
+		auto*                dl = ImGui::GetForegroundDrawList();
+		const float          maxW = 420.0f;
+		for (auto it = s_toasts.rbegin(); it != s_toasts.rend(); ++it) {
+			const float age = duration<float>(now - it->born).count();
+			const float alpha = std::clamp(age < 0.2f ? age / 0.2f : (5.0f - age) / 0.6f, 0.0f, 1.0f);
+			const ImVec2 ts = ImGui::CalcTextSize(it->text.c_str(), nullptr, false, maxW);
+			const ImVec2 pad(12.0f, 8.0f);
+			const float  w = ts.x + pad.x * 2.0f + 6.0f;
+			const float  h = ts.y + pad.y * 2.0f;
+			const ImVec2 p0(vp->WorkPos.x + vp->WorkSize.x - w - 24.0f, y - h);
+			const ImVec2 p1(p0.x + w, p0.y + h);
+			dl->AddRectFilled(p0, p1, ImGui::GetColorU32(ImVec4(Theme::kCardBg.x, Theme::kCardBg.y, Theme::kCardBg.z, 0.94f * alpha)), 8.0f);
+			dl->AddRectFilled(p0, ImVec2(p0.x + 4.0f, p1.y), ImGui::GetColorU32(ImVec4(it->color.x, it->color.y, it->color.z, alpha)), 8.0f,
+				ImDrawFlags_RoundCornersLeft);
+			dl->AddText(nullptr, 0.0f, ImVec2(p0.x + pad.x + 4.0f, p0.y + pad.y),
+				ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, alpha)), it->text.c_str(), nullptr, maxW);
+			y = p0.y - 8.0f;
+		}
+	}
+
+	void DrawStatusBar(const char* a_idleHint)
+	{
+		ImGui::Separator();
+		const bool  hasMsg = !s_log.empty();
+		const auto& top = hasMsg ? s_log.front() : LogEntry{};
+		const float btnW = ImGui::CalcTextSize(Tr("History")).x + 24.0f;
+		const float textW = ImGui::GetContentRegionAvail().x - btnW - 8.0f;
+		ImGui::BeginGroup();
+		ImGui::PushClipRect(ImGui::GetCursorScreenPos(),
+			ImVec2(ImGui::GetCursorScreenPos().x + textW, ImGui::GetCursorScreenPos().y + ImGui::GetTextLineHeightWithSpacing()), true);
+		if (hasMsg) {
+			ImGui::TextColored(top.color, "%s", top.text.c_str());
+		} else {
+			ImGui::TextColored(Theme::kMuted, "%s", a_idleHint);
+		}
+		ImGui::PopClipRect();
+		ImGui::EndGroup();
+		if (hasMsg && ImGui::IsItemHovered()) {
+			ImGui::SetTooltip("%s", top.text.c_str());
+		}
+		ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - btnW);
+		if (ImGui::SmallButton(Tr("History##statusLog"))) {
+			ImGui::OpenPopup("##statusLogPopup");
+		}
+		if (ImGui::BeginPopup("##statusLogPopup")) {
+			ImGui::TextColored(Theme::kAccent, "%s", Tr("Recent messages"));
+			ImGui::Separator();
+			if (s_log.empty()) {
+				ImGui::TextColored(Theme::kMuted, "%s", Tr("Nothing yet."));
+			}
+			ImGui::BeginChild("##logScroll", ImVec2(520.0f, std::min(360.0f, 24.0f + 22.0f * static_cast<float>(s_log.size()))));
+			for (const auto& e : s_log) {
+				ImGui::TextColored(Theme::kMuted, "%s", e.time.size() > 11 ? e.time.substr(11).c_str() : e.time.c_str());
+				ImGui::SameLine();
+				ImGui::PushStyleColor(ImGuiCol_Text, e.color);
+				ImGui::TextWrapped("%s", e.text.c_str());
+				ImGui::PopStyleColor();
+			}
+			ImGui::EndChild();
+			ImGui::EndPopup();
+		}
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	void HelpMarker(const char* a_text)
+	{
+		ImGui::SameLine(0.0f, 4.0f);
+		ImGui::TextColored(Theme::kMuted, "(?)");
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+			ImGui::BeginTooltip();
+			ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
+			ImGui::TextUnformatted(a_text);
+			ImGui::PopTextWrapPos();
+			ImGui::EndTooltip();
+		}
+	}
+
+	void Tooltip(const char* a_text)
+	{
+		if (a_text && *a_text && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort)) {
+			ImGui::BeginTooltip();
+			ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30.0f);
+			ImGui::TextUnformatted(a_text);
+			ImGui::PopTextWrapPos();
+			ImGui::EndTooltip();
+		}
+	}
+
+	bool Chip(const char* a_label, bool a_active, const char* a_tooltip)
+	{
+		if (a_active) {
+			Theme::PushActiveButtonStyle();
+		}
+		const bool clicked = ImGui::SmallButton(a_label);
+		if (a_active) {
+			Theme::PopActiveButtonStyle();
+		}
+		Tooltip(a_tooltip);
+		return clicked;
+	}
+
+	bool DangerButton(const char* a_label, const ImVec2& a_size, bool a_small)
+	{
+		ImGui::PushStyleColor(ImGuiCol_Button, Theme::kBtnDanger);
+		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::kBtnDangerHover);
+		ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::kBtnDanger);
+		const bool clicked = a_small ? ImGui::SmallButton(a_label) : ImGui::Button(a_label, a_size);
+		ImGui::PopStyleColor(3);
+		return clicked;
+	}
+
+	bool PrimaryButton(const char* a_label, const ImVec2& a_size, bool a_small)
+	{
+		Theme::PushActiveButtonStyle();
+		const bool clicked = a_small ? ImGui::SmallButton(a_label) : ImGui::Button(a_label, a_size);
+		Theme::PopActiveButtonStyle();
+		return clicked;
+	}
+
+	void SectionTitle(const char* a_text)
+	{
+		ImGui::Spacing();
+		ImGui::TextColored(Theme::kAccent, "%s", a_text);
+		const ImVec2 p = ImGui::GetCursorScreenPos();
+		ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x, p.y - 2.0f),
+			ImVec2(p.x + ImGui::GetContentRegionAvail().x, p.y - 2.0f),
+			ImGui::GetColorU32(ImVec4(Theme::kAccent.x, Theme::kAccent.y, Theme::kAccent.z, 0.35f)));
+		ImGui::Spacing();
+	}
+
+	void Badge(const char* a_text, const ImVec4& a_color)
+	{
+		const ImVec2 ts = ImGui::CalcTextSize(a_text);
+		const ImVec2 p = ImGui::GetCursorScreenPos();
+		const float  padX = 6.0f;
+		const float  h = ImGui::GetTextLineHeight() + 2.0f;
+		auto*        dl = ImGui::GetWindowDrawList();
+		dl->AddRectFilled(p, ImVec2(p.x + ts.x + padX * 2.0f, p.y + h),
+			ImGui::GetColorU32(ImVec4(a_color.x, a_color.y, a_color.z, 0.22f)), h * 0.5f);
+		dl->AddText(ImVec2(p.x + padX, p.y + 1.0f), ImGui::GetColorU32(a_color), a_text);
+		ImGui::Dummy(ImVec2(ts.x + padX * 2.0f, h));
+	}
+
+	bool SearchBox(const char* a_id, char* a_buf, std::size_t a_bufSize, const char* a_hint, float a_width)
+	{
+		const bool hasText = a_buf[0] != '\0';
+		const float clearW = hasText ? ImGui::GetFrameHeight() + 4.0f : 0.0f;
+		ImGui::SetNextItemWidth(a_width < 0.0f ? ImGui::GetContentRegionAvail().x - clearW : a_width);
+		bool changed = ImGui::InputTextWithHint(a_id, a_hint, a_buf, a_bufSize);
+		if (hasText) {
+			ImGui::SameLine(0.0f, 4.0f);
+			ImGui::PushID(a_id);
+			if (ImGui::Button("x", ImVec2(ImGui::GetFrameHeight(), 0.0f))) {
+				a_buf[0] = '\0';
+				changed = true;
+			}
+			Tooltip(Tr("Clear search"));
+			ImGui::PopID();
+		}
+		return changed;
+	}
+
+	const char* ScopeName(int a_scope)
+	{
+		switch (a_scope) {
+		case 1:
+			return Tr("all copies of this base");
+		case 2:
+			return Tr("everything with this model");
+		default:
+			return Tr("only this object");
+		}
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	Query ParseQuery(std::string_view a_text)
+	{
+		Query       q;
+		std::string cur;
+		auto        flush = [&]() {
+			if (cur.empty()) return;
+			if (cur.size() > 1 && cur[0] == '-') {
+				q.exclude.push_back(FormUtils::ToLower(std::string_view(cur).substr(1)));
+			} else if (cur != "-") {
+				q.include.push_back(FormUtils::ToLower(cur));
+			}
+			cur.clear();
+		};
+		for (const char c : a_text) {
+			if (c == ' ' || c == '\t' || c == ',') {
+				flush();
+			} else {
+				cur.push_back(c);
+			}
+		}
+		flush();
+		return q;
+	}
+
+	int MatchScore(std::string_view a_hay, const Query& a_q)
+	{
+		for (const auto& ex : a_q.exclude) {
+			if (a_hay.find(ex) != std::string_view::npos) {
+				return -1;
+			}
+		}
+		int score = 0;
+		for (const auto& word : a_q.include) {
+			const auto pos = a_hay.find(word);
+			if (pos == std::string_view::npos) {
+				return -1;
+			}
+			score += 10;
+			const bool atWordStart = pos == 0 || !std::isalnum(static_cast<unsigned char>(a_hay[pos - 1]));
+			if (atWordStart) score += 6;
+			if (pos == 0) score += 4;
+			const auto end = pos + word.size();
+			if (end == a_hay.size() || !std::isalnum(static_cast<unsigned char>(a_hay[end]))) score += 3;
+		}
+		// Shorter names are usually the "main" match.
+		score -= static_cast<int>(std::min<std::size_t>(a_hay.size(), 60) / 12);
+		return score;
+	}
+}

@@ -14,13 +14,18 @@
 #include "Runtime/SoundAttachEngine.h"
 #include "Runtime/TransformOverrideEngine.h"
 #include "Runtime/VfxAttachEngine.h"
+#include "UI/AssetBrowser.h"
 #include "UI/EffectsTabsUI.h"
 #include "UI/HotkeyManager.h"
 #include "UI/ObjectOverviewTab.h"
 #include "UI/OverlayRenderer.h"
+#include "UI/ScopeStats.h"
+#include "UI/Settings.h"
 #include "UI/Theme.h"
 #include "UI/TransformGizmo.h"
+#include "UI/Widgets.h"
 #include "Utils/FormUtils.h"
+#include "KryptonVersion.h"
 
 namespace Krypton::UI
 {
@@ -35,9 +40,46 @@ namespace Krypton::UI
 		using Theme::kMuted;
 		using Theme::kWarn;
 
+		std::atomic<bool> s_closeRequested{ false };
+
 		void Queue(std::function<void()> a_fn, std::source_location a_loc = std::source_location::current())
 		{
 			Core::QueueMainTask(std::move(a_fn), a_loc);
+		}
+
+		Preview::PreviewSession* Session()
+		{
+			return Preview::PreviewSession::GetSingleton();
+		}
+
+		int DirtyCount(const Preview::SessionSnapshot& a_snap)
+		{
+			return ((a_snap.isDirty || a_snap.meshDirty) ? 1 : 0) + (a_snap.transDirty ? 1 : 0) +
+			       (a_snap.lightDirty ? 1 : 0) + (a_snap.vfxDirty ? 1 : 0) + (a_snap.matDirty ? 1 : 0) +
+			       (a_snap.shaderDirty ? 1 : 0) + (a_snap.soundDirty ? 1 : 0);
+		}
+
+		std::string DirtyList(const Preview::SessionSnapshot& a_snap)
+		{
+			std::vector<const char*> parts;
+			if (a_snap.isDirty || a_snap.meshDirty) parts.push_back(Tr("model"));
+			if (a_snap.transDirty) parts.push_back(Tr("position"));
+			if (a_snap.lightDirty) parts.push_back(Tr("light"));
+			if (a_snap.vfxDirty) parts.push_back(Tr("VFX"));
+			if (a_snap.matDirty) parts.push_back(Tr("material"));
+			if (a_snap.shaderDirty) parts.push_back(Tr("shader"));
+			if (a_snap.soundDirty) parts.push_back(Tr("sound"));
+			std::string out;
+			for (const auto* p : parts) {
+				if (!out.empty()) out += ", ";
+				out += p;
+			}
+			return out;
+		}
+
+		std::string RefSpecOf(const BOS::InspectionReport& a_r)
+		{
+			return a_r.refBosSpec.empty() ? FormUtils::FormatHexFormID(a_r.refFormID) : a_r.refBosSpec;
 		}
 
 		void CopyButton(const char* a_id, const std::string& a_value)
@@ -46,264 +88,354 @@ namespace Krypton::UI
 				return;
 			}
 			ImGui::SameLine(0.0f, 6.0f);
-			if (ImGui::SmallButton(a_id)) {
+			ImGui::PushID(a_id);
+			if (ImGui::SmallButton(Tr("Copy"))) {
 				ImGui::SetClipboardText(a_value.c_str());
+				Widgets::Notify(TrF("Copied: {}", a_value));
+			}
+			ImGui::PopID();
+		}
+
+		// ------------------------------------------------------------------------------------------
+		// Menu bar: settings & help
+		// ------------------------------------------------------------------------------------------
+		void DrawMenuBar(const std::string& a_toggleKey)
+		{
+			if (!ImGui::BeginMenuBar()) {
+				return;
+			}
+			auto* settings = Settings::GetSingleton();
+			if (ImGui::BeginMenu(Tr("Settings"))) {
+				auto& s = settings->Edit();
+				bool  changed = false;
+
+				if (ImGui::BeginMenu(Tr("Language"))) {
+					const auto current = GetLanguageCode();
+					if (ImGui::MenuItem(Tr("Automatic (system language)"), nullptr, s.language.empty())) {
+						s.language.clear();
+						settings->ApplyLanguage();
+						changed = true;
+					}
+					ImGui::Separator();
+					for (const auto& l : GetLanguages()) {
+						if (ImGui::MenuItem(l.name.c_str(), l.code.c_str(), !s.language.empty() && current == l.code)) {
+							s.language = l.code;
+							settings->ApplyLanguage();
+							changed = true;
+						}
+					}
+					ImGui::EndMenu();
+				}
+
+				ImGui::SetNextItemWidth(160.0f);
+				if (ImGui::SliderFloat(Tr("Interface size"), &s.uiScale, 0.8f, 1.6f, "%.2fx")) {
+					changed = true;
+				}
+				ImGui::Separator();
+				changed |= ImGui::MenuItem(Tr("Free look with right mouse button"), nullptr, &s.freeLook);
+				Widgets::Tooltip(Tr("Hold the right mouse button over the game world to walk (WASD) and look around. "
+									"The panel stays open and your previews are kept."));
+				changed |= ImGui::MenuItem(Tr("Ask before deleting"), nullptr, &s.confirmDangerous);
+				Widgets::Tooltip(Tr("Show a confirmation before actions that delete saved rules, objects or files."));
+				changed |= ImGui::MenuItem(Tr("Gizmo hotkeys (W / E / R / Q)"), nullptr, &s.gizmoHotkeys);
+				changed |= ImGui::MenuItem(Tr("Pop-up notifications"), nullptr, &s.showToasts);
+				if (changed) {
+					settings->SaveAsync();
+				}
+				ImGui::Separator();
+				ImGui::TextColored(kMuted, "%s", TrF("Panel key: {} (change it in Krypton.ini)", a_toggleKey).c_str());
+				ImGui::EndMenu();
+			}
+
+			if (ImGui::BeginMenu(Tr("Help"))) {
+				ImGui::TextColored(kAccent, "%s", Tr("Controls"));
+				ImGui::Separator();
+				const std::pair<std::string, const char*> rows[] = {
+					{ a_toggleKey, Tr("open / close the panel") },
+					{ Tr("Left click"), Tr("select the object under the cursor") },
+					{ Tr("Mouse wheel"), Tr("next / previous object under the cursor (when several overlap)") },
+					{ Tr("Hold right button"), Tr("free look: walk and look around, the panel stays open") },
+					{ "Ctrl+S", Tr("save all changes of the object") },
+					{ "W / E / R / Q", Tr("gizmo: move / rotate / scale / off") },
+					{ "Shift / Ctrl", Tr("while dragging the gizmo: fine steps / snapping") },
+				};
+				if (ImGui::BeginTable("##helpKeys", 2, ImGuiTableFlags_SizingFixedFit)) {
+					for (const auto& [k, v] : rows) {
+						ImGui::TableNextRow();
+						ImGui::TableNextColumn();
+						ImGui::TextColored(kWarn, "%s", k.c_str());
+						ImGui::TableNextColumn();
+						ImGui::TextUnformatted(v);
+					}
+					ImGui::EndTable();
+				}
+				ImGui::Spacing();
+				ImGui::TextColored(kAccent, "%s", Tr("How it works"));
+				ImGui::Separator();
+				ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 460.0f);
+				ImGui::TextUnformatted(Tr(
+					"Every change is first a live preview: you see it in the game, but nothing is written yet. "
+					"Tabs with unsaved changes are marked with *. \"Save\" writes all of them to Krypton's rule "
+					"files; \"Discard\" throws them away. Saved rules are applied again on every load and never "
+					"stored in your save game, so removing a rule (or Krypton) cleanly restores the object."));
+				ImGui::PopTextWrapPos();
+				ImGui::Spacing();
+				ImGui::TextColored(kMuted, "Krypton %s", KRYPTON_VERSION_STRING);
+				ImGui::EndMenu();
+			}
+			ImGui::EndMenuBar();
+		}
+
+		// ------------------------------------------------------------------------------------------
+		// Start screen (no object selected)
+		// ------------------------------------------------------------------------------------------
+		void DrawFindObject(const Preview::SessionSnapshot& a_snap)
+		{
+			static char s_find[96]{};
+			if (Widgets::PrimaryButton(Tr("Pick under crosshair"))) {
+				InspectorUI::GuardedSwitch(a_snap, []() { Queue([]() { Session()->InspectUnderCrosshair(); }); });
+			}
+			Widgets::Tooltip(Tr("Selects the object in the middle of the screen (where the crosshair points)."));
+			ImGui::SameLine();
+			ImGui::SetNextItemWidth(std::max(120.0f, ImGui::GetContentRegionAvail().x - 70.0f));
+			const bool enter = ImGui::InputTextWithHint("##findRef", Tr("FormID or EditorID, e.g. 0x1A2B3~Skyrim.esm"),
+				s_find, sizeof(s_find), ImGuiInputTextFlags_EnterReturnsTrue);
+			ImGui::SameLine();
+			if ((ImGui::SmallButton(Tr("Find##findRef")) || enter) && s_find[0] != '\0') {
+				std::string spec = FormUtils::Trim(s_find);
+				InspectorUI::GuardedSwitch(a_snap, [spec]() { Session()->InspectByRefSpec(spec); });
+			}
+			Widgets::Tooltip(Tr("Selects a reference that is loaded nearby by its FormID (with or without ~Plugin.esp) or EditorID."));
+		}
+
+		void DrawRecent(const Preview::SessionSnapshot& a_snap)
+		{
+			const auto& recent = Settings::GetSingleton()->Get().recentRefs;
+			if (recent.empty()) {
+				return;
+			}
+			Widgets::SectionTitle(Tr("Recently inspected"));
+			int i = 0;
+			for (const auto& e : recent) {
+				const auto  bar = e.find('|');
+				std::string spec = e.substr(0, bar);
+				std::string name = bar == std::string::npos ? spec : e.substr(bar + 1);
+				ImGui::PushID(i++);
+				if (ImGui::Selectable(std::format("{}##rec", name.empty() ? spec : name).c_str(), false)) {
+					InspectorUI::GuardedSwitch(a_snap, [spec]() { Session()->InspectByRefSpec(spec); });
+				}
+				Widgets::Tooltip(TrF("{}\nClick to select it again (it must be loaded nearby).", spec).c_str());
+				ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.62f);
+				ImGui::TextColored(kMuted, "%s", spec.c_str());
+				ImGui::PopID();
 			}
 		}
 
-		bool IsErrorStatus(std::string_view a_status)
+		void DrawQuickActions(const Preview::SessionSnapshot& a_snap)
 		{
-			const auto lowered = FormUtils::ToLower(a_status);
-			return lowered.find("error") != std::string::npos ||
-				   lowered.find("fail") != std::string::npos ||
-				   lowered.find("cannot") != std::string::npos ||
-				   lowered.find("refused") != std::string::npos ||
-				   lowered.find("no object") != std::string::npos;
-		}
-
-		bool IsSuccessStatus(std::string_view a_status)
-		{
-			const auto lowered = FormUtils::ToLower(a_status);
-			return lowered.starts_with("saved") || lowered.starts_with("reverted") ||
-				   lowered.starts_with("restored") || lowered.starts_with("deleted") ||
-				   lowered.starts_with("removed");
-		}
-
-		void DrawStatusLine(std::string_view a_status, const std::string& a_toggleKey)
-		{
-			ImGui::Separator();
-			if (!a_status.empty()) {
-				const ImVec4 col = IsErrorStatus(a_status) ? kBad : (IsSuccessStatus(a_status) ? kGood : kMuted);
-				ImGui::TextColored(col, "%.*s", static_cast<int>(a_status.size()), a_status.data());
-			} else {
-				ImGui::TextColored(kMuted, "Click any object in the scene to inspect. Close: %s or [X].", a_toggleKey.c_str());
+			const auto* bm = Runtime::BookmarkManager::GetSingleton();
+			if (a_snap.canUndoDelete) {
+				if (ImGui::Button(Tr("Restore deleted object"))) {
+					Queue([]() { Session()->UndoLastDelete(); });
+				}
+				Widgets::Tooltip(TrF("Brings back the last object you deleted: {}", a_snap.lastDeletedLabel).c_str());
+				ImGui::SameLine();
+			}
+			if (bm->HasReturnLocation()) {
+				if (Widgets::PrimaryButton(Tr("Go back"))) {
+					Queue([]() { Session()->TeleportBack(); });
+				}
+				Widgets::Tooltip(TrF("Teleport back to where you were before the last jump: {}", bm->GetReturnLocationLabel()).c_str());
 			}
 		}
 
 		void DrawIdleView(const Preview::SessionSnapshot& a_snap, const std::string& a_toggleKey, std::size_t a_backupCount)
 		{
 			ImGui::Spacing();
-			ImGui::TextColored(kAccent, "Click any object in the 3D scene to inspect it.");
-			ImGui::TextWrapped("Left-click anywhere outside this window to select and inspect a reference immediately.");
-			ImGui::TextColored(kMuted, "Mouse wheel over the scene cycles overlapping hits. Press %s to close.", a_toggleKey.c_str());
+			ImGui::PushStyleColor(ImGuiCol_ChildBg, Theme::kCardBg);
+			ImGui::BeginChild("##idleCard", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+			ImGui::SetWindowFontScale(1.15f);
+			ImGui::TextColored(kAccent, "%s", Tr("Click any object in the world to edit it"));
+			ImGui::SetWindowFontScale(1.0f);
+			ImGui::Spacing();
+			ImGui::BulletText("%s", Tr("Left click: select. Mouse wheel: switch between overlapping objects."));
+			ImGui::BulletText("%s", Tr("Hold the right mouse button to walk and look around without closing the panel."));
+			ImGui::BulletText("%s", TrF("{}: close the panel.", a_toggleKey).c_str());
+			ImGui::EndChild();
+			ImGui::PopStyleColor();
 
 			ImGui::Spacing();
-			ImGui::Separator();
+			DrawFindObject(a_snap);
+			ImGui::Spacing();
+			DrawQuickActions(a_snap);
+			DrawRecent(a_snap);
 
-			const auto* bos = BOS::BOSConfigParser::GetSingleton();
-			const auto* mo2 = MO2::ModIndex::GetSingleton();
-			const auto* bsa = Assets::BsaIndex::GetSingleton();
-			const auto* lights = Runtime::EnbLightEngine::GetSingleton();
-			const auto* bm = Runtime::BookmarkManager::GetSingleton();
-			ImGui::TextWrapped("BOS: %zu INIs (%zu rules)  |  MO2: %zu enabled mods  |  BSA: %zu archives (%zu NIFs)",
-				bos->GetIniCount(), bos->GetRuleCount(), mo2->GetEnabledModCount(),
-				bsa->GetArchiveCount(), bsa->GetIndexedNifCount());
-			ImGui::TextColored(kMuted, "Saved Lights: %zu  |  Bookmarks: %zu  |  Backups: %zu",
-				lights->GetPersistentCount(), bm->GetBookmarkCount(), a_backupCount);
-			if (ImGui::SmallButton("Reload Indexes")) {
-				Queue([]() {
-					auto* s = Preview::PreviewSession::GetSingleton();
-					s->ReloadBosInis();
-					s->ReloadModIndex();
-				});
-			}
-
-			if (a_snap.canUndoDelete) {
-				ImGui::SameLine();
-				if (ImGui::SmallButton("Undo Delete")) {
-					Queue([]() { Preview::PreviewSession::GetSingleton()->UndoLastDelete(); });
+			ImGui::Spacing();
+			if (ImGui::CollapsingHeader(Tr("About this load order"))) {
+				const auto* bos = BOS::BOSConfigParser::GetSingleton();
+				const auto* mo2 = MO2::ModIndex::GetSingleton();
+				const auto* bsa = Assets::BsaIndex::GetSingleton();
+				ImGui::TextColored(kMuted, "%s", TrF("Base Object Swapper: {} ini files, {} rules", bos->GetIniCount(), bos->GetRuleCount()).c_str());
+				ImGui::TextColored(kMuted, "%s", TrF("Mod Organizer: {} enabled mods", mo2->GetEnabledModCount()).c_str());
+				ImGui::TextColored(kMuted, "%s", TrF("Archives: {} BSA files with {} meshes", bsa->GetArchiveCount(), bsa->GetIndexedNifCount()).c_str());
+				ImGui::TextColored(kMuted, "%s", TrF("Saved lights: {}  |  Bookmarks: {}  |  Backups: {}",
+					Runtime::EnbLightEngine::GetSingleton()->GetPersistentCount(),
+					Runtime::BookmarkManager::GetSingleton()->GetBookmarkCount(), a_backupCount).c_str());
+				if (ImGui::SmallButton(Tr("Reload indexes"))) {
+					AssetBrowser::Invalidate();
+					Queue([]() {
+						Session()->ReloadBosInis();
+						Session()->ReloadModIndex();
+					});
 				}
-				if (ImGui::IsItemHovered() && !a_snap.lastDeletedLabel.empty()) {
-					ImGui::SetTooltip("Restore deleted ref: %s", a_snap.lastDeletedLabel.c_str());
-				}
-			}
-
-			if (bm->HasReturnLocation()) {
-				ImGui::SameLine();
-				Theme::PushActiveButtonStyle();
-				if (ImGui::SmallButton("Return##idleRet")) {
-					Queue([]() { Preview::PreviewSession::GetSingleton()->TeleportBack(); });
-				}
-				Theme::PopActiveButtonStyle();
-				if (ImGui::IsItemHovered()) {
-					ImGui::SetTooltip("Return to pre-teleport location: %s", bm->GetReturnLocationLabel().c_str());
-				}
+				Widgets::Tooltip(Tr("Read BOS ini files and the MO2 mod list again (after changing mods without restarting)."));
 			}
 		}
 
+		// ------------------------------------------------------------------------------------------
+		// Selected object header
+		// ------------------------------------------------------------------------------------------
 		void DrawTargetHeader(const Preview::SessionSnapshot& a_snap)
 		{
 			const auto& r = a_snap.report;
-			const bool  anyDirty =
-				a_snap.isDirty || a_snap.meshDirty || a_snap.transDirty ||
-				a_snap.lightDirty || a_snap.vfxDirty || a_snap.matDirty ||
-				a_snap.shaderDirty || a_snap.soundDirty;
 
-			// Row 1: Display name + type + dirty flag + optional overlapping hit switcher
-			ImGui::TextColored(kAccent, "%s", r.objectDisplayName.c_str());
-			ImGui::SameLine(0.0f, 6.0f);
-			ImGui::TextColored(kMuted, "(%s)", r.refFormType.c_str());
-			if (anyDirty) {
+			ImGui::SetWindowFontScale(1.12f);
+			ImGui::TextColored(kAccent, "%s", r.objectDisplayName.empty() ? Tr("(unnamed object)") : r.objectDisplayName.c_str());
+			ImGui::SetWindowFontScale(1.0f);
+			ImGui::SameLine(0.0f, 8.0f);
+			Widgets::Badge(r.refFormType.c_str(), kMuted);
+			if (DirtyCount(a_snap) > 0) {
 				ImGui::SameLine(0.0f, 6.0f);
-				ImGui::TextColored(kWarn, "[UNSAVED]");
+				Widgets::Badge(Tr("unsaved"), kWarn);
+				Widgets::Tooltip(TrF("Unsaved previews: {}", DirtyList(a_snap)).c_str());
 			}
 
 			if (a_snap.rayHitCount > 1) {
-				const std::string hitTag = std::format("Hit {}/{}", a_snap.rayHitIndex + 1, a_snap.rayHitCount);
-				const float       needW = ImGui::CalcTextSize(hitTag.c_str()).x + 68.0f;
+				const std::string hitTag = TrF("object {} of {}", a_snap.rayHitIndex + 1, a_snap.rayHitCount);
+				const float       needW = ImGui::CalcTextSize(hitTag.c_str()).x + 70.0f;
 				const float       rightX = ImGui::GetWindowContentRegionMax().x - needW;
-				if (rightX > ImGui::GetCursorPosX()) {
-					ImGui::SameLine(rightX);
-				} else {
-					ImGui::SameLine();
-				}
+				ImGui::SameLine(rightX > ImGui::GetCursorPosX() ? rightX : 0.0f);
 				if (ImGui::SmallButton("<##hit")) {
-					Queue([]() { Preview::PreviewSession::GetSingleton()->CycleRayHit(-1); });
+					InspectorUI::GuardedSwitch(a_snap, []() { Queue([]() { Session()->CycleRayHit(-1); }); });
 				}
 				ImGui::SameLine(0.0f, 4.0f);
 				ImGui::TextColored(kMuted, "%s", hitTag.c_str());
+				Widgets::Tooltip(Tr("Several objects overlap under the cursor. Switch with these arrows or the mouse wheel."));
 				ImGui::SameLine(0.0f, 4.0f);
 				if (ImGui::SmallButton(">##hit")) {
-					Queue([]() { Preview::PreviewSession::GetSingleton()->CycleRayHit(1); });
+					InspectorUI::GuardedSwitch(a_snap, []() { Queue([]() { Session()->CycleRayHit(1); }); });
 				}
 			}
 
-			// Row 2: Ref & Base form IDs with Copy buttons
-			const auto refLabel = r.refBosSpec.empty() ? FormUtils::FormatHexFormID(r.refFormID) : r.refBosSpec;
-			ImGui::Text("Ref: %s", refLabel.c_str());
-			CopyButton("Copy##ref", refLabel);
+			const auto refLabel = RefSpecOf(r);
+			ImGui::TextColored(kMuted, "%s", Tr("Object:"));
+			ImGui::SameLine();
+			ImGui::TextUnformatted(refLabel.c_str());
+			CopyButton("cpRef", refLabel);
 
 			const auto baseLabel = r.currentBaseEditorID.empty() ? r.currentBaseSpec : r.currentBaseEditorID;
-			ImGui::Text("Base: %s  (%s)", baseLabel.c_str(), r.currentBasePlugin.c_str());
-			CopyButton("Copy##base", r.currentBaseSpec);
+			ImGui::TextColored(kMuted, "%s", Tr("Base:"));
+			ImGui::SameLine();
+			ImGui::Text("%s  (%s)", baseLabel.c_str(), r.currentBasePlugin.c_str());
+			CopyButton("cpBase", r.currentBaseSpec);
 
-			// Row 3: BOS status badge + NIF path
 			if (r.isBosSwapped) {
-				ImGui::TextColored(kGood, "BOS: SWAPPED [%s]", BOS::CertaintyToString(r.swapCertainty));
+				ImGui::TextColored(kGood, "%s", Tr("Replaced by Base Object Swapper"));
 				if (r.appliedRule) {
 					ImGui::SameLine(0.0f, 6.0f);
 					ImGui::TextColored(kMuted, "(%s:%d)", r.appliedRule->sourceIni.c_str(), r.appliedRule->lineNumber);
 				}
 			} else if (!r.matchingRules.empty()) {
-				ImGui::TextColored(kWarn, "BOS: matching rules [%s]", BOS::CertaintyToString(r.swapCertainty));
-			} else {
-				ImGui::TextColored(kMuted, "BOS: vanilla / not swapped");
+				ImGui::TextColored(kWarn, "%s", TrF("{} Base Object Swapper rule(s) target this object (conditions not met)", r.matchingRules.size()).c_str());
 			}
 
 			if (!r.currentModelPath.empty()) {
-				ImGui::TextColored(kMuted, "NIF: %s", r.currentModelPath.c_str());
-				if (ImGui::IsItemHovered()) {
-					ImGui::SetTooltip("%s", r.currentModelPath.c_str());
-				}
-				CopyButton("Copy##nif", r.currentModelPath);
+				ImGui::TextColored(kMuted, "%s %s", Tr("Model:"), r.currentModelPath.c_str());
+				Widgets::Tooltip(r.currentModelPath.c_str());
+				CopyButton("cpNif", r.currentModelPath);
 			}
 
 			if (!r.safetyWarning.empty()) {
-				ImGui::TextColored(r.isSafeToSwap ? kWarn : kBad, "Warning: %s", r.safetyWarning.c_str());
+				ImGui::TextColored(r.isSafeToSwap ? kWarn : kBad, "%s", Widgets::TranslateStatus(r.safetyWarning).c_str());
 			}
 		}
 
 		void DrawActionBar(const Preview::SessionSnapshot& a_snap)
 		{
-			const int dirtyCount =
-				((a_snap.isDirty || a_snap.meshDirty) ? 1 : 0) +
-				(a_snap.transDirty ? 1 : 0) +
-				(a_snap.lightDirty ? 1 : 0) +
-				(a_snap.vfxDirty ? 1 : 0) +
-				(a_snap.matDirty ? 1 : 0) +
-				(a_snap.shaderDirty ? 1 : 0) +
-				(a_snap.soundDirty ? 1 : 0);
+			const int  dirtyCount = DirtyCount(a_snap);
 			const bool anyDirty = dirtyCount > 0;
 			const bool anyAudition =
 				!a_snap.auditionVfxNif.empty() || a_snap.auditionShaderID != 0 ||
 				a_snap.auditionSoundID != 0 || !a_snap.auditionLightPreset.empty();
-			const bool safe = a_snap.report.isSafeToSwap;
-			const bool canDelete = safe && a_snap.report.refFormID != 0 && a_snap.report.refFormID != 0x14;
+			const bool canDelete = a_snap.report.isSafeToSwap && a_snap.report.refFormID != 0 && a_snap.report.refFormID != 0x14;
 			const auto* bm = Runtime::BookmarkManager::GetSingleton();
 
 			ImGui::Separator();
 
-			// Unified Save All (single Save button for the whole object)
 			ImGui::BeginDisabled(!anyDirty);
-			if (anyDirty) {
-				Theme::PushActiveButtonStyle();
+			const std::string saveLbl = anyDirty ? TrF("Save ({})##globalSave", dirtyCount) : std::string(Tr("Save##globalSave"));
+			if (anyDirty ? Widgets::PrimaryButton(saveLbl.c_str()) : ImGui::Button(saveLbl.c_str())) {
+				Queue([]() { Session()->SaveAllDirty(); });
 			}
-			const std::string saveLbl = anyDirty ?
-											std::format("Save ({})##globalSave", dirtyCount) :
-											std::string("Save##globalSave");
-			if (ImGui::Button(saveLbl.c_str(), ImVec2(92.0f, 0.0f))) {
-				Queue([]() { Preview::PreviewSession::GetSingleton()->SaveAllDirty(); });
-			}
-			if (anyDirty) {
-				Theme::PopActiveButtonStyle();
-			}
-			if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-				ImGui::SetTooltip("Save all unsaved changes across Variants, Transform, Light, VFX, Material, Shader, and Sound.");
-			}
-			ImGui::EndDisabled();
-
+			Widgets::Tooltip(anyDirty ? TrF("Write all unsaved changes ({}) to Krypton's rule files. Ctrl+S", DirtyList(a_snap)).c_str() :
+			                            Tr("Nothing to save: change something in the tabs below first."));
 			ImGui::SameLine();
-			ImGui::BeginDisabled(!anyDirty);
-			if (ImGui::Button("Revert All##globalRev", ImVec2(86.0f, 0.0f))) {
-				Queue([]() { Preview::PreviewSession::GetSingleton()->RevertAllDirty(); });
+			if (ImGui::Button(Tr("Discard##globalRev"))) {
+				Queue([]() { Session()->RevertAllDirty(); });
 			}
-			if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-				ImGui::SetTooltip("Discard all unsaved live previews on this object.");
-			}
+			Widgets::Tooltip(Tr("Throw away all unsaved previews on this object. Saved rules are not touched."));
 			ImGui::EndDisabled();
 
 			if (anyAudition) {
 				ImGui::SameLine();
-				Theme::PushActiveButtonStyle();
-				if (ImGui::Button("Stop Preview##globalStopAud")) {
-					Queue([]() { Preview::PreviewSession::GetSingleton()->StopAllAuditions(); });
+				if (Widgets::PrimaryButton(Tr("Stop preview##globalStopAud"))) {
+					Queue([]() { Session()->StopAllAuditions(); });
 				}
-				Theme::PopActiveButtonStyle();
+				Widgets::Tooltip(Tr("Stop the effect / sound / light you are trying out from a list."));
 			}
 
-			ImGui::SameLine();
-			ImGui::BeginDisabled(!canDelete);
-			ImGui::PushStyleColor(ImGuiCol_Button, Theme::kBtnDanger);
-			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::kBtnDangerHover);
-			if (ImGui::Button("Delete##globalDel", ImVec2(70.0f, 0.0f))) {
-				Queue([]() { Preview::PreviewSession::GetSingleton()->DeleteTarget(); });
-			}
-			ImGui::PopStyleColor(2);
-			ImGui::EndDisabled();
-			if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-				ImGui::SetTooltip("Disable in world and save [Transforms] posA(x,y,-30000.0),flags(0x00000800) to zz_Krypton_SWAP.ini");
-			}
-
-			if (a_snap.canUndoDelete) {
-				if (ImGui::GetContentRegionAvail().x > 96.0f) {
-					ImGui::SameLine();
-				}
-				if (ImGui::Button("Undo Delete##globalUndoDel")) {
-					Queue([]() { Preview::PreviewSession::GetSingleton()->UndoLastDelete(); });
-				}
-				if (ImGui::IsItemHovered() && !a_snap.lastDeletedLabel.empty()) {
-					ImGui::SetTooltip("Restore last deleted ref: %s", a_snap.lastDeletedLabel.c_str());
-				}
-			}
+			// Right-aligned group
+			const float deleteW = ImGui::CalcTextSize(Tr("Delete object")).x + 20.0f;
+			float       rightW = deleteW;
+			if (a_snap.canUndoDelete) rightW += ImGui::CalcTextSize(Tr("Restore deleted")).x + 28.0f;
+			if (bm->HasReturnLocation()) rightW += ImGui::CalcTextSize(Tr("Go back")).x + 28.0f;
+			const float rightX = ImGui::GetWindowContentRegionMax().x - rightW;
+			ImGui::SameLine(rightX > ImGui::GetCursorPosX() + 8.0f ? rightX : 0.0f);
 
 			if (bm->HasReturnLocation()) {
-				if (ImGui::GetContentRegionAvail().x > 76.0f) {
-					ImGui::SameLine();
+				if (ImGui::Button(Tr("Go back##globalRet"))) {
+					Queue([]() { Session()->TeleportBack(); });
 				}
-				Theme::PushActiveButtonStyle();
-				if (ImGui::Button("Return##globalRet")) {
-					Queue([]() { Preview::PreviewSession::GetSingleton()->TeleportBack(); });
-				}
-				Theme::PopActiveButtonStyle();
-				if (ImGui::IsItemHovered()) {
-					ImGui::SetTooltip("Return to pre-teleport location: %s", bm->GetReturnLocationLabel().c_str());
-				}
+				Widgets::Tooltip(TrF("Teleport back to where you were before the last jump: {}", bm->GetReturnLocationLabel()).c_str());
+				ImGui::SameLine();
 			}
+			if (a_snap.canUndoDelete) {
+				if (ImGui::Button(Tr("Restore deleted##globalUndoDel"))) {
+					Queue([]() { Session()->UndoLastDelete(); });
+				}
+				Widgets::Tooltip(TrF("Brings back the last object you deleted: {}", a_snap.lastDeletedLabel).c_str());
+				ImGui::SameLine();
+			}
+			ImGui::BeginDisabled(!canDelete);
+			if (Widgets::DangerButton(Tr("Delete object##globalDel"))) {
+				const auto name = a_snap.report.objectDisplayName;
+				Widgets::Confirm(Tr("Delete this object?"),
+					TrF("\"{}\" will disappear from the world. Krypton writes a Base Object Swapper rule that hides it on every load.\n\n"
+						"You can bring it back with \"Restore deleted\" or by removing the rule in the Changes tab.",
+						name),
+					Tr("Delete"), []() { Queue([]() { Session()->DeleteTarget(); }); });
+			}
+			ImGui::EndDisabled();
+			Widgets::Tooltip(canDelete ? Tr("Remove the object from the world (reversible).") :
+			                             Tr("This object cannot be deleted (player, actor or a temporary object)."));
 		}
 
+		// ------------------------------------------------------------------------------------------
+		// "Model" tab (form / mesh variants)
+		// ------------------------------------------------------------------------------------------
 		void DrawVariantsTab(const Preview::SessionSnapshot& a_snap, char* a_condBuf, std::size_t a_condBufSize)
 		{
-			auto*       session = Preview::PreviewSession::GetSingleton();
+			auto*       session = Session();
 			const auto& unified = a_snap.unified;
 			const int   formCount = static_cast<int>(a_snap.report.allCandidates.size());
 			const int   meshCount = static_cast<int>(a_snap.meshVariants.size());
@@ -311,67 +443,67 @@ namespace Krypton::UI
 			const bool  varDirty = a_snap.isDirty || a_snap.meshDirty;
 			const bool  safe = a_snap.report.isSafeToSwap;
 
-			// Variant navigation & form-history bar
+			ImGui::TextColored(kMuted, "%s", Tr("Replace the object with another form (via Base Object Swapper) or show another mod's model."));
+
 			ImGui::BeginDisabled(!hasCycle);
-			if (ImGui::SmallButton("< Prev##var")) {
-				Queue([]() { Preview::PreviewSession::GetSingleton()->CyclePrevious(); });
+			if (ImGui::SmallButton(Tr("< Previous##var"))) {
+				Queue([]() { Session()->CyclePrevious(); });
 			}
 			ImGui::SameLine(0.0f, 4.0f);
-			if (ImGui::SmallButton("Next >##var")) {
-				Queue([]() { Preview::PreviewSession::GetSingleton()->CycleNext(); });
+			if (ImGui::SmallButton(Tr("Next >##var"))) {
+				Queue([]() { Session()->CycleNext(); });
 			}
 			ImGui::EndDisabled();
 
-			ImGui::SameLine(0.0f, 8.0f);
+			ImGui::SameLine(0.0f, 10.0f);
 			ImGui::BeginDisabled(!safe || a_snap.report.originalBaseID == 0);
-			if (ImGui::SmallButton("Original##var")) {
-				Queue([]() { Preview::PreviewSession::GetSingleton()->RestoreOriginal(); });
+			if (ImGui::SmallButton(Tr("Original##var"))) {
+				Queue([]() { Session()->RestoreOriginal(); });
 			}
 			ImGui::EndDisabled();
+			Widgets::Tooltip(Tr("Show the object as the game plugins define it (before any swap)."));
 
-			ImGui::SameLine(0.0f, 4.0f);
+			ImGui::SameLine(0.0f, 10.0f);
 			ImGui::BeginDisabled(!a_snap.canUndo);
-			if (ImGui::SmallButton("Undo##var")) {
-				Queue([]() { Preview::PreviewSession::GetSingleton()->Undo(); });
+			if (ImGui::SmallButton(Tr("Step back##var"))) {
+				Queue([]() { Session()->Undo(); });
 			}
 			ImGui::EndDisabled();
-
 			ImGui::SameLine(0.0f, 4.0f);
 			ImGui::BeginDisabled(!a_snap.canRedo);
-			if (ImGui::SmallButton("Redo##var")) {
-				Queue([]() { Preview::PreviewSession::GetSingleton()->Redo(); });
+			if (ImGui::SmallButton(Tr("Step forward##var"))) {
+				Queue([]() { Session()->Redo(); });
 			}
 			ImGui::EndDisabled();
 
 			if (varDirty) {
-				ImGui::SameLine(0.0f, 8.0f);
-				if (ImGui::SmallButton("Undo Var##varRev")) {
-					Queue([]() { Preview::PreviewSession::GetSingleton()->RevertPreview(); });
+				ImGui::SameLine(0.0f, 10.0f);
+				if (ImGui::SmallButton(Tr("Discard tab##varRev"))) {
+					Queue([]() { Session()->RevertPreview(); });
 				}
+				Widgets::Tooltip(Tr("Throw away the unsaved changes of this tab only."));
 			}
 
-			ImGui::TextColored(kMuted, "Step %zu/%zu  |  Forms: %d, Meshes: %d  (click a row to preview)",
-				unified.empty() ? 0 : (a_snap.unifiedIndex + 1), unified.size(), formCount, meshCount);
+			ImGui::TextColored(kMuted, "%s", TrF("{} forms and {} models available. Click a row to try it on.", formCount, meshCount).c_str());
 
 			const bool  meshAxis = a_snap.activeAxisIsMesh || a_snap.meshDirty;
 			const bool  showCondInput = !meshAxis && a_snap.overrideMode == Override::OverrideMode::CustomRule;
-			const float scopeFooterH = showCondInput ? 96.0f : 66.0f;
-			const float tableH = std::max(180.0f, ImGui::GetContentRegionAvail().y - scopeFooterH - 28.0f);
+			const float footerH = (showCondInput ? 3.0f : 2.0f) * ImGui::GetFrameHeightWithSpacing() + 10.0f;
+			const float tableH = std::max(160.0f, ImGui::GetContentRegionAvail().y - footerH - 30.0f);
 
 			if (unified.empty()) {
-				ImGui::BeginChild("emptyChain", ImVec2(0.0f, tableH), true);
-				ImGui::TextColored(kMuted, "No alternate form or mesh (loose or BSA) variants found for this reference.");
+				ImGui::BeginChild("##emptyChain", ImVec2(0.0f, tableH), ImGuiChildFlags_Borders);
+				ImGui::TextColored(kMuted, "%s", Tr("No other forms or models were found for this object."));
 				ImGui::EndChild();
 			} else {
 				constexpr auto tableFlags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH |
-											ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
-
-				if (ImGui::BeginTable("variantsChain", 4, tableFlags, ImVec2(0.0f, tableH))) {
+				                            ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
+				if (ImGui::BeginTable("##variantsChain", 4, tableFlags, ImVec2(0.0f, tableH))) {
 					ImGui::TableSetupScrollFreeze(0, 1);
-					ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 34.0f);
-					ImGui::TableSetupColumn("Axis", ImGuiTableColumnFlags_WidthFixed, 46.0f);
-					ImGui::TableSetupColumn("Variant", ImGuiTableColumnFlags_WidthStretch, 1.35f);
-					ImGui::TableSetupColumn("Source", ImGuiTableColumnFlags_WidthStretch, 1.25f);
+					ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 30.0f);
+					ImGui::TableSetupColumn(Tr("Kind"), ImGuiTableColumnFlags_WidthFixed, 62.0f);
+					ImGui::TableSetupColumn(Tr("Variant"), ImGuiTableColumnFlags_WidthStretch, 1.35f);
+					ImGui::TableSetupColumn(Tr("Source"), ImGuiTableColumnFlags_WidthStretch, 1.2f);
 					ImGui::TableHeadersRow();
 
 					for (std::size_t i = 0; i < unified.size(); ++i) {
@@ -381,7 +513,6 @@ namespace Krypton::UI
 
 						ImGui::PushID(static_cast<int>(i));
 						ImGui::TableNextRow();
-
 						if (entry.isCurrentlyApplied) {
 							ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, Theme::kRowAppliedCol32);
 						} else if (cursor) {
@@ -389,63 +520,54 @@ namespace Krypton::UI
 						}
 
 						ImGui::TableNextColumn();
-						const std::string rowId = std::format("{}{}##row{}", entry.isCurrentlyApplied ? ">" : " ", i + 1, i);
-						if (ImGui::Selectable(rowId.c_str(), cursor,
-								ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) {
-							Queue([i]() { Preview::PreviewSession::GetSingleton()->SelectUnified(i); });
+						const std::string rowId = std::format("{}{}##row", entry.isCurrentlyApplied ? ">" : " ", i + 1);
+						if (ImGui::Selectable(rowId.c_str(), cursor, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) {
+							Queue([i]() { Session()->SelectUnified(i); });
 						}
-
-						if (ImGui::IsItemHovered()) {
+						if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
 							if (isMesh && entry.sourceIndex < a_snap.meshVariants.size()) {
 								const auto& v = a_snap.meshVariants[entry.sourceIndex];
-								ImGui::SetTooltip("Source: %s\nMod: %s\nPriority: %d | Size: %llu KB\nFile: %s",
-									v.isFromBsa ? std::format("BSA ({}, rank {})", v.bsaName, v.bsaRank).c_str() : "Loose file",
-									v.modName.c_str(),
-									v.priority,
-									static_cast<unsigned long long>(v.fileSize / 1024),
-									FormUtils::PathToUtf8(v.realPath).c_str());
+								ImGui::SetTooltip("%s", TrF("Model from: {}\nMod: {}\nPriority: {} | Size: {} KB\nFile: {}",
+									v.isFromBsa ? TrF("archive {} (rank {})", v.bsaName, v.bsaRank) : std::string(Tr("loose file")),
+									v.modName, v.priority, v.fileSize / 1024, FormUtils::PathToUtf8(v.realPath)).c_str());
 							} else if (!isMesh && entry.sourceIndex < a_snap.report.allCandidates.size()) {
 								const auto& c = a_snap.report.allCandidates[entry.sourceIndex];
-								ImGui::SetTooltip("Spec: %s\nPlugin: %s\nSource: %s",
-									c.bosSpec.c_str(), c.pluginName.c_str(),
-									c.sourceIni.empty() ? "Base Form" : c.sourceIni.c_str());
+								ImGui::SetTooltip("%s", TrF("Form: {}\nPlugin: {}\nOffered by: {}", c.bosSpec, c.pluginName,
+									c.sourceIni.empty() ? std::string(Tr("the original base form")) : c.sourceIni).c_str());
 							}
 						}
 
 						ImGui::TableNextColumn();
-						ImGui::TextColored(isMesh ? kMeshTint : kFormTint, "%s", isMesh ? "MESH" : "FORM");
+						ImGui::TextColored(isMesh ? kMeshTint : kFormTint, "%s", isMesh ? Tr("Model") : Tr("Form"));
 
 						ImGui::TableNextColumn();
-						std::string name = entry.label;
-						std::string tag;
-						bool        showBsaBadge = false;
+						ImGui::TextUnformatted(entry.label.c_str());
 						if (isMesh && entry.sourceIndex < a_snap.meshVariants.size()) {
 							const auto& mv = a_snap.meshVariants[entry.sourceIndex];
-							showBsaBadge = mv.isFromBsa;
+							if (mv.isFromBsa) {
+								ImGui::SameLine(0.0f, 6.0f);
+								Widgets::Badge("BSA", kBsaTint);
+								Widgets::Tooltip(Tr("Packed in a BSA archive."));
+							}
 							if (mv.isWinner) {
-								tag = " [WIN]";
+								ImGui::SameLine(0.0f, 6.0f);
+								Widgets::Badge(Tr("in game now"), kGood);
+								Widgets::Tooltip(Tr("This file wins the MO2 conflict: it is what the game loads without Krypton."));
 							}
 						} else if (!isMesh && entry.sourceIndex < a_snap.report.allCandidates.size()) {
 							const auto& c = a_snap.report.allCandidates[entry.sourceIndex];
 							if (c.isOriginal) {
-								tag = " [ORIG]";
+								ImGui::SameLine(0.0f, 6.0f);
+								Widgets::Badge(Tr("original"), kMuted);
 							} else if (c.isRuntimeApplied) {
-								tag = " [BOS]";
+								ImGui::SameLine(0.0f, 6.0f);
+								Widgets::Badge(Tr("set by BOS"), kWarn);
+								Widgets::Tooltip(Tr("Base Object Swapper put this form here when the game loaded."));
 							}
-						}
-						ImGui::TextUnformatted(name.c_str());
-						if (showBsaBadge) {
-							ImGui::SameLine(0.0f, 4.0f);
-							ImGui::TextColored(kBsaTint, "[BSA]");
-						}
-						if (!tag.empty()) {
-							ImGui::SameLine(0.0f, 0.0f);
-							ImGui::TextColored(kWarn, "%s", tag.c_str());
 						}
 
 						ImGui::TableNextColumn();
 						ImGui::TextColored(kMuted, "%s", entry.detail.c_str());
-
 						if (cursor && !ImGui::IsItemVisible()) {
 							ImGui::SetScrollHereY(0.5f);
 						}
@@ -455,174 +577,154 @@ namespace Krypton::UI
 				}
 			}
 
-			// Inline Save Scope selector
+			// Where the choice is saved
 			ImGui::Separator();
 			int mode = a_snap.overrideMode == Override::OverrideMode::ThisBaseForm ? 1 :
-					   (a_snap.overrideMode == Override::OverrideMode::CustomRule ? 2 : 0);
+			           (a_snap.overrideMode == Override::OverrideMode::CustomRule ? 2 : 0);
+			const auto counts = GetScopeCounts(a_snap.report.refFormID);
 
-			ImGui::TextColored(kMuted, "Save as:");
+			ImGui::TextColored(kMuted, "%s", Tr("Save for:"));
 			ImGui::SameLine();
-			if (ImGui::RadioButton("This ref", &mode, 0)) {
+			if (ImGui::RadioButton(Tr("only this object"), &mode, 0)) {
 				session->SetOverrideMode(Override::OverrideMode::ThisReference);
 			}
 			ImGui::SameLine();
-			if (ImGui::RadioButton("All of base", &mode, 1)) {
+			const std::string allLbl = counts.ready ? TrF("all copies (~{} nearby)##scopeAll", counts.sameBase) :
+			                                          std::string(Tr("all copies##scopeAll"));
+			if (ImGui::RadioButton(allLbl.c_str(), &mode, 1)) {
 				session->SetOverrideMode(Override::OverrideMode::ThisBaseForm);
 			}
+			Widgets::Tooltip(Tr("Every object in the world that uses the same base form, not only the ones nearby."));
 			ImGui::SameLine();
 			ImGui::BeginDisabled(meshAxis);
-			if (ImGui::RadioButton("Custom BOS", &mode, 2)) {
+			if (ImGui::RadioButton(Tr("custom BOS rule"), &mode, 2)) {
 				session->SetOverrideMode(Override::OverrideMode::CustomRule);
 			}
 			ImGui::EndDisabled();
+			Widgets::Tooltip(meshAxis ? Tr("Only for form swaps.") :
+			                            Tr("Like \"all copies\", but only where the Base Object Swapper conditions you type below are true."));
+			Widgets::HelpMarker(meshAxis ?
+				TrF("Model choices are written to {}.", FormUtils::PathToUtf8(Runtime::ModelSwapEngine::GetPatchFilePath())).c_str() :
+				TrF("Form choices are written as Base Object Swapper rules to {}.",
+					FormUtils::PathToUtf8(Override::OverrideGenerator::GetOutputIniPath())).c_str());
 
 			if (showCondInput) {
 				if (a_condBuf[0] == '\0' && !a_snap.customConditions.empty()) {
 					strncpy_s(a_condBuf, a_condBufSize, a_snap.customConditions.c_str(), _TRUNCATE);
 				}
 				ImGui::SetNextItemWidth(-1.0f);
-				if (ImGui::InputTextWithHint("##bosCond", "BOS conditions (e.g. Location|0x... or Cell)", a_condBuf, a_condBufSize)) {
+				if (ImGui::InputTextWithHint("##bosCond", Tr("BOS conditions, e.g. Location|0x... or a cell EditorID"), a_condBuf, a_condBufSize)) {
 					session->SetCustomConditions(a_condBuf);
 				}
 			}
-
-			if (meshAxis) {
-				if (a_snap.meshIndex < a_snap.meshVariants.size() && a_snap.meshVariants[a_snap.meshIndex].isWinner) {
-					ImGui::TextColored(kWarn, "Winner mod active — Save clears any earlier Krypton_Meshes.ini rule.");
-				} else {
-					ImGui::TextColored(kMuted, "Patch file: Data\\SKSE\\Plugins\\Krypton\\Krypton_Meshes.ini");
-				}
-			} else {
-				ImGui::TextColored(kMuted, "Patch file: Data\\zz_Krypton_SWAP.ini");
+			if (meshAxis && a_snap.meshIndex < a_snap.meshVariants.size() && a_snap.meshVariants[a_snap.meshIndex].isWinner) {
+				ImGui::TextColored(kWarn, "%s", Tr("This is the model the game uses anyway: saving removes Krypton's earlier model rule."));
 			}
 		}
 
+		// ------------------------------------------------------------------------------------------
+		// "Details" tab
+		// ------------------------------------------------------------------------------------------
 		void DrawDetailsTab(const Preview::SessionSnapshot& a_snap, const char* a_condBuf)
 		{
 			const auto& r = a_snap.report;
 			const bool  meshAxis = a_snap.activeAxisIsMesh || a_snap.meshDirty;
-			const float availH = std::max(180.0f, ImGui::GetContentRegionAvail().y - 28.0f);
+			const float availH = std::max(180.0f, ImGui::GetContentRegionAvail().y - 4.0f);
 
-			if (!ImGui::BeginChild("detailsScroll", ImVec2(0.0f, availH), false)) {
+			if (!ImGui::BeginChild("##detailsScroll", ImVec2(0.0f, availH))) {
 				ImGui::EndChild();
 				return;
 			}
 
-			if (ImGui::CollapsingHeader("Patch Rule Preview", ImGuiTreeNodeFlags_DefaultOpen)) {
+			if (ImGui::CollapsingHeader(Tr("What \"Save\" will write (model tab)"), ImGuiTreeNodeFlags_DefaultOpen)) {
 				if (meshAxis) {
-					ImGui::TextColored(kMeshTint, "Target: %s",
-						FormUtils::PathToUtf8(Runtime::ModelSwapEngine::GetPatchFilePath()).c_str());
+					ImGui::TextColored(kMeshTint, "%s", TrF("File: {}", FormUtils::PathToUtf8(Runtime::ModelSwapEngine::GetPatchFilePath())).c_str());
 					if (a_snap.meshIndex < a_snap.meshVariants.size()) {
 						const auto& v = a_snap.meshVariants[a_snap.meshIndex];
-						const auto  spec = a_snap.overrideMode == Override::OverrideMode::ThisBaseForm ?
-											   r.currentBaseSpec :
-											   (r.refBosSpec.empty() ? FormUtils::FormatHexFormID(r.refFormID) : r.refBosSpec);
+						const auto  spec = a_snap.overrideMode == Override::OverrideMode::ThisBaseForm ? r.currentBaseSpec : RefSpecOf(r);
 						if (v.isWinner) {
-							ImGui::TextColored(kWarn, "Winner mod active — Save clears any custom override for %s.", spec.c_str());
-							ImGui::TextWrapped("%s -> %s (%s)",
-								spec.c_str(), v.originalModel.c_str(), v.modName.c_str());
+							ImGui::TextColored(kWarn, "%s", TrF("This model already wins in MO2: saving removes the custom model rule of {}.", spec).c_str());
 						} else {
-							const auto permTarget = Assets::MeshVariantResolver::MakePermanentModelPath(v);
-							const auto srcSpec = Assets::MeshVariantResolver::FormatSourceSpec(v);
-							ImGui::TextWrapped("%s = %s | %s | %s",
-								spec.c_str(), v.originalModel.c_str(), srcSpec.c_str(), permTarget.c_str());
+							ImGui::TextWrapped("%s = %s | %s | %s", spec.c_str(), v.originalModel.c_str(),
+								Assets::MeshVariantResolver::FormatSourceSpec(v).c_str(),
+								Assets::MeshVariantResolver::MakePermanentModelPath(v).c_str());
 						}
 					}
 				} else if (!r.allCandidates.empty()) {
 					const auto& chosen = r.allCandidates[a_snap.currentIndex < r.allCandidates.size() ? a_snap.currentIndex : 0];
 					const auto  val = Override::OverrideGenerator::ValidateAndPreview(r, chosen, a_snap.overrideMode,
 						 a_snap.overrideMode == Override::OverrideMode::CustomRule ? std::string_view(a_condBuf) :
-																					std::string_view(a_snap.customConditions));
-					ImGui::TextColored(kFormTint, "Target: %s",
-						FormUtils::PathToUtf8(Override::OverrideGenerator::GetOutputIniPath()).c_str());
+						                                                             std::string_view(a_snap.customConditions));
+					ImGui::TextColored(kFormTint, "%s", TrF("File: {}", FormUtils::PathToUtf8(Override::OverrideGenerator::GetOutputIniPath())).c_str());
 					if (!val.valid) {
-						ImGui::TextColored(kBad, "Cannot save: %s", val.error.c_str());
+						ImGui::TextColored(kBad, "%s", TrF("Cannot save: {}", val.error).c_str());
 					} else {
 						for (const auto& w : val.warnings) {
-							ImGui::TextColored(kWarn, "Warning: %s", w.c_str());
+							ImGui::TextColored(kWarn, "%s", w.c_str());
 						}
 						ImGui::TextUnformatted(val.previewText.c_str());
 					}
 				} else {
-					ImGui::TextColored(kMuted, "No candidate available.");
+					ImGui::TextColored(kMuted, "%s", Tr("Nothing to save."));
 				}
 			}
 
-			if (ImGui::CollapsingHeader("BOS Rules & Verified History")) {
+			if (ImGui::CollapsingHeader(Tr("Base Object Swapper rules"))) {
 				if (r.appliedHistory.empty()) {
-					ImGui::TextColored(kMuted, "No runtime BOS swap observed for this reference.");
+					ImGui::TextColored(kMuted, "%s", Tr("Base Object Swapper did not change this object in this session."));
 				} else {
 					for (std::size_t i = 0; i < r.appliedHistory.size(); ++i) {
 						const auto& h = r.appliedHistory[i];
-						ImGui::BulletText("%zu. %s (%s) %s", i + 1, h.displayName.c_str(), h.pluginName.c_str(),
-							h.sourceIni.c_str());
+						ImGui::BulletText("%zu. %s (%s) %s", i + 1, h.displayName.c_str(), h.pluginName.c_str(), h.sourceIni.c_str());
 					}
 				}
 				ImGui::Separator();
 				if (r.matchingRules.empty()) {
-					ImGui::TextColored(kGood, "No *_SWAP.ini rule targets this object.");
+					ImGui::TextColored(kGood, "%s", Tr("No *_SWAP.ini rule mentions this object."));
 				} else {
 					for (const auto& rule : r.matchingRules) {
-						ImGui::TextColored(kWarn, "%s (line %d) [%s]",
-							rule.sourceIni.c_str(), rule.lineNumber, rule.rawSection.c_str());
+						ImGui::TextColored(kWarn, "%s (%s %d) [%s]", rule.sourceIni.c_str(), Tr("line"), rule.lineNumber, rule.rawSection.c_str());
 						ImGui::TextColored(kMuted, "  %s", rule.rawLine.c_str());
 					}
 				}
 			}
 
-			if (ImGui::CollapsingHeader("MO2 Asset Providers")) {
+			if (ImGui::CollapsingHeader(Tr("Where the model comes from (MO2 / BSA)"))) {
 				const auto* index = MO2::ModIndex::GetSingleton();
 				const auto* bsa = Assets::BsaIndex::GetSingleton();
-				ImGui::TextColored(kMuted, "Source: %s | %zu mods (%zu enabled) | profile '%s'",
-					MO2::SourceToString(index->GetSource()),
-					index->GetModCount(),
-					index->GetEnabledModCount(),
-					index->GetProfileName().empty() ? "?" : index->GetProfileName().c_str());
-				ImGui::SameLine();
-				if (ImGui::SmallButton("Reload Indexes")) {
-					Queue([]() {
-						auto* s = Preview::PreviewSession::GetSingleton();
-						s->ReloadBosInis();
-						s->ReloadModIndex();
-					});
-				}
-				ImGui::TextColored(kMuted, "BSA Index: %zu mounted archives | %zu NIFs (%zu conflicts)",
-					bsa->GetArchiveCount(), bsa->GetIndexedNifCount(), bsa->GetConflictNifCount());
+				ImGui::TextColored(kMuted, "%s", TrF("{} | {} mods ({} enabled) | profile '{}'", MO2::SourceToString(index->GetSource()),
+					index->GetModCount(), index->GetEnabledModCount(),
+					index->GetProfileName().empty() ? std::string("?") : index->GetProfileName()).c_str());
+				ImGui::TextColored(kMuted, "%s", TrF("{} archives, {} meshes, {} of them in more than one archive",
+					bsa->GetArchiveCount(), bsa->GetIndexedNifCount(), bsa->GetConflictNifCount()).c_str());
 				if (!a_snap.meshStatus.empty()) {
-					ImGui::TextWrapped("%s", a_snap.meshStatus.c_str());
+					ImGui::TextWrapped("%s", Widgets::TranslateStatus(a_snap.meshStatus).c_str());
 				}
-				if (!a_snap.meshVariants.empty() && ImGui::BeginTable("assetsDetail", 3,
+				if (!a_snap.meshVariants.empty() && ImGui::BeginTable("##assetsDetail", 3,
 						ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
-					ImGui::TableSetupColumn("Prio/Rank", ImGuiTableColumnFlags_WidthFixed, 72.0f);
-					ImGui::TableSetupColumn("Source / Mod", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-					ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, 68.0f);
+					ImGui::TableSetupColumn(Tr("Priority"), ImGuiTableColumnFlags_WidthFixed, 72.0f);
+					ImGui::TableSetupColumn(Tr("Mod / archive"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
+					ImGui::TableSetupColumn(Tr("Size"), ImGuiTableColumnFlags_WidthFixed, 68.0f);
 					ImGui::TableHeadersRow();
 					for (std::size_t i = 0; i < a_snap.meshVariants.size(); ++i) {
 						const auto& v = a_snap.meshVariants[i];
 						ImGui::PushID(static_cast<int>(1000 + i));
 						ImGui::TableNextRow();
 						ImGui::TableNextColumn();
-						const auto prioLbl = v.isFromBsa ?
-												 std::format("r{}##m{}", v.bsaRank, i) :
-												 std::format("{}##m{}", v.priority, i);
-						if (ImGui::Selectable(prioLbl.c_str(), i == a_snap.meshIndex && a_snap.activeAxisIsMesh,
-								ImGuiSelectableFlags_SpanAllColumns)) {
-							Queue([i]() { Preview::PreviewSession::GetSingleton()->SelectMeshVariant(i); });
+						const auto prioLbl = v.isFromBsa ? std::format("r{}##m", v.bsaRank) : std::format("{}##m", v.priority);
+						if (ImGui::Selectable(prioLbl.c_str(), i == a_snap.meshIndex && a_snap.activeAxisIsMesh, ImGuiSelectableFlags_SpanAllColumns)) {
+							Queue([i]() { Session()->SelectMeshVariant(i); });
 						}
-						if (ImGui::IsItemHovered()) {
-							ImGui::SetTooltip("%s\nPath: %s",
-								v.isFromBsa ? std::format("BSA: {} (rank {}, mod prio {})", v.bsaName, v.bsaRank, v.priority).c_str() : "Loose file",
-								FormUtils::PathToUtf8(v.realPath).c_str());
-						}
+						Widgets::Tooltip(FormUtils::PathToUtf8(v.realPath).c_str());
 						ImGui::TableNextColumn();
 						ImGui::TextUnformatted(v.modName.c_str());
 						if (v.isFromBsa) {
 							ImGui::SameLine(0.0f, 6.0f);
-							ImGui::TextColored(kBsaTint, "[BSA: %s]", v.bsaName.c_str());
+							ImGui::TextColored(kBsaTint, "[%s]", v.bsaName.c_str());
 						}
 						if (v.isWinner) {
 							ImGui::SameLine(0.0f, 6.0f);
-							ImGui::TextColored(kGood, "[WIN]");
+							Widgets::Badge(Tr("in game now"), kGood);
 						}
 						ImGui::TableNextColumn();
 						ImGui::TextColored(kMuted, "%llu KB", static_cast<unsigned long long>(v.fileSize / 1024));
@@ -632,26 +734,26 @@ namespace Krypton::UI
 				}
 			}
 
-			if (ImGui::CollapsingHeader("Session Log")) {
+			if (ImGui::CollapsingHeader(Tr("Session log"))) {
 				if (a_snap.historyEntries.empty()) {
-					ImGui::TextColored(kMuted, "No history recorded yet.");
+					ImGui::TextColored(kMuted, "%s", Tr("Nothing recorded yet."));
 				} else {
 					for (const auto& entry : a_snap.historyEntries) {
-						ImGui::TextColored(kMuted, "[%s] [%s]",
-							entry.timestamp.c_str(), History::HistoryEventTypeToString(entry.type));
+						ImGui::TextColored(kMuted, "[%s] [%s]", entry.timestamp.c_str(), History::HistoryEventTypeToString(entry.type));
 						ImGui::SameLine();
 						ImGui::TextWrapped("%s", entry.description.c_str());
 					}
 				}
 			}
-
 			ImGui::EndChild();
 		}
 
+		// ------------------------------------------------------------------------------------------
+		// "Changes" tab: every saved rule of the load order
+		// ------------------------------------------------------------------------------------------
 		struct SavedChangeRow
 		{
-			int                   axisId{ 0 };  // 1=Forms, 2=Del, 3=Mesh, 4=Light, 5=VFX, 6=Mat, 7=Shd, 8=Snd, 9=Trans
-			const char*           typeTag{ "" };
+			int                   axisId{ 0 };  // 1=Forms, 2=Delete, 3=Model, 4=Light, 5=VFX, 6=Material, 7=Shader, 8=Sound, 9=Position
 			ImVec4                typeColor{};
 			std::string           targetLabel;
 			std::string           targetTooltip;
@@ -669,22 +771,40 @@ namespace Krypton::UI
 			std::function<void()> onRevert;
 		};
 
+		const char* AxisName(int a_axis)
+		{
+			switch (a_axis) {
+			case 1: return Tr("Form");
+			case 2: return Tr("Deleted");
+			case 3: return Tr("Model");
+			case 4: return Tr("Light");
+			case 5: return "VFX";
+			case 6: return Tr("Material");
+			case 7: return Tr("Shader");
+			case 8: return Tr("Sound");
+			case 9: return Tr("Position");
+			default: return "?";
+			}
+		}
+
+		std::string ScopeTag(Runtime::EffectScope a_scope)
+		{
+			return std::format("[{}]", Widgets::ScopeName(static_cast<int>(a_scope)));
+		}
+
 		struct CachedSavedState
 		{
-			std::vector<SavedChangeRow>        rows;
-			std::vector<Runtime::BackupEntry>  backups;
+			std::vector<SavedChangeRow>           rows;
+			std::vector<Runtime::BackupEntry>     backups;
 			std::chrono::steady_clock::time_point lastRefresh{};
-			bool                               forceRefresh{ true };
+			bool                                  forceRefresh{ true };
 
-			std::size_t TotalCount() const
-			{
-				return rows.size();
-			}
+			std::size_t TotalCount() const { return rows.size(); }
 
 			void RefreshIfDue()
 			{
 				const auto now = std::chrono::steady_clock::now();
-				if (!forceRefresh && (now - lastRefresh) < std::chrono::milliseconds(300)) {
+				if (!forceRefresh && (now - lastRefresh) < std::chrono::milliseconds(1000)) {
 					return;
 				}
 
@@ -700,9 +820,6 @@ namespace Krypton::UI
 
 				backups = Runtime::ListBackups();
 				rows.clear();
-				rows.reserve(bosRules.size() + meshRules.size() + lightRules.size() +
-							 vfxRules.size() + matRules.size() + shaderRules.size() +
-							 soundRules.size() + transRules.size());
 
 				auto finalizeRow = [&](SavedChangeRow& a_row) {
 					const std::string normBm = Runtime::BookmarkManager::NormalizeBookmarkKey(a_row.bookmarkKey);
@@ -710,197 +827,126 @@ namespace Krypton::UI
 						const auto& bm = it->second;
 						a_row.hasBookmark = true;
 						a_row.cellLabel = bm.cellName.empty() ? bm.cellSpec : bm.cellName;
-						a_row.bookmarkTooltip = std::format(
-							"Cell: {}\nPlayer Standpoint: ({:.1f}, {:.1f}, {:.1f})\nSaved: {}",
-							a_row.cellLabel,
-							bm.playerX, bm.playerY, bm.playerZ,
-							bm.savedAt.empty() ? "-" : bm.savedAt);
+						a_row.bookmarkTooltip = TrF("Cell: {}\nYou stood at ({:.0f}, {:.0f}, {:.0f})\nSaved: {}", a_row.cellLabel,
+							bm.playerX, bm.playerY, bm.playerZ, bm.savedAt.empty() ? "-" : bm.savedAt);
 					} else {
 						a_row.hasBookmark = false;
 						a_row.cellLabel = "-";
 					}
-					a_row.searchBlobLower = FormUtils::ToLower(
-						std::string(a_row.typeTag) + " " + a_row.targetLabel + " " +
-						a_row.ruleSummary + " " + a_row.bookmarkKey + " " + a_row.cellLabel);
+					a_row.searchBlobLower = FormUtils::ToLower(std::string(AxisName(a_row.axisId)) + " " + a_row.targetLabel + " " +
+					                                           a_row.ruleSummary + " " + a_row.bookmarkKey + " " + a_row.cellLabel);
 					rows.push_back(std::move(a_row));
 				};
 
 				for (const auto& br : bosRules) {
 					SavedChangeRow r;
 					r.axisId = br.isDeleteTransform ? 2 : 1;
-					r.typeTag = br.isDeleteTransform ? "DEL" : "FORM";
 					r.typeColor = br.isDeleteTransform ? kBad : kFormTint;
 					r.targetLabel = br.lhsSpec;
-					r.targetTooltip = std::format("INI: Data\\zz_Krypton_SWAP.ini {}\nTarget: {}\nValue: {}{}",
-						br.section, br.lhsSpec, br.rhsSpec,
-						br.comment.empty() ? "" : std::format("\nNote: {}", br.comment));
-					r.ruleSummary = br.isDeleteTransform ?
-										(br.comment.empty() ? "Disabled + Z=-30000" : br.comment) :
-										std::format("{} {}", br.section, br.rhsSpec);
+					r.targetTooltip = TrF("File: Data\\zz_Krypton_SWAP.ini {}\nObject: {}\nValue: {}{}", br.section, br.lhsSpec, br.rhsSpec,
+						br.comment.empty() ? std::string() : "\n" + br.comment);
+					r.ruleSummary = br.isDeleteTransform ? (br.comment.empty() ? std::string(Tr("hidden from the world")) : br.comment) :
+					                                       std::format("-> {}", br.rhsSpec);
 					r.bookmarkKey = br.lhsSpec;
 					if (FormUtils::IEquals(br.section, "[References]") && !br.isDeleteTransform) {
 						r.refSpecToSelect = br.lhsSpec;
 					}
-					const auto sec = br.section;
-					const auto lhs = br.lhsSpec;
-					const bool isDel = br.isDeleteTransform;
-					r.onRevert = [sec, lhs, isDel]() {
-						Preview::PreviewSession::GetSingleton()->RevertSavedBosRule(sec, lhs, isDel);
+					r.onRevert = [sec = br.section, lhs = br.lhsSpec, isDel = br.isDeleteTransform]() {
+						Session()->RevertSavedBosRule(sec, lhs, isDel);
 					};
 					finalizeRow(r);
 				}
-
 				for (const auto& mr : meshRules) {
 					SavedChangeRow r;
 					r.axisId = 3;
-					r.typeTag = "MESH";
 					r.typeColor = kMeshTint;
-					r.targetLabel = std::format("{} ({})", mr.spec, mr.byReference ? "Ref" : "Base");
-					r.targetTooltip = std::format("Original: {}\nSource: {}\nLoaded: {}",
-						mr.originalModel, mr.sourceMod, mr.targetModel);
-					r.ruleSummary = std::format("{} -> {}", mr.sourceMod, mr.originalModel);
+					r.targetLabel = std::format("{} [{}]", mr.spec, mr.byReference ? Tr("only this object") : Tr("all copies of this base"));
+					r.targetTooltip = TrF("Original model: {}\nFrom mod: {}\nLoaded file: {}", mr.originalModel, mr.sourceMod, mr.targetModel);
+					r.ruleSummary = TrF("model from {}", mr.sourceMod);
 					r.bookmarkKey = mr.spec;
-					if (mr.byReference) {
-						r.refSpecToSelect = mr.spec;
-					}
-					const RE::FormID id = mr.formID;
-					const bool       byRef = mr.byReference;
-					r.onRevert = [id, byRef]() {
-						Preview::PreviewSession::GetSingleton()->RevertSavedMeshRule(id, byRef);
-					};
+					if (mr.byReference) r.refSpecToSelect = mr.spec;
+					r.onRevert = [id = mr.formID, byRef = mr.byReference]() { Session()->RevertSavedMeshRule(id, byRef); };
 					finalizeRow(r);
 				}
-
 				for (const auto& lr : lightRules) {
 					SavedChangeRow r;
 					r.axisId = 4;
-					r.typeTag = "LIGHT";
 					r.typeColor = kWarn;
-					r.targetLabel = std::format("{} [{}]", lr.displayName, Runtime::ScopeToString(lr.scope));
-					r.targetTooltip = std::format("Key: {}\nScope: {}\nEmitters: {}",
-						lr.key, Runtime::ScopeToString(lr.scope), lr.emitters.size());
+					r.targetLabel = std::format("{} {}", lr.displayName, ScopeTag(lr.scope));
+					r.targetTooltip = TrF("Key: {}\nLight points: {}", lr.key, lr.emitters.size());
 					if (!lr.emitters.empty()) {
 						const auto& em = lr.emitters.front();
 						r.hasColor = true;
 						r.colorR = em.colorR;
 						r.colorG = em.colorG;
 						r.colorB = em.colorB;
-						r.ruleSummary = std::format("{} pt(s) | {} | i={:.1f} r={:.0f}",
-							lr.emitters.size(), Runtime::EnbLightEngine::AnimModeToString(em.animMode),
-							em.intensity, em.radius);
+						r.ruleSummary = TrF("{} light(s), brightness {:.1f}, radius {:.0f}", lr.emitters.size(), em.intensity, em.radius);
 					}
 					r.bookmarkKey = lr.key;
-					if (lr.scope == Runtime::EffectScope::Reference) {
-						r.refSpecToSelect = lr.key;
-					}
-					const auto sc = lr.scope;
-					const auto ky = lr.key;
-					r.onRevert = [sc, ky]() {
-						Preview::PreviewSession::GetSingleton()->RevertSavedLightRule(sc, ky);
-					};
+					if (lr.scope == Runtime::EffectScope::Reference) r.refSpecToSelect = lr.key;
+					r.onRevert = [sc = lr.scope, ky = lr.key]() { Session()->RevertSavedLightRule(sc, ky); };
 					finalizeRow(r);
 				}
-
 				for (const auto& vr : vfxRules) {
 					SavedChangeRow r;
 					r.axisId = 5;
-					r.typeTag = "VFX";
 					r.typeColor = kGood;
-					r.targetLabel = std::format("{} [{}]", vr.displayName, Runtime::ScopeToString(vr.scope));
-					r.targetTooltip = std::format("Key: {}\nScope: {}", vr.key, Runtime::ScopeToString(vr.scope));
-					r.ruleSummary = std::format("{} FX ({})", vr.attachments.size(),
-						vr.attachments.empty() ? "" : vr.attachments.front().nifPath);
+					r.targetLabel = std::format("{} {}", vr.displayName, ScopeTag(vr.scope));
+					r.targetTooltip = TrF("Key: {}", vr.key);
+					r.ruleSummary = TrF("{} effect(s): {}", vr.attachments.size(), vr.attachments.empty() ? "" : vr.attachments.front().name);
 					r.bookmarkKey = vr.key;
-					if (vr.scope == Runtime::EffectScope::Reference) {
-						r.refSpecToSelect = vr.key;
-					}
-					const auto sc = vr.scope;
-					const auto ky = vr.key;
-					r.onRevert = [sc, ky]() {
-						Preview::PreviewSession::GetSingleton()->RevertSavedVfxRule(sc, ky);
-					};
+					if (vr.scope == Runtime::EffectScope::Reference) r.refSpecToSelect = vr.key;
+					r.onRevert = [sc = vr.scope, ky = vr.key]() { Session()->RevertSavedVfxRule(sc, ky); };
 					finalizeRow(r);
 				}
-
 				for (const auto& mr : matRules) {
 					SavedChangeRow r;
 					r.axisId = 6;
-					r.typeTag = "MAT";
 					r.typeColor = kAccent;
-					r.targetLabel = std::format("{} [{}]", mr.displayName, Runtime::ScopeToString(mr.scope));
-					r.targetTooltip = std::format("Key: {}\nScope: {}", mr.key, Runtime::ScopeToString(mr.scope));
-					r.ruleSummary = std::format("{} sub-mesh override(s)", mr.parts.size());
+					r.targetLabel = std::format("{} {}", mr.displayName, ScopeTag(mr.scope));
+					r.targetTooltip = TrF("Key: {}", mr.key);
+					r.ruleSummary = TrF("{} part(s) changed", mr.parts.size());
 					r.bookmarkKey = mr.key;
-					if (mr.scope == Runtime::EffectScope::Reference) {
-						r.refSpecToSelect = mr.key;
-					}
-					const auto sc = mr.scope;
-					const auto ky = mr.key;
-					r.onRevert = [sc, ky]() {
-						Preview::PreviewSession::GetSingleton()->RevertSavedMaterialRule(sc, ky);
-					};
+					if (mr.scope == Runtime::EffectScope::Reference) r.refSpecToSelect = mr.key;
+					r.onRevert = [sc = mr.scope, ky = mr.key]() { Session()->RevertSavedMaterialRule(sc, ky); };
 					finalizeRow(r);
 				}
-
 				for (const auto& sr : shaderRules) {
 					SavedChangeRow r;
 					r.axisId = 7;
-					r.typeTag = "SHDR";
 					r.typeColor = kFormTint;
-					r.targetLabel = std::format("{} [{}]", sr.displayName, Runtime::ScopeToString(sr.scope));
-					r.targetTooltip = std::format("Key: {}\nScope: {}", sr.key, Runtime::ScopeToString(sr.scope));
-					r.ruleSummary = std::format("{} shader(s) ({})", sr.shaders.size(),
-						sr.shaders.empty() ? "" : sr.shaders.front().shaderName);
+					r.targetLabel = std::format("{} {}", sr.displayName, ScopeTag(sr.scope));
+					r.targetTooltip = TrF("Key: {}", sr.key);
+					r.ruleSummary = TrF("{} shader(s): {}", sr.shaders.size(), sr.shaders.empty() ? "" : sr.shaders.front().shaderName);
 					r.bookmarkKey = sr.key;
-					if (sr.scope == Runtime::EffectScope::Reference) {
-						r.refSpecToSelect = sr.key;
-					}
-					const auto sc = sr.scope;
-					const auto ky = sr.key;
-					r.onRevert = [sc, ky]() {
-						Preview::PreviewSession::GetSingleton()->RevertSavedShaderRule(sc, ky);
-					};
+					if (sr.scope == Runtime::EffectScope::Reference) r.refSpecToSelect = sr.key;
+					r.onRevert = [sc = sr.scope, ky = sr.key]() { Session()->RevertSavedShaderRule(sc, ky); };
 					finalizeRow(r);
 				}
-
 				for (const auto& sn : soundRules) {
 					SavedChangeRow r;
 					r.axisId = 8;
-					r.typeTag = "SND";
 					r.typeColor = kWarn;
-					r.targetLabel = std::format("{} [{}]", sn.displayName, Runtime::ScopeToString(sn.scope));
-					r.targetTooltip = std::format("Key: {}\nScope: {}", sn.key, Runtime::ScopeToString(sn.scope));
-					r.ruleSummary = std::format("{} sound(s) ({})", sn.sounds.size(),
-						sn.sounds.empty() ? "" : sn.sounds.front().soundName);
+					r.targetLabel = std::format("{} {}", sn.displayName, ScopeTag(sn.scope));
+					r.targetTooltip = TrF("Key: {}", sn.key);
+					r.ruleSummary = TrF("{} sound(s): {}", sn.sounds.size(), sn.sounds.empty() ? "" : sn.sounds.front().soundName);
 					r.bookmarkKey = sn.key;
-					if (sn.scope == Runtime::EffectScope::Reference) {
-						r.refSpecToSelect = sn.key;
-					}
-					const auto sc = sn.scope;
-					const auto ky = sn.key;
-					r.onRevert = [sc, ky]() {
-						Preview::PreviewSession::GetSingleton()->RevertSavedSoundRule(sc, ky);
-					};
+					if (sn.scope == Runtime::EffectScope::Reference) r.refSpecToSelect = sn.key;
+					r.onRevert = [sc = sn.scope, ky = sn.key]() { Session()->RevertSavedSoundRule(sc, ky); };
 					finalizeRow(r);
 				}
-
 				for (const auto& tr : transRules) {
 					SavedChangeRow r;
 					r.axisId = 9;
-					r.typeTag = "TRANS";
 					r.typeColor = kAccent;
 					r.targetLabel = std::format("{} ({})", tr.displayName, tr.refSpec);
-					r.targetTooltip = std::format("Ref: {}\nPos: ({:.1f}, {:.1f}, {:.1f})\nRot: ({:.1f}, {:.1f}, {:.1f})",
-						tr.refSpec, tr.posX, tr.posY, tr.posZ, tr.rotX, tr.rotY, tr.rotZ);
-					r.ruleSummary = std::format("S={:.2f}{}{}", tr.scale,
-						tr.staticLock ? " [Static Lock]" : "",
-						tr.disableCollision ? " [No Collision]" : "");
+					r.targetTooltip = TrF("Position: ({:.1f}, {:.1f}, {:.1f})\nRotation: ({:.1f}, {:.1f}, {:.1f})", tr.posX, tr.posY, tr.posZ,
+						tr.rotX, tr.rotY, tr.rotZ);
+					r.ruleSummary = TrF("scale {:.2f}{}{}", tr.scale, tr.staticLock ? Tr(", physics frozen") : "",
+						tr.disableCollision ? Tr(", no collision") : "");
 					r.bookmarkKey = tr.refSpec;
 					r.refSpecToSelect = tr.refSpec;
-					const auto sp = tr.refSpec;
-					r.onRevert = [sp]() {
-						Preview::PreviewSession::GetSingleton()->RevertSavedTransformRule(sp);
-					};
+					r.onRevert = [sp = tr.refSpec]() { Session()->RevertSavedTransformRule(sp); };
 					finalizeRow(r);
 				}
 
@@ -915,91 +961,64 @@ namespace Krypton::UI
 			return s_cache;
 		}
 
-		void DrawSavedRulesSubTab(CachedSavedState& a_cache)
+		void DrawSavedRulesSubTab(const Preview::SessionSnapshot& a_snap, CachedSavedState& a_cache)
 		{
 			static char s_search[96]{};
 			static int  s_filter = 0;
 
-			ImGui::SetNextItemWidth(185.0f);
-			ImGui::InputTextWithHint("##chgSearch", "Filter name, FormID, cell...", s_search, sizeof(s_search));
+			Widgets::SearchBox("##chgSearch", s_search, sizeof(s_search), Tr("Search by name, FormID, cell..."),
+				std::max(140.0f, ImGui::GetContentRegionAvail().x - 330.0f));
 			ImGui::SameLine(0.0f, 5.0f);
-			static constexpr const char* kAxisNames =
-				"All\0Forms\0Deletes\0Meshes\0Lights\0VFX\0Materials\0Shaders\0Sounds\0Transforms\0";
-			ImGui::SetNextItemWidth(98.0f);
-			ImGui::Combo("##chgAxis", &s_filter, kAxisNames);
-
-			const auto* bm = Runtime::BookmarkManager::GetSingleton();
-			if (bm->HasReturnLocation()) {
-				ImGui::SameLine(0.0f, 5.0f);
-				Theme::PushActiveButtonStyle();
-				if (ImGui::SmallButton("Return##chgRet")) {
-					Queue([]() { Preview::PreviewSession::GetSingleton()->TeleportBack(); });
-				}
-				Theme::PopActiveButtonStyle();
-				if (ImGui::IsItemHovered()) {
-					ImGui::SetTooltip("Return to pre-teleport location: %s", bm->GetReturnLocationLabel().c_str());
-				}
+			std::string comboItems = std::string(Tr("All types")) + '\0';
+			for (int a = 1; a <= 9; ++a) {
+				comboItems += AxisName(a);
+				comboItems += '\0';
 			}
-
+			ImGui::SetNextItemWidth(120.0f);
+			ImGui::Combo("##chgAxis", &s_filter, comboItems.c_str());
 			ImGui::SameLine(0.0f, 5.0f);
-			if (ImGui::SmallButton("Clean NIFs##chgClean")) {
-				Queue([]() { Preview::PreviewSession::GetSingleton()->CleanupUnusedPermanentMeshes(); });
+			if (ImGui::SmallButton(Tr("Clean up files##chgClean"))) {
+				Widgets::Confirm(Tr("Delete unused model files?"),
+					Tr("Removes .nif copies in Data\\meshes\\Krypton that no saved model rule uses any more."),
+					Tr("Delete files"), []() { Queue([]() { Session()->CleanupUnusedPermanentMeshes(); }); });
 			}
-			if (ImGui::IsItemHovered()) {
-				ImGui::SetTooltip("Remove orphaned permanent .nif files under Data\\meshes\\Krypton no longer listed in Krypton_Meshes.ini");
-			}
+			Widgets::Tooltip(Tr("Delete model copies that Krypton made earlier but no rule uses any more."));
 			ImGui::SameLine(0.0f, 4.0f);
-			if (ImGui::SmallButton("Refresh##chg")) {
+			if (ImGui::SmallButton(Tr("Refresh##chg"))) {
 				a_cache.forceRefresh = true;
 			}
 
-			const std::string qLow = FormUtils::ToLower(FormUtils::Trim(s_search));
-			const float       tableH = std::max(160.0f, ImGui::GetContentRegionAvail().y - 24.0f);
-			constexpr auto    flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH |
-									  ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
-
+			const auto        query = Widgets::ParseQuery(s_search);
+			const float       tableH = std::max(160.0f, ImGui::GetContentRegionAvail().y - 26.0f);
+			constexpr auto    flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY |
+			                       ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_Resizable;
 			int displayed = 0;
-			if (ImGui::BeginTable("savedChangesTbl", 5, flags, ImVec2(0.0f, tableH))) {
+			if (ImGui::BeginTable("##savedChangesTbl", 5, flags, ImVec2(0.0f, tableH))) {
 				ImGui::TableSetupScrollFreeze(0, 1);
-				ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 46.0f);
-				ImGui::TableSetupColumn("Target", ImGuiTableColumnFlags_WidthStretch, 0.95f);
-				ImGui::TableSetupColumn("Location", ImGuiTableColumnFlags_WidthStretch, 0.72f);
-				ImGui::TableSetupColumn("Rule / Effect", ImGuiTableColumnFlags_WidthStretch, 1.05f);
-				ImGui::TableSetupColumn("Nav / Act", ImGuiTableColumnFlags_WidthFixed, 108.0f);
+				ImGui::TableSetupColumn(Tr("Type"), ImGuiTableColumnFlags_WidthFixed, 70.0f);
+				ImGui::TableSetupColumn(Tr("Object"), ImGuiTableColumnFlags_WidthStretch, 0.95f);
+				ImGui::TableSetupColumn(Tr("Where"), ImGuiTableColumnFlags_WidthStretch, 0.6f);
+				ImGui::TableSetupColumn(Tr("What"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
+				ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, 190.0f);
 				ImGui::TableHeadersRow();
 
 				for (int i = 0; i < static_cast<int>(a_cache.rows.size()); ++i) {
 					const auto& row = a_cache.rows[i];
-					if (s_filter != 0 && row.axisId != s_filter) {
-						continue;
-					}
-					if (!qLow.empty() && row.searchBlobLower.find(qLow) == std::string::npos) {
-						continue;
-					}
+					if (s_filter != 0 && row.axisId != s_filter) continue;
+					if (!query.Empty() && Widgets::MatchScore(row.searchBlobLower, query) < 0) continue;
 
 					++displayed;
 					ImGui::PushID(i);
 					ImGui::TableNextRow();
-
 					ImGui::TableNextColumn();
-					ImGui::TextColored(row.typeColor, "%s", row.typeTag);
-
+					ImGui::TextColored(row.typeColor, "%s", AxisName(row.axisId));
 					ImGui::TableNextColumn();
 					ImGui::TextUnformatted(row.targetLabel.c_str());
-					if (ImGui::IsItemHovered() && !row.targetTooltip.empty()) {
-						ImGui::SetTooltip("%s", row.targetTooltip.c_str());
-					}
-
+					Widgets::Tooltip(row.targetTooltip.c_str());
 					ImGui::TableNextColumn();
 					ImGui::TextColored(row.hasBookmark ? Theme::kTabTextActive : kMuted, "%s", row.cellLabel.c_str());
-					if (ImGui::IsItemHovered()) {
-						if (row.hasBookmark) {
-							ImGui::SetTooltip("%s", row.bookmarkTooltip.c_str());
-						} else {
-							ImGui::SetTooltip("No saved player coordinate bookmark yet (save an edit again to record your current standpoint).");
-						}
-					}
-
+					Widgets::Tooltip(row.hasBookmark ? row.bookmarkTooltip.c_str() :
+					                                   Tr("Krypton does not know where this was made (save the change again to remember the place)."));
 					ImGui::TableNextColumn();
 					if (row.hasColor) {
 						ImGui::ColorButton("##lc", ImVec4(row.colorR, row.colorG, row.colorB, 1.0f),
@@ -1012,161 +1031,120 @@ namespace Krypton::UI
 					if (row.hasBookmark) {
 						ImGui::PushStyleColor(ImGuiCol_Button, Theme::kBtnGreen);
 						ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::kBtnGreenHover);
-						if (ImGui::SmallButton("TP")) {
-							const auto ky = row.bookmarkKey;
-							Queue([ky]() { Preview::PreviewSession::GetSingleton()->TeleportToRule(ky); });
+						if (ImGui::SmallButton(Tr("Go there"))) {
+							Queue([ky = row.bookmarkKey]() { Session()->TeleportToRule(ky); });
 						}
 						ImGui::PopStyleColor(2);
-						if (ImGui::IsItemHovered()) {
-							ImGui::SetTooltip("Teleport player to saved standpoint:\n%s", row.bookmarkTooltip.c_str());
-						}
+						Widgets::Tooltip(TrF("Teleport to the place where this change was made.\n{}", row.bookmarkTooltip).c_str());
 						ImGui::SameLine(0.0f, 3.0f);
 					}
-
 					if (!row.refSpecToSelect.empty()) {
-						if (ImGui::SmallButton("Sel")) {
-							const auto sp = row.refSpecToSelect;
-							Queue([sp]() { Preview::PreviewSession::GetSingleton()->InspectByRefSpec(sp); });
+						if (ImGui::SmallButton(Tr("Select"))) {
+							InspectorUI::GuardedSwitch(a_snap, [sp = row.refSpecToSelect]() { Session()->InspectByRefSpec(sp); });
 						}
-						if (ImGui::IsItemHovered()) {
-							ImGui::SetTooltip("Select this reference in the inspector (if loaded nearby)");
-						}
+						Widgets::Tooltip(Tr("Open this object in the panel (it must be loaded nearby)."));
 						ImGui::SameLine(0.0f, 3.0f);
 					}
-
-					if (ImGui::SmallButton("Rev")) {
+					if (Widgets::DangerButton(Tr("Remove"), ImVec2(0, 0), true)) {
 						auto fn = row.onRevert;
-						a_cache.forceRefresh = true;
-						Queue([fn = std::move(fn)]() {
-							if (fn) {
-								fn();
-							}
-						});
+						Widgets::Confirm(Tr("Remove this saved change?"),
+							TrF("{}: {}\n{}\n\nThe object goes back to how it looks without this rule.", AxisName(row.axisId), row.targetLabel,
+								row.ruleSummary),
+							Tr("Remove"), [fn, &a_cache]() {
+								a_cache.forceRefresh = true;
+								Queue([fn]() {
+									if (fn) fn();
+								});
+							});
 					}
-					if (ImGui::IsItemHovered()) {
-						ImGui::SetTooltip("Revert / delete this saved rule");
-					}
-
+					Widgets::Tooltip(Tr("Delete this rule from Krypton's files (asks first)."));
 					ImGui::PopID();
 				}
 				ImGui::EndTable();
 			}
-
 			if (displayed == 0) {
-				ImGui::TextColored(kMuted, "No saved modifications match current filter.");
+				ImGui::TextColored(kMuted, "%s", a_cache.rows.empty() ? Tr("No saved changes yet.") : Tr("Nothing matches the filter."));
 			}
 		}
 
 		void DrawBackupsSubTab(CachedSavedState& a_cache)
 		{
-			static int s_bkpFilter = 0;
-			static constexpr const char* kPrefixValues[] = {
-				"",
-				"zz_Krypton_SWAP",
-				"Krypton_Meshes",
-				"Krypton_Transforms",
-				"Krypton_Lights",
-				"Krypton_Vfx",
-				"Krypton_Materials",
-				"Krypton_Shaders",
-				"Krypton_Sounds",
-				"Krypton_Library",
-				"Krypton_Bookmarks"
-			};
-			static constexpr const char* kPrefixLabels =
-				"All Files\0zz_Krypton_SWAP.ini\0Krypton_Meshes.ini\0Krypton_Transforms.json\0"
-				"Krypton_Lights.json\0Krypton_Vfx.json\0Krypton_Materials.json\0"
-				"Krypton_Shaders.json\0Krypton_Sounds.json\0Krypton_Library.json\0Krypton_Bookmarks.json\0";
-
-			ImGui::SetNextItemWidth(185.0f);
-			ImGui::Combo("##bkpPrefFilt", &s_bkpFilter, kPrefixLabels);
+			static int                   s_bkpFilter = 0;
+			static constexpr const char* kPrefixValues[] = { "", "zz_Krypton_SWAP", "Krypton_Meshes", "Krypton_Transforms",
+				"Krypton_Lights", "Krypton_Vfx", "Krypton_Materials", "Krypton_Shaders", "Krypton_Sounds", "Krypton_Library",
+				"Krypton_Bookmarks" };
+			const std::string labels = std::string(Tr("All files")) + '\0' +
+			                           "zz_Krypton_SWAP.ini\0Krypton_Meshes.ini\0Krypton_Transforms.json\0Krypton_Lights.json\0"
+			                           "Krypton_Vfx.json\0Krypton_Materials.json\0Krypton_Shaders.json\0Krypton_Sounds.json\0"
+			                           "Krypton_Library.json\0Krypton_Bookmarks.json\0";
+			ImGui::SetNextItemWidth(200.0f);
+			ImGui::Combo("##bkpPrefFilt", &s_bkpFilter, labels.c_str(), static_cast<int>(std::size(kPrefixValues)));
 			ImGui::SameLine(0.0f, 6.0f);
-			if (ImGui::SmallButton("Prune (Keep 15)##bkpPrune")) {
-				a_cache.forceRefresh = true;
-				Queue([]() { Preview::PreviewSession::GetSingleton()->PruneOldBackups(); });
-			}
-			if (ImGui::IsItemHovered()) {
-				ImGui::SetTooltip("Keep the 15 newest backups per config file and delete older snapshots.");
+			if (ImGui::SmallButton(Tr("Keep only the 15 newest##bkpPrune"))) {
+				Widgets::Confirm(Tr("Delete old backups?"), Tr("For every rule file only the 15 newest backups are kept; older ones are deleted."),
+					Tr("Delete old"), [&a_cache]() {
+						a_cache.forceRefresh = true;
+						Queue([]() { Session()->PruneOldBackups(); });
+					});
 			}
 			ImGui::SameLine(0.0f, 4.0f);
-			if (ImGui::SmallButton("Refresh##bkpRef")) {
+			if (ImGui::SmallButton(Tr("Refresh##bkpRef"))) {
 				a_cache.forceRefresh = true;
 			}
-			ImGui::TextColored(kMuted, "Snapshots in Data\\SKSE\\Plugins\\Krypton\\Backups (Restoring auto-backs up current file first)");
+			ImGui::TextColored(kMuted, "%s", Tr("Krypton backs up a rule file every time it changes it. Restoring backs up the current file first."));
 
 			const std::string wantPrefix = kPrefixValues[std::clamp(s_bkpFilter, 0, static_cast<int>(std::size(kPrefixValues)) - 1)];
-			const float       tableH = std::max(150.0f, ImGui::GetContentRegionAvail().y - 24.0f);
-			constexpr auto    flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH |
-									  ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
-
-			int shown = 0;
-			if (ImGui::BeginTable("backupsTbl", 4, flags, ImVec2(0.0f, tableH))) {
+			const float       tableH = std::max(150.0f, ImGui::GetContentRegionAvail().y - 26.0f);
+			constexpr auto    flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
+			int               shown = 0;
+			if (ImGui::BeginTable("##backupsTbl", 4, flags, ImVec2(0.0f, tableH))) {
 				ImGui::TableSetupScrollFreeze(0, 1);
-				ImGui::TableSetupColumn("Config File", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-				ImGui::TableSetupColumn("Saved At", ImGuiTableColumnFlags_WidthFixed, 134.0f);
-				ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, 64.0f);
-				ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 68.0f);
+				ImGui::TableSetupColumn(Tr("File"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
+				ImGui::TableSetupColumn(Tr("Saved"), ImGuiTableColumnFlags_WidthFixed, 140.0f);
+				ImGui::TableSetupColumn(Tr("Size"), ImGuiTableColumnFlags_WidthFixed, 64.0f);
+				ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, 96.0f);
 				ImGui::TableHeadersRow();
-
 				for (int i = 0; i < static_cast<int>(a_cache.backups.size()); ++i) {
 					const auto& b = a_cache.backups[i];
-					if (!wantPrefix.empty() && !FormUtils::IEquals(b.prefix, wantPrefix)) {
-						continue;
-					}
+					if (!wantPrefix.empty() && !FormUtils::IEquals(b.prefix, wantPrefix)) continue;
 					++shown;
 					ImGui::PushID(50000 + i);
 					ImGui::TableNextRow();
-
 					ImGui::TableNextColumn();
 					ImGui::TextUnformatted(b.targetDisplay.c_str());
-					if (ImGui::IsItemHovered()) {
-						ImGui::SetTooltip("File: %s", b.fileName.c_str());
-					}
-
+					Widgets::Tooltip(b.fileName.c_str());
 					ImGui::TableNextColumn();
 					ImGui::TextColored(kMuted, "%s", b.timestampLabel.empty() ? "-" : b.timestampLabel.c_str());
-
 					ImGui::TableNextColumn();
-					if (b.sizeBytes >= 1024) {
-						ImGui::TextColored(kMuted, "%.1f KB", static_cast<double>(b.sizeBytes) / 1024.0);
-					} else {
-						ImGui::TextColored(kMuted, "%llu B", static_cast<unsigned long long>(b.sizeBytes));
-					}
-
+					ImGui::TextColored(kMuted, "%.1f KB", static_cast<double>(b.sizeBytes) / 1024.0);
 					ImGui::TableNextColumn();
-					if (ImGui::SmallButton("Restore")) {
-						const auto path = b.filePath;
-						const auto pref = b.prefix;
-						a_cache.forceRefresh = true;
-						Queue([path, pref]() {
-							Preview::PreviewSession::GetSingleton()->RestoreBackup(path, pref);
-						});
+					if (ImGui::SmallButton(Tr("Restore"))) {
+						Widgets::Confirm(Tr("Restore this backup?"),
+							TrF("{} will be replaced by the version from {}. The current file is backed up first.", b.targetDisplay, b.timestampLabel),
+							Tr("Restore"), [path = b.filePath, pref = b.prefix, &a_cache]() {
+								a_cache.forceRefresh = true;
+								Queue([path, pref]() { Session()->RestoreBackup(path, pref); });
+							});
 					}
-					if (ImGui::IsItemHovered()) {
-						ImGui::SetTooltip("Back up current %s and restore this snapshot live", b.targetDisplay.c_str());
-					}
-
 					ImGui::PopID();
 				}
 				ImGui::EndTable();
 			}
-
 			if (shown == 0) {
-				ImGui::TextColored(kMuted, "No backup snapshots found for this filter.");
+				ImGui::TextColored(kMuted, "%s", Tr("No backups for this filter."));
 			}
 		}
 
-		void DrawChangesTab()
+		void DrawChangesTab(const Preview::SessionSnapshot& a_snap)
 		{
 			auto& cache = GetSavedChangesCache();
 			cache.RefreshIfDue();
-
-			if (ImGui::BeginTabBar("changesSubTabs")) {
-				if (ImGui::BeginTabItem(std::format("Saved Rules ({})###chgRulesSub", cache.TotalCount()).c_str())) {
-					DrawSavedRulesSubTab(cache);
+			if (ImGui::BeginTabBar("##changesSubTabs")) {
+				if (ImGui::BeginTabItem(TrF("Saved changes ({})###chgRulesSub", cache.TotalCount()).c_str())) {
+					DrawSavedRulesSubTab(a_snap, cache);
 					ImGui::EndTabItem();
 				}
-				if (ImGui::BeginTabItem(std::format("Backups ({})###chgBkpSub", cache.backups.size()).c_str())) {
+				if (ImGui::BeginTabItem(TrF("Backups ({})###chgBkpSub", cache.backups.size()).c_str())) {
 					DrawBackupsSubTab(cache);
 					ImGui::EndTabItem();
 				}
@@ -1174,28 +1152,115 @@ namespace Krypton::UI
 			}
 		}
 
-		bool BeginStyledTab(const char* a_label, const char* a_id, int a_count, bool a_showZeroCount, bool a_dirty)
+		// ------------------------------------------------------------------------------------------
+		// Tabs
+		// ------------------------------------------------------------------------------------------
+		bool BeginStyledTab(const char* a_label, const char* a_id, int a_count, bool a_dirty, const char* a_tooltip = nullptr)
 		{
-			std::string title;
-			if (a_count > 0 || (a_showZeroCount && a_count >= 0)) {
-				title = a_dirty ?
-							std::format("{} ({}*)###{}", a_label, a_count, a_id) :
-							std::format("{} ({})###{}", a_label, a_count, a_id);
-			} else if (a_dirty) {
-				title = std::format("{}*###{}", a_label, a_id);
-			} else {
-				title = std::format("{}###{}", a_label, a_id);
-			}
+			std::string title = a_label;
+			if (a_count > 0) title += std::format(" ({})", a_count);
+			if (a_dirty) title += " *";
+			title += "###";
+			title += a_id;
 
 			const bool highlight = (a_count > 0 || a_dirty);
-			ImGui::PushStyleColor(ImGuiCol_Text, highlight ? Theme::kTabTextActive : Theme::kTabTextIdle);
+			ImGui::PushStyleColor(ImGuiCol_Text, a_dirty ? kWarn : (highlight ? Theme::kTabTextActive : Theme::kTabTextIdle));
 			if (highlight) {
 				ImGui::PushStyleColor(ImGuiCol_Tab, Theme::kTabCountedBg);
 			}
 			const bool openTab = ImGui::BeginTabItem(title.c_str());
 			ImGui::PopStyleColor(highlight ? 2 : 1);
+			if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+				std::string tip = a_tooltip ? a_tooltip : "";
+				if (a_count > 0) tip += (tip.empty() ? "" : "\n") + TrF("{} active on this object", a_count);
+				if (a_dirty) tip += (tip.empty() ? "" : "\n") + std::string(Tr("* = unsaved changes in this tab"));
+				if (!tip.empty()) ImGui::SetTooltip("%s", tip.c_str());
+			}
 			return openTab;
 		}
+
+		void HandleHotkeys(const Preview::SessionSnapshot& a_snap)
+		{
+			const ImGuiIO& io = ImGui::GetIO();
+			if (io.WantTextInput || Widgets::IsDialogOpen() || OverlayRenderer::GetSingleton()->IsFreeLook()) {
+				return;
+			}
+			if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false) && DirtyCount(a_snap) > 0) {
+				Queue([]() { Session()->SaveAllDirty(); });
+			}
+			if (!Settings::GetSingleton()->Get().gizmoHotkeys || io.KeyCtrl) {
+				return;
+			}
+			auto* gizmo = TransformGizmo::GetSingleton();
+			if (ImGui::IsKeyPressed(ImGuiKey_W, false)) gizmo->SetMode(TransformGizmo::GizmoMode::Move);
+			if (ImGui::IsKeyPressed(ImGuiKey_E, false)) gizmo->SetMode(TransformGizmo::GizmoMode::Rotate);
+			if (ImGui::IsKeyPressed(ImGuiKey_R, false)) gizmo->SetMode(TransformGizmo::GizmoMode::Scale);
+			if (ImGui::IsKeyPressed(ImGuiKey_Q, false)) gizmo->SetMode(TransformGizmo::GizmoMode::Off);
+		}
+
+		void HandleCloseRequest(const Preview::SessionSnapshot& a_snap)
+		{
+			if (!s_closeRequested.exchange(false) || Widgets::IsDialogOpen()) {
+				return;
+			}
+			if (!InspectorUI::HasUnsaved(a_snap)) {
+				Queue([]() { Session()->ClosePanel(); });
+				return;
+			}
+			Widgets::Ask(Tr("Close with unsaved changes?"),
+				TrF("\"{}\" has unsaved previews ({}). Closing the panel throws them away.", a_snap.report.objectDisplayName, DirtyList(a_snap)),
+				{ Widgets::DialogChoice{ Tr("Save and close"), []() {
+					  Queue([]() {
+						  Session()->SaveAllDirty();
+						  Queue([]() { Session()->ClosePanel(); });
+					  });
+				  }, false, true },
+					Widgets::DialogChoice{ Tr("Close without saving"), []() { Queue([]() { Session()->ClosePanel(); }); }, true, false } });
+		}
+
+		void TrackRecent(const Preview::SessionSnapshot& a_snap)
+		{
+			static RE::FormID s_last = 0;
+			if (!a_snap.active || a_snap.report.refFormID == 0 || a_snap.report.refFormID == s_last) {
+				return;
+			}
+			s_last = a_snap.report.refFormID;
+			if ((s_last >> 24) != 0xFF) {
+				Settings::GetSingleton()->AddRecentRef(RefSpecOf(a_snap.report), a_snap.report.objectDisplayName);
+			}
+		}
+	}
+
+	// ==============================================================================================
+
+	bool InspectorUI::HasUnsaved(const Preview::SessionSnapshot& a_snap)
+	{
+		return a_snap.active && DirtyCount(a_snap) > 0;
+	}
+
+	void InspectorUI::RequestClose()
+	{
+		s_closeRequested.store(true);
+	}
+
+	void InspectorUI::GuardedSwitch(const Preview::SessionSnapshot& a_snap, std::function<void()> a_switch)
+	{
+		if (Widgets::IsDialogOpen()) {
+			return;
+		}
+		if (!HasUnsaved(a_snap)) {
+			if (a_switch) a_switch();
+			return;
+		}
+		Widgets::Ask(Tr("Unsaved changes"),
+			TrF("\"{}\" has unsaved previews ({}). Choosing another object throws them away.", a_snap.report.objectDisplayName, DirtyList(a_snap)),
+			{ Widgets::DialogChoice{ Tr("Save and continue"), [a_switch]() {
+				  Queue([a_switch]() {
+					  Session()->SaveAllDirty();
+					  if (a_switch) a_switch();
+				  });
+			  }, false, true },
+				Widgets::DialogChoice{ Tr("Discard and continue"), a_switch, true, false } });
 	}
 
 	void InspectorUI::Render()
@@ -1204,109 +1269,121 @@ namespace Krypton::UI
 			return;
 		}
 
-		const auto        snap = Preview::PreviewSession::GetSingleton()->GetSnapshot();
+		const auto        snap = Session()->GetSnapshot();
 		const std::string toggleKey = HotkeyManager::GetSingleton()->GetToggleKeyName();
+		Widgets::TrackStatus(snap.statusMessage);
+		TrackRecent(snap);
+		HandleCloseRequest(snap);
 
 		const ImGuiViewport* vp = ImGui::GetMainViewport();
-		const float          winW = std::min(620.0f, std::max(520.0f, vp->WorkSize.x * 0.42f));
-		const float          winH = std::min(840.0f, std::max(640.0f, vp->WorkSize.y - 64.0f));
-		const float          posX = std::max(vp->WorkPos.x + 12.0f, vp->WorkPos.x + vp->WorkSize.x - winW - 20.0f);
-		const float          posY = vp->WorkPos.y + 36.0f;
-
-		ImGui::SetNextWindowPos(ImVec2(posX, posY), ImGuiCond_FirstUseEver);
+		const float          winW = std::min(680.0f, std::max(560.0f, vp->WorkSize.x * 0.42f));
+		const float          winH = std::min(880.0f, std::max(640.0f, vp->WorkSize.y - 64.0f));
+		ImGui::SetNextWindowPos(ImVec2(std::max(vp->WorkPos.x + 12.0f, vp->WorkPos.x + vp->WorkSize.x - winW - 20.0f), vp->WorkPos.y + 36.0f),
+			ImGuiCond_FirstUseEver);
 		ImGui::SetNextWindowSize(ImVec2(winW, winH), ImGuiCond_FirstUseEver);
-		ImGui::SetNextWindowSizeConstraints(ImVec2(480.0f, 380.0f),
-			ImVec2(vp->WorkSize.x - 24.0f, vp->WorkSize.y - 24.0f));
+		ImGui::SetNextWindowSizeConstraints(ImVec2(500.0f, 400.0f), ImVec2(vp->WorkSize.x - 24.0f, vp->WorkSize.y - 24.0f));
+		if (OverlayRenderer::GetSingleton()->IsFreeLook()) {
+			ImGui::SetNextWindowBgAlpha(0.55f);
+		}
 
-		bool open = true;
+		bool       open = true;
 		const auto title = std::format("Krypton [{}]###KryptonWin", toggleKey);
-		if (!ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoCollapse)) {
+		if (!ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_MenuBar)) {
 			ImGui::End();
 			return;
 		}
 		if (!open) {
-			ImGui::End();
-			Queue([]() { Preview::PreviewSession::GetSingleton()->ClosePanel(); });
-			return;
+			RequestClose();
 		}
+
+		DrawMenuBar(toggleKey);
 
 		auto& cache = GetSavedChangesCache();
 		cache.RefreshIfDue();
 		const int totalSaved = static_cast<int>(cache.TotalCount());
-
 		TransformGizmo::GetSingleton()->NotifyTransformTabOpen(false);
+		const std::string idleHint = TrF("Click an object to edit it. Hold the right mouse button to look around. {}: close.", toggleKey);
 
 		if (!snap.active) {
-			if (ImGui::BeginTabBar("kryptonIdleTabs", ImGuiTabBarFlags_FittingPolicyScroll)) {
-				if (BeginStyledTab("Pick Target", "IdlePickTab", -1, false, false)) {
+			if (ImGui::BeginTabBar("##kryptonIdleTabs")) {
+				if (BeginStyledTab(Tr("Start"), "IdlePickTab", -1, false)) {
 					DrawIdleView(snap, toggleKey, cache.backups.size());
 					ImGui::EndTabItem();
 				}
-				if (BeginStyledTab("Changes", "ChangesTab", totalSaved, true, false)) {
-					DrawChangesTab();
+				if (BeginStyledTab(Tr("Changes"), "ChangesTab", totalSaved, false, Tr("Everything Krypton has saved in this load order."))) {
+					DrawChangesTab(snap);
 					ImGui::EndTabItem();
 				}
 				ImGui::EndTabBar();
 			}
-			DrawStatusLine(snap.statusMessage, toggleKey);
+			Widgets::DrawStatusBar(idleHint.c_str());
+			Widgets::DrawDialogs();
 			ImGui::End();
 			return;
 		}
 
+		HandleHotkeys(snap);
 		DrawTargetHeader(snap);
 		DrawActionBar(snap);
 
-		const auto fxCounts = ObjectOverview::GetObjectEffectCounts(snap);
+		const auto fx = ObjectOverview::GetObjectEffectCounts(snap);
 		const bool varDirty = snap.isDirty || snap.meshDirty;
-		const bool anyDirty = varDirty || snap.transDirty || snap.lightDirty ||
-							  snap.vfxDirty || snap.matDirty || snap.shaderDirty || snap.soundDirty;
+		const bool fxDirty = snap.lightDirty || snap.vfxDirty || snap.matDirty || snap.shaderDirty || snap.soundDirty;
+		const int  fxCount = fx.light + fx.vfx + fx.material + fx.shader + fx.sound;
 
 		static char condBuf[256]{};
-		if (ImGui::BeginTabBar("kryptonTabs", ImGuiTabBarFlags_FittingPolicyScroll)) {
-			if (BeginStyledTab("Variants", "VariantsTab", fxCounts.variants, false, varDirty)) {
-				DrawVariantsTab(snap, condBuf, sizeof(condBuf));
-				ImGui::EndTabItem();
-			}
-			if (BeginStyledTab("Active", "ObjectFxTab", fxCounts.total, true, anyDirty)) {
+		if (ImGui::BeginTabBar("##kryptonTabs", ImGuiTabBarFlags_FittingPolicyScroll)) {
+			if (BeginStyledTab(Tr("Overview"), "ObjectFxTab", fx.total, DirtyCount(snap) > 0, Tr("Everything Krypton changes on this object, in one list."))) {
 				ObjectOverview::DrawObjectOverviewTab(snap);
 				ImGui::EndTabItem();
 			}
-			if (BeginStyledTab("Transform", "TransformTab", fxCounts.transform, false, snap.transDirty)) {
+			if (BeginStyledTab(Tr("Model"), "VariantsTab", fx.variants, varDirty, Tr("Swap the object for another form, or use another mod's model."))) {
+				DrawVariantsTab(snap, condBuf, sizeof(condBuf));
+				ImGui::EndTabItem();
+			}
+			if (BeginStyledTab(Tr("Position"), "TransformTab", fx.transform, snap.transDirty, Tr("Move, rotate and scale; freeze physics; collision."))) {
 				EffectsTabs::DrawTransformTab(snap);
 				ImGui::EndTabItem();
 			}
-			if (BeginStyledTab("Light", "LightTab", fxCounts.light, false, snap.lightDirty)) {
-				EffectsTabs::DrawEnbLightTab(snap);
+			if (BeginStyledTab(Tr("Effects"), "EffectsTab", fxCount, fxDirty, Tr("Light, visual effects, materials, shaders and sounds."))) {
+				if (ImGui::BeginTabBar("##fxSubTabs", ImGuiTabBarFlags_FittingPolicyScroll)) {
+					if (BeginStyledTab(Tr("Light"), "LightTab", fx.light, snap.lightDirty, Tr("Add ENB / particle lights to the object."))) {
+						EffectsTabs::DrawEnbLightTab(snap);
+						ImGui::EndTabItem();
+					}
+					if (BeginStyledTab("VFX", "VfxTab", fx.vfx, snap.vfxDirty, Tr("Attach visual effects (fire, smoke, magic...) from any .nif."))) {
+						EffectsTabs::DrawVfxTab(snap);
+						ImGui::EndTabItem();
+					}
+					if (BeginStyledTab(Tr("Material"), "MaterialTab", fx.material, snap.matDirty, Tr("Glow, shine, transparency or hide parts of the model."))) {
+						EffectsTabs::DrawMaterialsTab(snap);
+						ImGui::EndTabItem();
+					}
+					if (BeginStyledTab(Tr("Shader"), "ShaderTab", fx.shader, snap.shaderDirty, Tr("Overlay game effect shaders (burning, frost, ghost...)."))) {
+						EffectsTabs::DrawShadersTab(snap);
+						ImGui::EndTabItem();
+					}
+					if (BeginStyledTab(Tr("Sound"), "SoundTab", fx.sound, snap.soundDirty, Tr("Play sounds from the object in 3D."))) {
+						EffectsTabs::DrawSoundsTab(snap);
+						ImGui::EndTabItem();
+					}
+					ImGui::EndTabBar();
+				}
 				ImGui::EndTabItem();
 			}
-			if (BeginStyledTab("VFX", "VfxTab", fxCounts.vfx, false, snap.vfxDirty)) {
-				EffectsTabs::DrawVfxTab(snap);
+			if (BeginStyledTab(Tr("Changes"), "ChangesTab", totalSaved, false, Tr("Everything Krypton has saved in this load order."))) {
+				DrawChangesTab(snap);
 				ImGui::EndTabItem();
 			}
-			if (BeginStyledTab("Material", "MaterialTab", fxCounts.material, false, snap.matDirty)) {
-				EffectsTabs::DrawMaterialsTab(snap);
-				ImGui::EndTabItem();
-			}
-			if (BeginStyledTab("Shader", "ShaderTab", fxCounts.shader, false, snap.shaderDirty)) {
-				EffectsTabs::DrawShadersTab(snap);
-				ImGui::EndTabItem();
-			}
-			if (BeginStyledTab("Sound", "SoundTab", fxCounts.sound, false, snap.soundDirty)) {
-				EffectsTabs::DrawSoundsTab(snap);
-				ImGui::EndTabItem();
-			}
-			if (BeginStyledTab("Changes", "ChangesTab", totalSaved, true, false)) {
-				DrawChangesTab();
-				ImGui::EndTabItem();
-			}
-			if (BeginStyledTab("Details", "DetailsTab", -1, false, false)) {
+			if (BeginStyledTab(Tr("Details"), "DetailsTab", -1, false, Tr("Technical information: rule files, BOS, MO2 sources, log."))) {
 				DrawDetailsTab(snap, condBuf);
 				ImGui::EndTabItem();
 			}
 			ImGui::EndTabBar();
 		}
 
-		DrawStatusLine(snap.statusMessage, toggleKey);
+		Widgets::DrawStatusBar(idleHint.c_str());
+		Widgets::DrawDialogs();
 		ImGui::End();
 	}
 }

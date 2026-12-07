@@ -4,7 +4,7 @@ cmake_policy(SET CMP0091 NEW)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>" CACHE STRING "" FORCE)
 
 set(PRODUCT_NAME "Krypton")
-project(${PRODUCT_NAME} VERSION 1.9.0 LANGUAGES CXX)
+project(${PRODUCT_NAME} VERSION 1.10.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -127,6 +127,7 @@ if(KRYPTON_DEPLOY_DIR)
         COMMAND ${CMAKE_COMMAND} -E make_directory "${KRYPTON_DEPLOY_DIR}"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:${PROJECT_NAME}>" "${KRYPTON_DEPLOY_DIR}/$<TARGET_FILE_NAME:${PROJECT_NAME}>"
         COMMAND ${_kr_ini_cmd}
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/config/Languages" "${KRYPTON_DEPLOY_DIR}/Krypton/Languages"
         COMMENT "Deploying Krypton ${PROJECT_VERSION} to ${KRYPTON_DEPLOY_DIR}"
         VERBATIM
     )

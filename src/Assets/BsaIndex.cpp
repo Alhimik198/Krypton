@@ -890,6 +890,28 @@ namespace Krypton::Assets
 		return archives_;
 	}
 
+	std::vector<std::pair<std::string, std::string>> BsaIndex::ListAllPaths() const
+	{
+		std::vector<std::pair<std::string, std::string>> out;
+		std::shared_lock                                 lock(mutex_);
+		if (!ready_) {
+			return out;
+		}
+		out.reserve(entriesByPath_.size());
+		for (const auto& [path, list] : entriesByPath_) {
+			if (list.empty()) {
+				continue;
+			}
+			std::string rel = path;
+			if (rel.starts_with("meshes\\")) {
+				rel.erase(0, 7);
+			}
+			const auto& winArc = archives_[list.front().archiveIndex];
+			out.emplace_back(std::move(rel), winArc.ownerMod.empty() ? winArc.archiveName : winArc.ownerMod);
+		}
+		return out;
+	}
+
 	std::vector<std::pair<std::string, std::string>> BsaIndex::SearchPaths(
 		std::string_view a_filter,
 		std::size_t      a_maxResults) const

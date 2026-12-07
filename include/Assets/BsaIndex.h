@@ -60,6 +60,9 @@ namespace Krypton::Assets
 			std::string_view a_filter,
 			std::size_t      a_maxResults = 200) const;
 
+		// Every indexed NIF as (pathWithoutMeshesPrefix, winning archive label). Any thread.
+		std::vector<std::pair<std::string, std::string>> ListAllPaths() const;
+
 		// Point-extract a single NIF from its BSA into `a_destPath` atomically.
 		static bool ExtractToFile(
 			const BsaFileLocation&       a_loc,

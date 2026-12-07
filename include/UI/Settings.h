@@ -1,0 +1,38 @@
+#pragma once
+
+namespace Krypton::UI
+{
+	// Interface preferences, edited from the in-panel Settings popup and stored in
+	// Data/SKSE/Plugins/Krypton/Krypton_Settings.json (written from a worker thread).
+	struct UiSettings
+	{
+		std::string language;              // "" = auto (Russian Windows -> "ru", else "en")
+		float       uiScale{ 1.0f };       // 0.8 .. 1.6
+		bool        freeLook{ true };      // hold RMB over the scene to walk / look around with the panel open
+		bool        confirmDangerous{ true };
+		bool        gizmoHotkeys{ true };  // W / E / R / Q switch gizmo mode
+		bool        showToasts{ true };
+		std::vector<std::string> recentRefs;  // most recent first, "spec|display name"
+	};
+
+	class Settings
+	{
+	public:
+		static Settings* GetSingleton();
+
+		void              Load();
+		void              SaveAsync();
+		const UiSettings& Get() const { return data_; }
+		UiSettings&       Edit() { return data_; }  // call SaveAsync() afterwards
+
+		// Applies the language from the settings (auto-detects on first run).
+		void ApplyLanguage();
+
+		void AddRecentRef(std::string_view a_spec, std::string_view a_name);
+
+	private:
+		Settings() = default;
+		UiSettings data_;
+		bool       loaded_{ false };
+	};
+}

@@ -1,0 +1,112 @@
+#include "UI/Settings.h"
+#include "UI/Localization.h"
+#include "Utils/FormUtils.h"
+
+#include <nlohmann/json.hpp>
+
+namespace Krypton::UI
+{
+	namespace
+	{
+		std::filesystem::path SettingsPath()
+		{
+			return std::filesystem::path{ "Data" } / "SKSE" / "Plugins" / "Krypton" / "Krypton_Settings.json";
+		}
+	}
+
+	Settings* Settings::GetSingleton()
+	{
+		static Settings instance;
+		return &instance;
+	}
+
+	void Settings::Load()
+	{
+		if (loaded_) {
+			return;
+		}
+		loaded_ = true;
+		try {
+			std::ifstream in(SettingsPath(), std::ios::binary);
+			if (!in) {
+				return;
+			}
+			const auto j = nlohmann::json::parse(in, nullptr, true, true);
+			data_.language = j.value("language", std::string{});
+			data_.uiScale = std::clamp(j.value("uiScale", 1.0f), 0.8f, 1.6f);
+			data_.freeLook = j.value("freeLook", true);
+			data_.confirmDangerous = j.value("confirmDangerous", true);
+			data_.gizmoHotkeys = j.value("gizmoHotkeys", true);
+			data_.showToasts = j.value("showToasts", true);
+			if (const auto r = j.find("recentRefs"); r != j.end() && r->is_array()) {
+				for (const auto& v : *r) {
+					if (v.is_string()) {
+						data_.recentRefs.push_back(v.get<std::string>());
+					}
+				}
+			}
+		} catch (const std::exception& e) {
+			logger::warn("[Settings] Could not read {}: {}", FormUtils::PathToUtf8(SettingsPath()), e.what());
+		}
+	}
+
+	void Settings::SaveAsync()
+	{
+		nlohmann::json j;
+		j["language"] = data_.language;
+		j["uiScale"] = data_.uiScale;
+		j["freeLook"] = data_.freeLook;
+		j["confirmDangerous"] = data_.confirmDangerous;
+		j["gizmoHotkeys"] = data_.gizmoHotkeys;
+		j["showToasts"] = data_.showToasts;
+		j["recentRefs"] = data_.recentRefs;
+		std::thread([text = j.dump(2)]() {
+			static std::mutex s_mutex;
+			std::scoped_lock  lk(s_mutex);
+			try {
+				const auto      path = SettingsPath();
+				std::error_code ec;
+				std::filesystem::create_directories(path.parent_path(), ec);
+				auto tmp = path;
+				tmp += ".tmp";
+				{
+					std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+					if (!out) {
+						return;
+					}
+					out << text;
+				}
+				std::filesystem::rename(tmp, path, ec);
+				if (ec) {
+					std::filesystem::remove(tmp, ec);
+				}
+			} catch (...) {
+			}
+		}).detach();
+	}
+
+	void Settings::ApplyLanguage()
+	{
+		Load();
+		std::string code = data_.language;
+		if (code.empty()) {
+			code = PRIMARYLANGID(::GetUserDefaultUILanguage()) == LANG_RUSSIAN ? "ru" : "en";
+		}
+		SetLanguageCode(code);
+	}
+
+	void Settings::AddRecentRef(std::string_view a_spec, std::string_view a_name)
+	{
+		if (a_spec.empty()) {
+			return;
+		}
+		std::string entry = std::format("{}|{}", a_spec, a_name);
+		const auto  specPrefix = std::format("{}|", a_spec);
+		std::erase_if(data_.recentRefs, [&](const std::string& e) { return e.starts_with(specPrefix); });
+		data_.recentRefs.insert(data_.recentRefs.begin(), std::move(entry));
+		if (data_.recentRefs.size() > 12) {
+			data_.recentRefs.resize(12);
+		}
+		SaveAsync();
+	}
+}
