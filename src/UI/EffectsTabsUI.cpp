@@ -1582,6 +1582,13 @@ namespace Krypton::UI::EffectsTabs
 				ImGui::TableNextColumn();
 				ImGui::TextUnformatted(sh.shaderName.c_str());
 				Widgets::Tooltip(sh.shaderSpec.c_str());
+				ImGui::SameLine();
+				if (const bool inLib = lib->ContainsShader(sh.shaderSpec); LibraryStar(inLib)) {
+					std::string msg;
+					const bool  ok = inLib ? lib->RemoveShaderFavorite(sh.shaderSpec, msg) :
+					                         lib->AddShaderFavorite({ sh.shaderName, sh.shaderSpec, sh.shaderName, "", "Collected", sh.shaderFormID }, msg);
+					LibResult(ok, msg);
+				}
 				ImGui::TableNextColumn();
 				changed |= DrawConditionSelector("shC", sh.condition, 150.0f);
 				ImGui::TableNextColumn();
@@ -1828,6 +1835,13 @@ namespace Krypton::UI::EffectsTabs
 					listen(id, snd.volume);
 				}
 				Widgets::Tooltip(TrF("Click to listen\n{}", snd.soundSpec).c_str());
+				ImGui::SameLine();
+				if (const bool inLib = lib->ContainsSound(snd.soundSpec); LibraryStar(inLib)) {
+					std::string msg;
+					const bool  ok = inLib ? lib->RemoveSoundFavorite(snd.soundSpec, msg) :
+					                         lib->AddSoundFavorite({ snd.soundName, snd.soundSpec, snd.soundName, "", "Collected", false, snd.soundFormID }, msg);
+					LibResult(ok, msg);
+				}
 				ImGui::TableNextColumn();
 				ImGui::SetNextItemWidth(80.0f);
 				changed |= ImGui::SliderFloat("##snVol", &snd.volume, 0.05f, 2.0f, "%.2f");
