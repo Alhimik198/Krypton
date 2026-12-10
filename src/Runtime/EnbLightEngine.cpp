@@ -20,9 +20,71 @@ namespace Krypton::Runtime
 	{
 		constexpr std::string_view kPureTemplateRel = "Krypton\\_templates\\enb_light_pure.nif";
 		constexpr std::string_view kGlowTemplateRel = "Krypton\\_templates\\enb_light_glow.nif";
+		constexpr std::string_view kDarkTemplateRel = "Krypton\\_templates\\enb_light_dark.nif";
+		// Pure light used textures\black.dds, but ENB derives the particle-light colour from the texture,
+		// so a black texture produced a "black light" that darkened the area (kept as the Darkness style).
+		// Pure light now uses a generated white texture with a very low alpha: white light, invisible sprite.
+		constexpr std::string_view kClearTextureRel = "textures\\Krypton\\_templates\\enb_light_clear.dds";
+		constexpr std::uint8_t     kClearTextureAlpha = 16;
 		constexpr std::string_view kEmitterPrefix = "Krypton_EnbEmitter_";
 		constexpr std::string_view kPureStyleChildTag = "Krypton_EnbPure";
 		constexpr std::string_view kGlowStyleChildTag = "Krypton_EnbGlow";
+		constexpr std::string_view kDarkStyleChildTag = "Krypton_EnbDark";
+
+		std::string_view StyleTag(LightStyle a_style)
+		{
+			switch (a_style) {
+			case LightStyle::GlowAndLight: return kGlowStyleChildTag;
+			case LightStyle::Darkness: return kDarkStyleChildTag;
+			default: return kPureStyleChildTag;
+			}
+		}
+
+		// 4x4 uncompressed B8G8R8A8 DDS, white with a constant alpha.
+		bool EnsureClearTextureWritten()
+		{
+			const auto path = std::filesystem::path{ "Data" } / std::filesystem::path(kClearTextureRel);
+			std::vector<std::uint8_t> dds;
+			auto u32 = [&](std::uint32_t v) {
+				for (int i = 0; i < 4; ++i) dds.push_back(static_cast<std::uint8_t>((v >> (8 * i)) & 0xFF));
+			};
+			u32(0x20534444u);            // "DDS "
+			u32(124u);                   // header size
+			u32(0x1u | 0x2u | 0x4u | 0x8u | 0x1000u);  // CAPS | HEIGHT | WIDTH | PITCH | PIXELFORMAT
+			u32(4u);                     // height
+			u32(4u);                     // width
+			u32(16u);                    // pitch
+			u32(0u);                     // depth
+			u32(0u);                     // mip count
+			for (int i = 0; i < 11; ++i) u32(0u);
+			u32(32u);                    // pixel format size
+			u32(0x41u);                  // DDPF_RGB | DDPF_ALPHAPIXELS
+			u32(0u);                     // fourCC
+			u32(32u);                    // bit count
+			u32(0x00FF0000u);            // R mask
+			u32(0x0000FF00u);            // G mask
+			u32(0x000000FFu);            // B mask
+			u32(0xFF000000u);            // A mask
+			u32(0x1000u);                // caps: texture
+			u32(0u); u32(0u); u32(0u); u32(0u);
+			for (int i = 0; i < 16; ++i) {
+				dds.push_back(255); dds.push_back(255); dds.push_back(255); dds.push_back(kClearTextureAlpha);
+			}
+
+			std::error_code ec;
+			if (std::filesystem::is_regular_file(path, ec) && std::filesystem::file_size(path, ec) == dds.size()) {
+				return true;
+			}
+			std::filesystem::create_directories(path.parent_path(), ec);
+			std::ofstream out(path, std::ios::binary | std::ios::trunc);
+			if (!out) {
+				logger::error("[EnbLightEngine] Cannot write '{}'.", FormUtils::PathToUtf8(path));
+				return false;
+			}
+			out.write(reinterpret_cast<const char*>(dds.data()), static_cast<std::streamsize>(dds.size()));
+			logger::info("[EnbLightEngine] Generated pure-light texture '{}'.", FormUtils::PathToUtf8(path));
+			return out.good();
+		}
 
 		std::uint16_t FloatToHalf(float a_value)
 		{
@@ -164,6 +226,9 @@ namespace Krypton::Runtime
 			const auto lower = FormUtils::ToLower(FormUtils::Trim(a_str));
 			if (lower == "glow" || lower == "glowandlight") {
 				return LightStyle::GlowAndLight;
+			}
+			if (lower == "dark" || lower == "darkness") {
+				return LightStyle::Darkness;
 			}
 			return LightStyle::PureLight;
 		}
@@ -322,6 +387,8 @@ namespace Krypton::Runtime
 			return "pure";
 		case LightStyle::GlowAndLight:
 			return "glow";
+		case LightStyle::Darkness:
+			return "dark";
 		default:
 			return "pure";
 		}
@@ -552,7 +619,16 @@ namespace Krypton::Runtime
 
 	void EnbLightEngine::Initialize()
 	{
-		const bool pureWritten = EnsureTemplateWritten(kPureTemplateRel, "textures\\black.dds");
+		EnsureClearTextureWritten();
+		const bool pureWritten = EnsureTemplateWritten(kPureTemplateRel, kClearTextureRel);
+		if (EnsureTemplateWritten(kDarkTemplateRel, "textures\\black.dds")) {
+			std::string regErr;
+			ModelSwapEngine::RegisterLooseAsset(kDarkTemplateRel, &regErr);
+			RE::BSModelDB::DBTraits::ArgsType args{};
+			if (RE::BSModelDB::Demand(kDarkTemplateRel.data(), darkProto_, args) != RE::BSResource::ErrorCode::kNone) {
+				darkProto_.reset();
+			}
+		}
 		const bool glowWritten = EnsureTemplateWritten(kGlowTemplateRel, "textures\\effects\\fxglowwhite01dark.dds");
 
 		if (pureWritten) {
@@ -707,11 +783,13 @@ namespace Krypton::Runtime
 		std::optional<EnbLightRecord> effective;
 		RE::NiPointer<RE::NiNode>     pureProto;
 		RE::NiPointer<RE::NiNode>     glowProto;
+		RE::NiPointer<RE::NiNode>     darkProto;
 		{
 			std::shared_lock lock(mutex_);
 			effective = ResolveEffectiveLocked(a_ref);
 			pureProto = pureProto_;
 			glowProto = glowProto_;
+			darkProto = darkProto_ ? darkProto_ : pureProto_;
 		}
 
 		const RE::FormID refID = a_ref->GetFormID();
@@ -772,8 +850,9 @@ namespace Krypton::Runtime
 		for (std::size_t i = 0; i < effective->emitters.size(); ++i) {
 			const auto&            em = effective->emitters[i];
 			const std::string      childName = std::format("{}{}", kEmitterPrefix, i);
-			const std::string_view wantStyleTag = em.style == LightStyle::GlowAndLight ? kGlowStyleChildTag : kPureStyleChildTag;
-			RE::NiNode*            proto = em.style == LightStyle::GlowAndLight ? glowProto.get() : pureProto.get();
+			const std::string_view wantStyleTag = StyleTag(em.style);
+			RE::NiNode*            proto = em.style == LightStyle::GlowAndLight ? glowProto.get() :
+			                               (em.style == LightStyle::Darkness ? darkProto.get() : pureProto.get());
 
 			RE::NiAVObject* existingObj = FindDirectChildByName(container, childName);
 			RE::NiNode*     emitterNode = existingObj ? existingObj->AsNode() : nullptr;
@@ -1003,7 +1082,8 @@ namespace Krypton::Runtime
 				StopAudition();
 				return false;
 			}
-			proto = (a_emitter.style == LightStyle::GlowAndLight) ? glowProto_ : pureProto_;
+			proto = (a_emitter.style == LightStyle::GlowAndLight) ? glowProto_ :
+			        (a_emitter.style == LightStyle::Darkness && darkProto_ ? darkProto_ : pureProto_);
 		}
 		if (!proto) {
 			return false;

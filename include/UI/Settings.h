@@ -6,7 +6,7 @@ namespace Krypton::UI
 	// Data/SKSE/Plugins/Krypton/Krypton_Settings.json (written from a worker thread).
 	struct UiSettings
 	{
-		std::string language;              // "" = auto (Russian Windows -> "ru", else "en")
+		std::string language;              // "" = English (default); otherwise a code from Krypton/Languages/<code>.json
 		float       uiScale{ 1.0f };       // 0.8 .. 1.6
 		bool        freeLook{ true };      // hold RMB over the scene to walk / look around with the panel open
 		bool        confirmDangerous{ true };

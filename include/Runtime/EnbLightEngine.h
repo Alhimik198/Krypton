@@ -8,8 +8,9 @@ namespace Krypton::Runtime
 
 	enum class LightStyle
 	{
-		PureLight = 0,     // Invisible billboard emitter using textures\black.dds (casts ENB particle light only)
-		GlowAndLight = 1   // Soft halo sprite using textures\effects\fxglowwhite01dark.dds + ENB light
+		PureLight = 0,     // Near-invisible billboard: white RGB, almost transparent texture -> ENB light, no visible halo
+		GlowAndLight = 1,  // Soft halo sprite using textures\effects\fxglowwhite01dark.dds + ENB light
+		Darkness = 2       // textures\black.dds: ENB takes the light colour from the texture -> "black light" darkens the area
 	};
 
 	enum class LightAnimMode
@@ -137,6 +138,7 @@ namespace Krypton::Runtime
 		std::atomic<bool>                               hasConditioned_{ false };
 		RE::NiPointer<RE::NiNode>                       pureProto_;
 		RE::NiPointer<RE::NiNode>                       glowProto_;
+		RE::NiPointer<RE::NiNode>                       darkProto_;
 		std::unordered_map<RE::FormID, EnbLightRecord>  previewByRef_;
 		std::unordered_map<std::string, EnbLightRecord> byRefKey_;
 		std::unordered_map<std::string, EnbLightRecord> byBaseKey_;

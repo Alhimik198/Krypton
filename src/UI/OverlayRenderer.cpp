@@ -4,6 +4,7 @@
 #include "Preview/PreviewSession.h"
 #include "Runtime/EffectShaderEngine.h"
 #include "Runtime/EnbLightEngine.h"
+#include "Runtime/MaterialOverrideEngine.h"
 #include "Runtime/Reference3DRefresher.h"
 #include "Runtime/SoundAttachEngine.h"
 #include "Runtime/VfxAttachEngine.h"
@@ -526,6 +527,14 @@ namespace Krypton::UI
 					self->animTickPending_.store(false, std::memory_order_release);
 				});
 			}
+		}
+
+		if (Runtime::MaterialOverrideEngine::GetSingleton()->IsFlashing() &&
+			!self->flashTickPending_.exchange(true, std::memory_order_acq_rel)) {
+			Core::QueueMainTask([self]() {
+				Runtime::MaterialOverrideEngine::GetSingleton()->TickFlash();
+				self->flashTickPending_.store(false, std::memory_order_release);
+			});
 		}
 
 		if (now - self->lastCondTick_ >= std::chrono::milliseconds(1000)) {

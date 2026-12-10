@@ -111,14 +111,8 @@ namespace Krypton::UI
 
 				if (ImGui::BeginMenu(Tr("Language"))) {
 					const auto current = GetLanguageCode();
-					if (ImGui::MenuItem(Tr("Automatic (system language)"), nullptr, s.language.empty())) {
-						s.language.clear();
-						settings->ApplyLanguage();
-						changed = true;
-					}
-					ImGui::Separator();
 					for (const auto& l : GetLanguages()) {
-						if (ImGui::MenuItem(l.name.c_str(), l.code.c_str(), !s.language.empty() && current == l.code)) {
+						if (ImGui::MenuItem(l.name.c_str(), l.code.c_str(), current == l.code)) {
 							s.language = l.code;
 							settings->ApplyLanguage();
 							changed = true;
@@ -183,6 +177,26 @@ namespace Krypton::UI
 				ImGui::TextColored(kMuted, "Krypton %s", KRYPTON_VERSION_STRING);
 				ImGui::EndMenu();
 			}
+			// Quick language switch (EN / RU / ...) at the right edge of the menu bar.
+			{
+				const auto& langs = GetLanguages();
+				const auto  current = GetLanguageCode();
+				std::string curUpper = current;
+				for (auto& c : curUpper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+				const float w = ImGui::CalcTextSize("WW").x + ImGui::GetStyle().FramePadding.x * 2.0f + 18.0f;
+				ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - w);
+				if (ImGui::BeginMenu(std::format("{}##langQuick", curUpper).c_str())) {
+					for (const auto& l : langs) {
+						if (ImGui::MenuItem(l.name.c_str(), l.code.c_str(), current == l.code)) {
+							settings->Edit().language = l.code;
+							settings->ApplyLanguage();
+							settings->SaveAsync();
+						}
+					}
+					ImGui::EndMenu();
+				}
+				Widgets::Tooltip(Tr("Interface language"));
+			}
 			ImGui::EndMenuBar();
 		}
 
@@ -231,24 +245,6 @@ namespace Krypton::UI
 			}
 		}
 
-		void DrawQuickActions(const Preview::SessionSnapshot& a_snap)
-		{
-			const auto* bm = Runtime::BookmarkManager::GetSingleton();
-			if (a_snap.canUndoDelete) {
-				if (ImGui::Button(Tr("Restore deleted object"))) {
-					Queue([]() { Session()->UndoLastDelete(); });
-				}
-				Widgets::Tooltip(TrF("Brings back the last object you deleted: {}", a_snap.lastDeletedLabel).c_str());
-				ImGui::SameLine();
-			}
-			if (bm->HasReturnLocation()) {
-				if (Widgets::PrimaryButton(Tr("Go back"))) {
-					Queue([]() { Session()->TeleportBack(); });
-				}
-				Widgets::Tooltip(TrF("Teleport back to where you were before the last jump: {}", bm->GetReturnLocationLabel()).c_str());
-			}
-		}
-
 		void DrawIdleView(const Preview::SessionSnapshot& a_snap, const std::string& a_toggleKey, std::size_t a_backupCount)
 		{
 			ImGui::Spacing();
@@ -266,8 +262,6 @@ namespace Krypton::UI
 
 			ImGui::Spacing();
 			DrawFindObject(a_snap);
-			ImGui::Spacing();
-			DrawQuickActions(a_snap);
 			DrawRecent(a_snap);
 
 			ImGui::Spacing();
@@ -360,10 +354,18 @@ namespace Krypton::UI
 			}
 		}
 
+		// Height reserved under the tab area for the action row and the status line.
+		float FooterHeight()
+		{
+			const auto& st = ImGui::GetStyle();
+			return ImGui::GetFrameHeightWithSpacing() + ImGui::GetTextLineHeightWithSpacing() + st.ItemSpacing.y * 4.0f + 6.0f;
+		}
+
 		void DrawActionBar(const Preview::SessionSnapshot& a_snap)
 		{
 			const int  dirtyCount = DirtyCount(a_snap);
 			const bool anyDirty = dirtyCount > 0;
+			const bool hasTarget = a_snap.active;
 			const bool anyAudition =
 				!a_snap.auditionVfxNif.empty() || a_snap.auditionShaderID != 0 ||
 				a_snap.auditionSoundID != 0 || !a_snap.auditionLightPreset.empty();
@@ -372,6 +374,7 @@ namespace Krypton::UI
 
 			ImGui::Separator();
 
+			if (hasTarget) {
 			ImGui::BeginDisabled(!anyDirty);
 			const std::string saveLbl = anyDirty ? TrF("Save ({})##globalSave", dirtyCount) : std::string(Tr("Save##globalSave"));
 			if (anyDirty ? Widgets::PrimaryButton(saveLbl.c_str()) : ImGui::Button(saveLbl.c_str())) {
@@ -394,13 +397,19 @@ namespace Krypton::UI
 				Widgets::Tooltip(Tr("Stop the effect / sound / light you are trying out from a list."));
 			}
 
+			}
+
 			// Right-aligned group
-			const float deleteW = ImGui::CalcTextSize(Tr("Delete object")).x + 20.0f;
+			const float deleteW = hasTarget ? ImGui::CalcTextSize(Tr("Delete object")).x + 20.0f : 0.0f;
 			float       rightW = deleteW;
 			if (a_snap.canUndoDelete) rightW += ImGui::CalcTextSize(Tr("Restore deleted")).x + 28.0f;
 			if (bm->HasReturnLocation()) rightW += ImGui::CalcTextSize(Tr("Go back")).x + 28.0f;
 			const float rightX = ImGui::GetWindowContentRegionMax().x - rightW;
-			ImGui::SameLine(rightX > ImGui::GetCursorPosX() + 8.0f ? rightX : 0.0f);
+			if (hasTarget) {
+				ImGui::SameLine(rightX > ImGui::GetCursorPosX() + 8.0f ? rightX : 0.0f);
+			} else {
+				ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), rightX));
+			}
 
 			if (bm->HasReturnLocation()) {
 				if (ImGui::Button(Tr("Go back##globalRet"))) {
@@ -415,6 +424,10 @@ namespace Krypton::UI
 				}
 				Widgets::Tooltip(TrF("Brings back the last object you deleted: {}", a_snap.lastDeletedLabel).c_str());
 				ImGui::SameLine();
+			}
+			if (!hasTarget) {
+				ImGui::NewLine();
+				return;
 			}
 			ImGui::BeginDisabled(!canDelete);
 			if (Widgets::DangerButton(Tr("Delete object##globalDel"))) {
@@ -1305,6 +1318,7 @@ namespace Krypton::UI
 		const std::string idleHint = TrF("Click an object to edit it. Hold the right mouse button to look around. {}: close.", toggleKey);
 
 		if (!snap.active) {
+			ImGui::BeginChild("##idleBody", ImVec2(0.0f, -FooterHeight()));
 			if (ImGui::BeginTabBar("##kryptonIdleTabs")) {
 				if (BeginStyledTab(Tr("Start"), "IdlePickTab", -1, false)) {
 					DrawIdleView(snap, toggleKey, cache.backups.size());
@@ -1316,6 +1330,8 @@ namespace Krypton::UI
 				}
 				ImGui::EndTabBar();
 			}
+			ImGui::EndChild();
+			DrawActionBar(snap);
 			Widgets::DrawStatusBar(idleHint.c_str());
 			Widgets::DrawDialogs();
 			ImGui::End();
@@ -1324,7 +1340,7 @@ namespace Krypton::UI
 
 		HandleHotkeys(snap);
 		DrawTargetHeader(snap);
-		DrawActionBar(snap);
+		ImGui::Separator();
 
 		const auto fx = ObjectOverview::GetObjectEffectCounts(snap);
 		const bool varDirty = snap.isDirty || snap.meshDirty;
@@ -1332,6 +1348,7 @@ namespace Krypton::UI
 		const int  fxCount = fx.light + fx.vfx + fx.material + fx.shader + fx.sound;
 
 		static char condBuf[256]{};
+		ImGui::BeginChild("##activeBody", ImVec2(0.0f, -FooterHeight()));
 		if (ImGui::BeginTabBar("##kryptonTabs", ImGuiTabBarFlags_FittingPolicyScroll)) {
 			if (BeginStyledTab(Tr("Overview"), "ObjectFxTab", fx.total, DirtyCount(snap) > 0, Tr("Everything Krypton changes on this object, in one list."))) {
 				ObjectOverview::DrawObjectOverviewTab(snap);
@@ -1381,7 +1398,10 @@ namespace Krypton::UI
 			}
 			ImGui::EndTabBar();
 		}
+		ImGui::EndChild();
 
+		// Save / Discard / Delete live at the bottom, next to the status line, on every tab.
+		DrawActionBar(snap);
 		Widgets::DrawStatusBar(idleHint.c_str());
 		Widgets::DrawDialogs();
 		ImGui::End();

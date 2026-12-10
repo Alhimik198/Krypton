@@ -71,6 +71,7 @@ namespace Krypton::UI
 		std::atomic<float>         pendingWheel_{ 0.0f };
 		std::atomic<bool>          freeLook_{ false };
 		std::atomic<bool>          mouseOverUi_{ false };
+		std::atomic<bool>          flashTickPending_{ false };
 		std::uint32_t              disabledControlFlags_{ 0 };
 
 		std::atomic<std::uint64_t> frameCount_{ 0 };

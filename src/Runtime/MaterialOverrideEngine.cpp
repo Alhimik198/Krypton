@@ -293,6 +293,43 @@ namespace Krypton::Runtime
 		return std::nullopt;
 	}
 
+	void MaterialOverrideEngine::FlashSubMesh(RE::FormID a_refID, std::uint32_t a_index)
+	{
+		if (flash_.geo) {
+			flash_.geo->SetAppCulled(flash_.origCulled);
+			flash_.geo.reset();
+		}
+		auto*      ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_refID);
+		const auto geos = CollectTargetGeometries(ref);
+		if (a_index >= geos.size()) {
+			flashActive_.store(false);
+			return;
+		}
+		flash_.geo.reset(geos[a_index]);
+		flash_.origCulled = geos[a_index]->GetAppCulled();
+		flash_.start = std::chrono::steady_clock::now();
+		flashActive_.store(true);
+		TickFlash();
+	}
+
+	void MaterialOverrideEngine::TickFlash()
+	{
+		if (!flash_.geo) {
+			flashActive_.store(false);
+			return;
+		}
+		const float t = std::chrono::duration<float>(std::chrono::steady_clock::now() - flash_.start).count();
+		if (t >= 1.0f) {
+			flash_.geo->SetAppCulled(flash_.origCulled);
+			flash_.geo.reset();
+			flashActive_.store(false);
+			return;
+		}
+		// 4 blinks: hidden / shown every 125 ms (a hidden part is shown instead).
+		const bool flip = (static_cast<int>(t / 0.125f) % 2) == 0;
+		flash_.geo->SetAppCulled(flip ? !flash_.origCulled : flash_.origCulled);
+	}
+
 	std::vector<SubMeshInfo> MaterialOverrideEngine::InspectSubMeshes(RE::TESObjectREFR* a_ref)
 	{
 		std::vector<SubMeshInfo> out;

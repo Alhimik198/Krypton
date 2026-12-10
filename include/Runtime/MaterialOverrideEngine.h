@@ -78,6 +78,12 @@ namespace Krypton::Runtime
 
 		static std::vector<SubMeshInfo> InspectSubMeshes(RE::TESObjectREFR* a_ref);
 
+		// Blinks one part of the model for about a second so the user sees which part a list row is.
+		// Main thread; TickFlash() is driven from the overlay's 50 ms tick while IsFlashing().
+		void FlashSubMesh(RE::FormID a_refID, std::uint32_t a_index);
+		void TickFlash();
+		bool IsFlashing() const { return flashActive_.load(std::memory_order_relaxed); }
+
 		void RefreshAllLoaded();
 		void RefreshMatchingLoaded(EffectScope a_scope, std::string_view a_key, RE::FormID a_formID);
 
@@ -129,6 +135,15 @@ namespace Krypton::Runtime
 		void                        RecomputeFastPathLocked();
 		std::optional<MaterialRule> ResolveEffectiveLocked(const RE::TESObjectREFR* a_ref) const;
 		static void                 ReleaseSnapshot(CapturedRefOriginals& a_snap);
+
+		struct FlashState
+		{
+			RE::NiPointer<RE::BSGeometry>         geo;
+			bool                                  origCulled{ false };
+			std::chrono::steady_clock::time_point start{};
+		};
+		FlashState        flash_;
+		std::atomic<bool> flashActive_{ false };
 
 		mutable std::shared_mutex                                mutex_;
 		std::atomic<bool>                                        hasAny_{ false };

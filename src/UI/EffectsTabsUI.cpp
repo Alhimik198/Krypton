@@ -226,6 +226,22 @@ namespace Krypton::UI::EffectsTabs
 			a_lastDirty = a_dirty;
 		}
 
+		// Library operations report their result (success or the reason it failed) as a notification.
+		void LibResult(bool a_ok, const std::string& a_msg)
+		{
+			if (!a_msg.empty()) {
+				Widgets::Notify(Widgets::TranslateStatus(a_msg));
+			} else if (!a_ok) {
+				Widgets::Notify(Tr("Library: the change could not be saved (see Krypton.log)."));
+			}
+		}
+
+		// Trying something on is over once it is added for real.
+		void StopAuditions()
+		{
+			Queue([]() { Session()->StopAllAuditions(); });
+		}
+
 		// Library star: "+" adds to the personal library, "*" (highlighted) removes.
 		bool LibraryStar(bool a_inLib)
 		{
@@ -451,6 +467,15 @@ namespace Krypton::UI::EffectsTabs
 		}
 		if (ImGui::IsItemDeactivatedAfterEdit()) commitNeeded = true;
 
+		if (a_snap.transActive || a_snap.transDirty || a_snap.hasSavedTransForTarget) {
+			bool on = s_edited.enabled;
+			if (ImGui::Checkbox(Tr("Position change is on##trEnApp"), &on)) {
+				s_edited.enabled = on;
+				changed = true;
+			}
+			Widgets::Tooltip(Tr("Switch the whole position change off / on without deleting it."));
+		}
+
 		// Physics
 		Widgets::SectionTitle(Tr("Physics"));
 		bool frozen = s_edited.staticLock;
@@ -549,6 +574,7 @@ namespace Krypton::UI::EffectsTabs
 				a_em.name = TrF("Light {}", s_edited.emitters.size() + 1);
 			}
 			a_em.enabled = true;
+			StopAuditions();
 			s_edited.emitters.push_back(std::move(a_em));
 			s_emitterIdx = static_cast<int>(s_edited.emitters.size()) - 1;
 			s_edited.enabled = true;
@@ -585,6 +611,20 @@ namespace Krypton::UI::EffectsTabs
 						}
 					}
 					ImGui::SameLine(0.0f, 8.0f);
+					if (Widgets::DangerButton(Tr("Remove all##elClr"), ImVec2(0, 0), true)) {
+						auto clearAll = []() {
+							s_edited.emitters.clear();
+							s_suppress = 4;
+							Queue([]() { Session()->RemoveActiveLight(); });
+						};
+						if (a_snap.hasSavedLightForTarget) {
+							Widgets::Confirm(Tr("Remove everything from this tab?"),
+								Tr("The saved rule of this tab is deleted from Krypton's files and the object goes back to normal."), Tr("Remove"), clearAll);
+						} else {
+							clearAll();
+						}
+					}
+					ImGui::SameLine(0.0f, 4.0f);
 					if (ImGui::SmallButton(Tr("+ Another light##elAdd"))) {
 						Runtime::EnbEmitter copy = s_edited.emitters[s_emitterIdx];
 						copy.name = TrF("Light {}", s_edited.emitters.size() + 1);
@@ -644,6 +684,12 @@ namespace Krypton::UI::EffectsTabs
 						changed = true;
 					}
 					Widgets::Tooltip(Tr("Also draws a soft glowing sphere at the light's position, like a lamp flame."));
+					ImGui::SameLine();
+					if (ImGui::RadioButton(Tr("Shadow##elS"), &styleInt, 2)) {
+						cur.style = Runtime::LightStyle::Darkness;
+						changed = true;
+					}
+					Widgets::Tooltip(Tr("A \"black light\": darkens the area around it instead of lighting it (ENB). Good for dark corners and spooky spots."));
 
 					float col[3]{ cur.colorR, cur.colorG, cur.colorB };
 					if (ImGui::ColorEdit3(Tr("Color##elCol"), col)) {
@@ -710,9 +756,9 @@ namespace Krypton::UI::EffectsTabs
 					ImGui::BeginDisabled(s_presetName[0] == '\0');
 					if (ImGui::SmallButton(Tr("Save as preset##elPrDo"))) {
 						std::string msg;
-						lib->AddLightPreset({ s_presetName, "Custom", cur, false }, msg);
-						Widgets::Notify(TrF("Preset saved: {}", s_presetName));
-						s_presetName[0] = '\0';
+						const bool  ok = lib->AddLightPreset({ s_presetName, "Custom", cur, false }, msg);
+						LibResult(ok, ok ? TrF("Preset saved: {}", s_presetName) : msg);
+						if (ok) s_presetName[0] = '\0';
 					}
 					ImGui::EndDisabled();
 					Widgets::Tooltip(Tr("Keep this light in your preset list to reuse it on other objects."));
@@ -726,6 +772,21 @@ namespace Krypton::UI::EffectsTabs
 					ImGui::GetContentRegionAvail().x - (a_snap.auditionLightPreset.empty() ? 0.0f : 130.0f));
 				StopPreviewButton(!a_snap.auditionLightPreset.empty(), "elStop");
 				ImGui::TextColored(kMuted, "%s", Tr("Click a preset to see it on the object. \"Add\" keeps it, \"Use\" replaces the selected light."));
+				if (!s_edited.emitters.empty()) {
+					const int sel = std::clamp(s_emitterIdx, 0, static_cast<int>(s_edited.emitters.size()) - 1);
+					ImGui::SetNextItemWidth(200.0f);
+					ImGui::InputTextWithHint("##elPrName2", Tr("preset name"), s_presetName, sizeof(s_presetName));
+					ImGui::SameLine();
+					ImGui::BeginDisabled(s_presetName[0] == '\0');
+					if (ImGui::SmallButton(TrF("Save \"{}\" as preset##elPrDo2", s_edited.emitters[sel].name).c_str())) {
+						std::string msg;
+						const bool  ok = lib->AddLightPreset({ s_presetName, "Custom", s_edited.emitters[sel], false }, msg);
+						LibResult(ok, ok ? TrF("Preset saved: {}", s_presetName) : msg);
+						if (ok) s_presetName[0] = '\0';
+					}
+					ImGui::EndDisabled();
+					Widgets::Tooltip(Tr("Adds the selected light of the object to this list."));
+				}
 				const auto query = Widgets::ParseQuery(s_presetFilter);
 				if (ImGui::BeginTable("##elPrTbl", 4, kListFlags, ImVec2(0.0f, bodyH - 3.0f * ImGui::GetFrameHeightWithSpacing()))) {
 					ImGui::TableSetupScrollFreeze(0, 1);
@@ -779,7 +840,7 @@ namespace Krypton::UI::EffectsTabs
 								Widgets::Confirm(Tr("Delete preset?"), TrF("\"{}\" is removed from your presets.", pr.name), Tr("Delete"),
 									[name = pr.name]() {
 										std::string msg;
-										Assets::EffectLibrary::GetSingleton()->RemoveLightPreset(name, msg);
+										LibResult(Assets::EffectLibrary::GetSingleton()->RemoveLightPreset(name, msg), msg);
 									});
 							}
 							Widgets::Tooltip(Tr("Delete this preset."));
@@ -826,6 +887,7 @@ namespace Krypton::UI::EffectsTabs
 			att.offsetZ = 15.0f;
 			att.scale = 1.0f;
 			att.enabled = true;
+			StopAuditions();
 			s_edited.attachments.push_back(std::move(att));
 			s_selIdx = static_cast<int>(s_edited.attachments.size()) - 1;
 			s_edited.enabled = true;
@@ -836,8 +898,8 @@ namespace Krypton::UI::EffectsTabs
 		auto isPreviewing = [&](const std::string& a_nif) { return a_snap.auditionVfxNif == Runtime::NormalizeModelKey(a_nif); };
 		auto toggleLib = [lib](const std::string& a_nif, const std::string& a_name, const std::string& a_source, const char* a_cat) {
 			std::string msg;
-			if (lib->ContainsVfx(a_nif)) lib->RemoveVfxItem(a_nif, msg);
-			else lib->AddVfxItem({ a_name, a_cat, a_nif, a_source, false }, msg);
+			const bool  ok = lib->ContainsVfx(a_nif) ? lib->RemoveVfxItem(a_nif, msg) : lib->AddVfxItem({ a_name, a_cat, a_nif, a_source, false }, msg);
+			LibResult(ok, msg);
 		};
 
 		// Attached list on top: it is what the user is editing.
@@ -873,6 +935,8 @@ namespace Krypton::UI::EffectsTabs
 					Widgets::Tooltip(TrF("{}\nClick to edit its placement below.", att.nifPath).c_str());
 					ImGui::TableNextColumn();
 					ImGui::TextColored(kMuted, "%s", TrF("height {:.0f}, size x{:.2f}", att.offsetZ, att.scale).c_str());
+					ImGui::SameLine();
+					if (LibraryStar(lib->ContainsVfx(att.nifPath))) toggleLib(att.nifPath, att.name, "", "Collected");
 					ImGui::TableNextColumn();
 					const bool removed = RemoveRowButton(s_edited.attachments.size() <= 1 && hasSaved, [&, i]() {
 						if (s_edited.attachments.size() <= 1) {
@@ -973,9 +1037,13 @@ namespace Krypton::UI::EffectsTabs
 							ImGui::SameLine(0.0f, 3.0f);
 							if (ImGui::SmallButton("x")) {
 								std::string msg;
-								lib->RemoveVfxItem(it.nifPath, msg);
+								LibResult(lib->RemoveVfxItem(it.nifPath, msg), msg);
 							}
 							Widgets::Tooltip(Tr("Remove from your library"));
+						} else {
+							ImGui::SameLine(0.0f, 3.0f);
+							ImGui::TextColored(kMuted, "%s", Tr("built-in"));
+							Widgets::Tooltip(Tr("Comes with Krypton and cannot be removed."));
 						}
 						ImGui::PopID();
 					}
@@ -1171,6 +1239,8 @@ namespace Krypton::UI::EffectsTabs
 				if (ImGui::SmallButton(Tr("Look again##matScan2"))) {
 					Queue([]() { Session()->RefreshSubMeshes(); });
 				}
+				static int s_lastHoverPart = -1;
+				int        hoveredPart = -1;
 				const float smTblH = std::min(130.0f, 30.0f + 22.0f * static_cast<float>(a_snap.subMeshes.size()));
 				if (ImGui::BeginTable("##subMeshTbl", 3, kListFlags, ImVec2(0.0f, smTblH))) {
 					ImGui::TableSetupScrollFreeze(0, 1);
@@ -1188,6 +1258,9 @@ namespace Krypton::UI::EffectsTabs
 						if (ImGui::Selectable(std::format("{}  #{}##sm", sm.name, sm.index).c_str(), i == s_selShapeIdx, ImGuiSelectableFlags_SpanAllColumns)) {
 							s_selShapeIdx = i;
 						}
+						if (ImGui::IsItemHovered()) {
+							hoveredPart = static_cast<int>(sm.index);
+						}
 						Widgets::Tooltip(TrF("Shader: {}\nTexture: {}", sm.shaderKind, sm.diffuseTex).c_str());
 						ImGui::TableNextColumn();
 						ImGui::TextColored(kMuted, "%s", ExtractFileName(sm.diffuseTex).c_str());
@@ -1197,6 +1270,17 @@ namespace Krypton::UI::EffectsTabs
 					}
 					ImGui::EndTable();
 				}
+
+				// Hovering a row blinks that part on the model once, so it is clear what the row is.
+				if (hoveredPart != s_lastHoverPart) {
+					s_lastHoverPart = hoveredPart;
+					if (hoveredPart >= 0) {
+						Queue([refID = r.refFormID, idx = static_cast<std::uint32_t>(hoveredPart)]() {
+							Runtime::MaterialOverrideEngine::GetSingleton()->FlashSubMesh(refID, idx);
+						});
+					}
+				}
+				ImGui::TextColored(kMuted, "%s", Tr("Point at a row: that part blinks on the object."));
 
 				Runtime::SubMeshOverride* curOv = findPartByShape(info.index);
 				Runtime::SubMeshOverride  view = curOv ? *curOv : Runtime::SubMeshOverride{};
@@ -1307,8 +1391,8 @@ namespace Krypton::UI::EffectsTabs
 					if (ImGui::SmallButton(Tr("Save as preset##mtPrDo"))) {
 						std::string msg;
 						if (auto* p = findPartByShape(info.index); p) {
-							lib->AddMaterialPreset({ s_presetName, "Custom", *p, false }, msg);
-							Widgets::Notify(TrF("Preset saved: {}", s_presetName));
+							const bool ok = lib->AddMaterialPreset({ s_presetName, "Custom", *p, false }, msg);
+							LibResult(ok, ok ? TrF("Preset saved: {}", s_presetName) : msg);
 						}
 						s_presetName[0] = '\0';
 					}
@@ -1320,6 +1404,21 @@ namespace Krypton::UI::EffectsTabs
 
 			if (ImGui::BeginTabItem(TrF("Presets ({})###mtLibTab", presets.size()).c_str())) {
 				ImGui::TextColored(kMuted, "%s", TrF("Click a preset to apply it to the part \"{}\". \"All parts\" applies it to the whole model.", info.name).c_str());
+				if (auto* selOv = findPartByShape(info.index); selOv) {
+					ImGui::SetNextItemWidth(200.0f);
+					ImGui::InputTextWithHint("##mtPrName2", Tr("preset name"), s_presetName, sizeof(s_presetName));
+					ImGui::SameLine();
+					ImGui::BeginDisabled(s_presetName[0] == '\0');
+					if (ImGui::SmallButton(TrF("Save part \"{}\" as preset##mtPrDo2", info.name).c_str())) {
+						std::string msg;
+						const bool  ok = lib->AddMaterialPreset({ s_presetName, "Custom", *selOv, false }, msg);
+						LibResult(ok, ok ? TrF("Preset saved: {}", s_presetName) : msg);
+						if (ok) s_presetName[0] = '\0';
+					}
+					ImGui::EndDisabled();
+				} else {
+					ImGui::TextColored(kMuted, "%s", Tr("To save a new preset, change the part on the \"Parts of the model\" tab first."));
+				}
 				if (ImGui::BeginTable("##mtPrTbl", 4, kListFlags, ImVec2(0.0f, bodyH - 2.0f * ImGui::GetFrameHeightWithSpacing()))) {
 					ImGui::TableSetupScrollFreeze(0, 1);
 					ImGui::TableSetupColumn(Tr("Preset"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
@@ -1350,7 +1449,7 @@ namespace Krypton::UI::EffectsTabs
 								Widgets::Confirm(Tr("Delete preset?"), TrF("\"{}\" is removed from your presets.", mp.name), Tr("Delete"),
 									[name = mp.name]() {
 										std::string msg;
-										Assets::EffectLibrary::GetSingleton()->RemoveMaterialPreset(name, msg);
+										LibResult(Assets::EffectLibrary::GetSingleton()->RemoveMaterialPreset(name, msg), msg);
 									});
 							}
 						}
@@ -1447,6 +1546,7 @@ namespace Krypton::UI::EffectsTabs
 				Widgets::Notify(Tr("This shader is already on the object."));
 				return;
 			}
+			StopAuditions();
 			Runtime::EffectShaderEntry entry;
 			entry.shaderSpec = normSpec;
 			entry.shaderName = a_name.empty() ? entry.shaderSpec : std::string(a_name);
@@ -1553,8 +1653,8 @@ namespace Krypton::UI::EffectsTabs
 							const bool inLib = lib->ContainsShader(e.formSpec);
 							if (LibraryStar(inLib)) {
 								std::string msg;
-								if (inLib) lib->RemoveShaderFavorite(e.formSpec, msg);
-								else lib->AddShaderFavorite({ e.editorID, e.formSpec, e.editorID, e.plugin, e.category, e.formID }, msg);
+								const bool ok = inLib ? lib->RemoveShaderFavorite(e.formSpec, msg) : lib->AddShaderFavorite({ e.editorID, e.formSpec, e.editorID, e.plugin, e.category, e.formID }, msg);
+								LibResult(ok, msg);
 							}
 							ImGui::PopID();
 						}
@@ -1598,7 +1698,7 @@ namespace Krypton::UI::EffectsTabs
 						ImGui::SameLine(0.0f, 3.0f);
 						if (ImGui::SmallButton("x")) {
 							std::string msg;
-							lib->RemoveShaderFavorite(f.formSpec, msg);
+							LibResult(lib->RemoveShaderFavorite(f.formSpec, msg), msg);
 						}
 						Widgets::Tooltip(Tr("Remove from your library"));
 						ImGui::PopID();
@@ -1645,8 +1745,8 @@ namespace Krypton::UI::EffectsTabs
 						const bool inLib = lib->ContainsShader(h.formSpec);
 						if (LibraryStar(inLib)) {
 							std::string msg;
-							if (inLib) lib->RemoveShaderFavorite(h.formSpec, msg);
-							else lib->AddShaderFavorite({ h.editorID, h.formSpec, h.editorID, h.plugin, "Collected", h.shaderFormID }, msg);
+							const bool ok = inLib ? lib->RemoveShaderFavorite(h.formSpec, msg) : lib->AddShaderFavorite({ h.editorID, h.formSpec, h.editorID, h.plugin, "Collected", h.shaderFormID }, msg);
+							LibResult(ok, msg);
 						}
 						ImGui::PopID();
 					}
@@ -1687,6 +1787,7 @@ namespace Krypton::UI::EffectsTabs
 				Widgets::Notify(Tr("This sound is already on the object."));
 				return;
 			}
+			StopAuditions();
 			Runtime::SoundAttachment s;
 			s.soundSpec = normSpec;
 			s.soundName = a_name.empty() ? s.soundSpec : std::string(a_name);
@@ -1809,8 +1910,8 @@ namespace Krypton::UI::EffectsTabs
 							const bool inLib = lib->ContainsSound(e.formSpec);
 							if (LibraryStar(inLib)) {
 								std::string msg;
-								if (inLib) lib->RemoveSoundFavorite(e.formSpec, msg);
-								else lib->AddSoundFavorite({ e.editorID, e.formSpec, e.editorID, e.plugin, e.category, e.isLooping, e.formID }, msg);
+								const bool ok = inLib ? lib->RemoveSoundFavorite(e.formSpec, msg) : lib->AddSoundFavorite({ e.editorID, e.formSpec, e.editorID, e.plugin, e.category, e.isLooping, e.formID }, msg);
+								LibResult(ok, msg);
 							}
 							ImGui::PopID();
 						}
@@ -1853,7 +1954,7 @@ namespace Krypton::UI::EffectsTabs
 						ImGui::SameLine(0.0f, 3.0f);
 						if (ImGui::SmallButton("x")) {
 							std::string msg;
-							lib->RemoveSoundFavorite(f.formSpec, msg);
+							LibResult(lib->RemoveSoundFavorite(f.formSpec, msg), msg);
 						}
 						Widgets::Tooltip(Tr("Remove from your library"));
 						ImGui::PopID();
@@ -1899,8 +2000,8 @@ namespace Krypton::UI::EffectsTabs
 						const bool inLib = lib->ContainsSound(n.soundSpec);
 						if (LibraryStar(inLib)) {
 							std::string msg;
-							if (inLib) lib->RemoveSoundFavorite(n.soundSpec, msg);
-							else lib->AddSoundFavorite({ n.soundName, n.soundSpec, n.soundName, "", "Collected", n.isLooping, n.soundFormID }, msg);
+							const bool ok = inLib ? lib->RemoveSoundFavorite(n.soundSpec, msg) : lib->AddSoundFavorite({ n.soundName, n.soundSpec, n.soundName, "", "Collected", n.isLooping, n.soundFormID }, msg);
+							LibResult(ok, msg);
 						}
 						ImGui::PopID();
 					}

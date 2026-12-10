@@ -351,7 +351,8 @@ namespace Krypton::Assets
 					auto& em = lp.emitter;
 					em.name = lp.name;
 					const auto stStr = item.value("style", std::string{ "pure" });
-					em.style = FormUtils::IEquals(stStr, "glow") ? Runtime::LightStyle::GlowAndLight : Runtime::LightStyle::PureLight;
+					em.style = FormUtils::IEquals(stStr, "glow") ? Runtime::LightStyle::GlowAndLight :
+					           (FormUtils::IEquals(stStr, "dark") ? Runtime::LightStyle::Darkness : Runtime::LightStyle::PureLight);
 					if (item.contains("color") && item["color"].is_array() && item["color"].size() >= 3) {
 						em.colorR = item["color"][0].get<float>();
 						em.colorG = item["color"][1].get<float>();
@@ -474,7 +475,7 @@ namespace Krypton::Assets
 				nlohmann::json lj{
 					{ "name", lp.name },
 					{ "category", lp.category },
-					{ "style", em.style == Runtime::LightStyle::GlowAndLight ? "glow" : "pure" },
+					{ "style", Runtime::EnbLightEngine::StyleToString(em.style) },
 					{ "color", { em.colorR, em.colorG, em.colorB } },
 					{ "intensity", em.intensity },
 					{ "radius", em.radius },

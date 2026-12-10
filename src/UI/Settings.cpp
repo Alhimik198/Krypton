@@ -88,11 +88,8 @@ namespace Krypton::UI
 	void Settings::ApplyLanguage()
 	{
 		Load();
-		std::string code = data_.language;
-		if (code.empty()) {
-			code = PRIMARYLANGID(::GetUserDefaultUILanguage()) == LANG_RUSSIAN ? "ru" : "en";
-		}
-		SetLanguageCode(code);
+		// English unless the user picked another language in Settings > Language.
+		SetLanguageCode(data_.language.empty() ? std::string("en") : data_.language);
 	}
 
 	void Settings::AddRecentRef(std::string_view a_spec, std::string_view a_name)
