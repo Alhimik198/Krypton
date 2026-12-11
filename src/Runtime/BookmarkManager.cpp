@@ -138,7 +138,7 @@ namespace Krypton::Runtime
 			RE::TESWorldSpace*,
 			const RE::NiPoint3&,
 			const RE::NiPoint3&);
-		REL::Relocation<MoveToFn> func{ RE::Offset::TESObjectREFR::MoveTo };
+		REL::Relocation<MoveToFn> func{ RELOCATION_ID(56227, 56626) };
 		const RE::ObjectRefHandle emptyHandle{};
 		func(a_ref, emptyHandle, a_cell, a_world, a_pos, a_rotRad);
 	}

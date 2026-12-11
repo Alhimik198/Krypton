@@ -103,6 +103,11 @@ namespace Krypton::UI
 
 		try {
 			REL::Relocation<std::uintptr_t> target{ RELOCATION_ID(75461, 77246), 0x9 };
+			if (*reinterpret_cast<const std::uint8_t*>(target.address()) != 0xE8) {
+				logger::error("[OverlayRenderer] Renderer::End+0x9 is not a CALL (byte 0x{:02X}); overlay disabled.",
+					*reinterpret_cast<const std::uint8_t*>(target.address()));
+				return;
+			}
 			EndFrameHook::orig = SKSE::GetTrampoline().write_call<5>(target.address(), EndFrameHook::thunk);
 			hookInstalled_ = true;
 
@@ -205,15 +210,15 @@ namespace Krypton::UI
 			static_cast<std::uint32_t>(UEFlag::kJumping);
 
 		if (a_lock) {
-			const auto enabled = cm->enabledControls.underlying();
+			const auto enabled = cm->GetRuntimeData().enabledControls.underlying();
 			const auto toDisable = enabled & kBlockMask;
 			if (toDisable != 0) {
-				cm->ToggleControls(static_cast<UEFlag>(toDisable), false);
+				cm->ToggleControls(static_cast<UEFlag>(toDisable), false, true);
 				disabledControlFlags_ |= toDisable;
 			}
 		} else {
 			if (disabledControlFlags_ != 0) {
-				cm->ToggleControls(static_cast<UEFlag>(disabledControlFlags_), true);
+				cm->ToggleControls(static_cast<UEFlag>(disabledControlFlags_), true, true);
 				disabledControlFlags_ = 0;
 			}
 		}
@@ -249,7 +254,7 @@ namespace Krypton::UI
 			return true;
 		}
 
-		auto* data = RE::BSGraphics::Renderer::GetRendererData();
+		auto* data = RE::BSGraphics::Renderer::GetRendererDataSingleton();
 		if (!data) {
 			return false;
 		}
@@ -340,7 +345,7 @@ namespace Krypton::UI
 		usedFallbackRTV_ = false;
 		ID3D11RenderTargetView* fallbackRTV = nullptr;
 		if (!boundRTV) {
-			if (auto* data = RE::BSGraphics::Renderer::GetRendererData(); data) {
+			if (auto* data = RE::BSGraphics::Renderer::GetRendererDataSingleton(); data) {
 				fallbackRTV = reinterpret_cast<ID3D11RenderTargetView*>(data->renderWindows[0].renderView);
 			}
 			if (!fallbackRTV) {
@@ -371,7 +376,7 @@ namespace Krypton::UI
 			}
 		}
 		if (width == 0 || height == 0) {
-			if (auto* data = RE::BSGraphics::Renderer::GetRendererData(); data) {
+			if (auto* data = RE::BSGraphics::Renderer::GetRendererDataSingleton(); data) {
 				width = static_cast<UINT>(data->renderWindows[0].windowWidth);
 				height = static_cast<UINT>(data->renderWindows[0].windowHeight);
 			}

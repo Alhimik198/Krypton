@@ -205,7 +205,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 		}
 	});
 
-	SKSE::Init(a_skse);
+	SKSE::Init(a_skse, { .log = false });  // Krypton.log is opened above by InitializeLog()
 	SKSE::AllocTrampoline(256);  // ProcessInputQueue + Renderer::End call hooks
 
 	if (const auto* ser = SKSE::GetSerializationInterface(); ser) {

@@ -314,7 +314,7 @@ namespace Krypton::Runtime
 			info.name = (geo->name.c_str() && geo->name.c_str()[0] != '\0') ? geo->name.c_str() : std::format("Shape_{}", i);
 			info.isCulled = geo->GetAppCulled();
 
-			auto* effObj = geo->GetGeometryRuntimeData().properties[RE::BSGeometry::States::kEffect].get();
+			auto* effObj = geo->GetGeometryRuntimeData().shaderProperty.get();
 			if (auto* lp = effObj ? skyrim_cast<RE::BSLightingShaderProperty*>(effObj) : nullptr; lp) {
 				info.shaderKind = "Lighting";
 				info.alpha = lp->alpha;
@@ -416,7 +416,7 @@ namespace Krypton::Runtime
 					}
 					auto* geo = geos[gs.index];
 					geo->SetAppCulled(gs.wasCulled);
-					auto* effObj = geo->GetGeometryRuntimeData().properties[RE::BSGeometry::States::kEffect].get();
+					auto* effObj = geo->GetGeometryRuntimeData().shaderProperty.get();
 					if (auto* sp = effObj ? skyrim_cast<RE::BSShaderProperty*>(effObj) : nullptr; sp) {
 						sp->flags = static_cast<RE::BSShaderProperty::EShaderPropertyFlag>(gs.origFlags);
 						sp->alpha = gs.origPropAlpha;
@@ -439,7 +439,7 @@ namespace Krypton::Runtime
 							}
 						}
 						if (!gs.hadAlphaProp) {
-							geo->GetGeometryRuntimeData().properties[RE::BSGeometry::States::kProperty].reset();
+							geo->GetGeometryRuntimeData().alphaProperty.reset();
 						}
 						sp->DoClearRenderPasses();
 					}
@@ -458,8 +458,8 @@ namespace Krypton::Runtime
 					OriginalGeoState gs;
 					gs.index = i;
 					gs.wasCulled = geo->GetAppCulled();
-					gs.hadAlphaProp = geo->GetGeometryRuntimeData().properties[RE::BSGeometry::States::kProperty].get() != nullptr;
-					auto* effObj = geo->GetGeometryRuntimeData().properties[RE::BSGeometry::States::kEffect].get();
+					gs.hadAlphaProp = geo->GetGeometryRuntimeData().alphaProperty.get() != nullptr;
+					auto* effObj = geo->GetGeometryRuntimeData().shaderProperty.get();
 					if (auto* sp = effObj ? skyrim_cast<RE::BSShaderProperty*>(effObj) : nullptr; sp) {
 						gs.origFlags = sp->flags.underlying();
 						gs.origPropAlpha = sp->alpha;
@@ -494,7 +494,7 @@ namespace Krypton::Runtime
 			if (!ov) {
 				if (orig) {
 					geo->SetAppCulled(orig->wasCulled);
-					auto* effObj = geo->GetGeometryRuntimeData().properties[RE::BSGeometry::States::kEffect].get();
+					auto* effObj = geo->GetGeometryRuntimeData().shaderProperty.get();
 					if (auto* sp = effObj ? skyrim_cast<RE::BSShaderProperty*>(effObj) : nullptr; sp) {
 						sp->flags = static_cast<RE::BSShaderProperty::EShaderPropertyFlag>(orig->origFlags);
 						sp->alpha = orig->origPropAlpha;
@@ -512,7 +512,7 @@ namespace Krypton::Runtime
 							}
 						}
 						if (!orig->hadAlphaProp) {
-							geo->GetGeometryRuntimeData().properties[RE::BSGeometry::States::kProperty].reset();
+							geo->GetGeometryRuntimeData().alphaProperty.reset();
 						}
 						sp->DoClearRenderPasses();
 					}
@@ -522,7 +522,7 @@ namespace Krypton::Runtime
 
 			geo->SetAppCulled(ov->hidden);
 
-			auto* effObj = geo->GetGeometryRuntimeData().properties[RE::BSGeometry::States::kEffect].get();
+			auto* effObj = geo->GetGeometryRuntimeData().shaderProperty.get();
 			auto* sp = effObj ? skyrim_cast<RE::BSShaderProperty*>(effObj) : nullptr;
 			if (!sp) {
 				continue;
@@ -575,13 +575,13 @@ namespace Krypton::Runtime
 				}
 
 				if (ov->overrideAlpha && ov->alpha < 0.999f) {
-					if (!geo->GetGeometryRuntimeData().properties[RE::BSGeometry::States::kProperty].get()) {
+					if (!geo->GetGeometryRuntimeData().alphaProperty.get()) {
 						if (auto alphaProp = EnbLightEngine::GetSingleton()->CloneDefaultAlphaProperty(); alphaProp) {
-							geo->GetGeometryRuntimeData().properties[RE::BSGeometry::States::kProperty] = alphaProp;
+							geo->GetGeometryRuntimeData().alphaProperty = alphaProp;
 						}
 					}
 				} else if (orig && !orig->hadAlphaProp) {
-					geo->GetGeometryRuntimeData().properties[RE::BSGeometry::States::kProperty].reset();
+					geo->GetGeometryRuntimeData().alphaProperty.reset();
 				}
 			} else if (auto* ep = skyrim_cast<RE::BSEffectShaderProperty*>(sp); ep && ep->material &&
 					   ep->material->GetType() == RE::BSShaderMaterial::Type::kEffect) {

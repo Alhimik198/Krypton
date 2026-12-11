@@ -14,7 +14,7 @@ if(NOT DEFINED COMMONLIB_SSE_FOLDER)
     if(DEFINED ENV{COMMONLIB_SSE_FOLDER})
         set(COMMONLIB_SSE_FOLDER "$ENV{COMMONLIB_SSE_FOLDER}")
     else()
-        set(COMMONLIB_SSE_FOLDER "${CMAKE_CURRENT_SOURCE_DIR}/../donors/CommonLibSSE-NG")
+        set(COMMONLIB_SSE_FOLDER "${CMAKE_CURRENT_SOURCE_DIR}/../donors/CommonLibSSE-NG-alandtse")
     endif()
 endif()
 
@@ -98,40 +98,60 @@ target_link_libraries(
 )
 
 # ---------------------------------------------------------------------------
-# Deployment (optional)
-#   KRYPTON_DEPLOY_DIR            - target SKSE/Plugins folder; empty disables deploy.
-#                                   Can also come from the KRYPTON_DEPLOY_DIR env var.
+# Deployment (optional). One DLL runs on SE 1.5.97 and AE 1.6.x, so it can go to two builds.
+#   KRYPTON_DEPLOY_DIR            - SKSE/Plugins folder of the SE build; empty = none.
+#   KRYPTON_DEPLOY_DIR_AE         - SKSE/Plugins folder of the AE build; empty = none.
+#   KRYPTON_MO2_INI_AE            - ModOrganizer.ini of the AE build, written into the
+#                                   Krypton.ini deployed there (the repo ini points at the SE build).
 #   KRYPTON_DEPLOY_OVERWRITE_INI  - OFF (default): Krypton.ini is copied only if missing,
 #                                   so user edits of the deployed ini survive rebuilds.
+# All can also come from environment variables of the same name.
 # ---------------------------------------------------------------------------
-if(DEFINED ENV{KRYPTON_DEPLOY_DIR})
-    set(_kr_default_deploy "$ENV{KRYPTON_DEPLOY_DIR}")
-else()
-    set(_kr_default_deploy "")
-endif()
-set(KRYPTON_DEPLOY_DIR "${_kr_default_deploy}" CACHE PATH "SKSE/Plugins folder to deploy Krypton.dll/Krypton.ini into (empty = no deploy)")
+foreach(_v KRYPTON_DEPLOY_DIR KRYPTON_DEPLOY_DIR_AE KRYPTON_MO2_INI_AE)
+    if(DEFINED ENV{${_v}})
+        set(_kr_default_${_v} "$ENV{${_v}}")
+    else()
+        set(_kr_default_${_v} "")
+    endif()
+endforeach()
+set(KRYPTON_DEPLOY_DIR "${_kr_default_KRYPTON_DEPLOY_DIR}" CACHE PATH "SE build SKSE/Plugins folder (empty = no deploy)")
+set(KRYPTON_DEPLOY_DIR_AE "${_kr_default_KRYPTON_DEPLOY_DIR_AE}" CACHE PATH "AE build SKSE/Plugins folder (empty = no deploy)")
+set(KRYPTON_MO2_INI_AE "${_kr_default_KRYPTON_MO2_INI_AE}" CACHE FILEPATH "ModOrganizer.ini of the AE build")
 option(KRYPTON_DEPLOY_OVERWRITE_INI "Overwrite an existing deployed Krypton.ini on every build" OFF)
 
-if(KRYPTON_DEPLOY_DIR)
-    set(_kr_ini_src "${CMAKE_CURRENT_SOURCE_DIR}/config/Krypton.ini")
-    set(_kr_ini_dst "${KRYPTON_DEPLOY_DIR}/Krypton.ini")
+set(_kr_ini_repo "${CMAKE_CURRENT_SOURCE_DIR}/config/Krypton.ini")
+function(krypton_add_deploy a_dir a_ini_src a_label)
+    set(_dst "${a_dir}/Krypton.ini")
     if(KRYPTON_DEPLOY_OVERWRITE_INI)
-        set(_kr_ini_cmd ${CMAKE_COMMAND} -E copy_if_different "${_kr_ini_src}" "${_kr_ini_dst}")
+        set(_ini_cmd ${CMAKE_COMMAND} -E copy_if_different "${a_ini_src}" "${_dst}")
     else()
-        set(_kr_ini_cmd ${CMAKE_COMMAND} -DSRC=${_kr_ini_src} -DDST=${_kr_ini_dst}
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CopyIfMissing.cmake")
+        set(_ini_cmd ${CMAKE_COMMAND} -DSRC=${a_ini_src} -DDST=${_dst} -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CopyIfMissing.cmake")
     endif()
-
     add_custom_command(
         TARGET ${PROJECT_NAME} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${KRYPTON_DEPLOY_DIR}"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:${PROJECT_NAME}>" "${KRYPTON_DEPLOY_DIR}/$<TARGET_FILE_NAME:${PROJECT_NAME}>"
-        COMMAND ${_kr_ini_cmd}
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/config/Languages" "${KRYPTON_DEPLOY_DIR}/Krypton/Languages"
-        COMMENT "Deploying Krypton ${PROJECT_VERSION} to ${KRYPTON_DEPLOY_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${a_dir}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:${PROJECT_NAME}>" "${a_dir}/$<TARGET_FILE_NAME:${PROJECT_NAME}>"
+        COMMAND ${_ini_cmd}
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/config/Languages" "${a_dir}/Krypton/Languages"
+        COMMENT "Deploying Krypton ${PROJECT_VERSION} (${a_label}) to ${a_dir}"
         VERBATIM
     )
-    message(STATUS "Krypton: deploy -> ${KRYPTON_DEPLOY_DIR} (overwrite ini: ${KRYPTON_DEPLOY_OVERWRITE_INI})")
-else()
-    message(STATUS "Krypton: KRYPTON_DEPLOY_DIR not set, post-build deploy disabled")
+    message(STATUS "Krypton: deploy ${a_label} -> ${a_dir} (overwrite ini: ${KRYPTON_DEPLOY_OVERWRITE_INI})")
+endfunction()
+
+if(KRYPTON_DEPLOY_DIR)
+    krypton_add_deploy("${KRYPTON_DEPLOY_DIR}" "${_kr_ini_repo}" "SE")
+endif()
+if(KRYPTON_DEPLOY_DIR_AE AND NOT KRYPTON_DEPLOY_DIR_AE STREQUAL KRYPTON_DEPLOY_DIR)
+    set(_kr_ini_ae "${_kr_ini_repo}")
+    if(KRYPTON_MO2_INI_AE)
+        file(READ "${_kr_ini_repo}" _kr_ini_text)
+        string(REGEX REPLACE "\nModOrganizerIni *=[^\n]*" "\nModOrganizerIni = ${KRYPTON_MO2_INI_AE}" _kr_ini_text "${_kr_ini_text}")
+        set(_kr_ini_ae "${CMAKE_CURRENT_BINARY_DIR}/deploy_ae/Krypton.ini")
+        file(WRITE "${_kr_ini_ae}" "${_kr_ini_text}")
+    endif()
+    krypton_add_deploy("${KRYPTON_DEPLOY_DIR_AE}" "${_kr_ini_ae}" "AE")
+endif()
+if(NOT KRYPTON_DEPLOY_DIR AND NOT KRYPTON_DEPLOY_DIR_AE)
+    message(STATUS "Krypton: no deploy folder set, post-build deploy disabled")
 endif()

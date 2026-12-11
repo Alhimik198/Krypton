@@ -173,7 +173,7 @@ namespace Krypton::Runtime
 				RE::TESWorldSpace*,
 				const RE::NiPoint3&,
 				const RE::NiPoint3&);
-			static REL::Relocation<MoveToFn> moveTo{ RE::Offset::TESObjectREFR::MoveTo };
+			static REL::Relocation<MoveToFn> moveTo{ RELOCATION_ID(56227, 56626) };
 			RE::ObjectRefHandle              emptyHandle{};
 			moveTo(a_ref, emptyHandle, cell, ws, a_pos, a_rotRad);
 			return true;
@@ -489,7 +489,7 @@ namespace Krypton::Runtime
 		bool inWorld = false;
 		for (const auto& b : a_snap.bodies) {
 			if (b.nodeIndex < a_nodes.size()) {
-				if (auto* rb = GetBhkRigidBody(a_nodes[b.nodeIndex]); rb && rb->world != nullptr) {
+				if (auto* rb = GetBhkRigidBody(a_nodes[b.nodeIndex]); rb && rb->GetWorld1() != nullptr) {
 					inWorld = true;
 					break;
 				}
@@ -516,7 +516,7 @@ namespace Krypton::Runtime
 			if (!IsDynamicMotionType(b.origMotion) || b.nodeIndex >= a_nodes.size() || !a_nodes[b.nodeIndex]) {
 				continue;
 			}
-			if (auto* rb = GetBhkRigidBody(a_nodes[b.nodeIndex]); rb && rb->world != nullptr) {
+			if (auto* rb = GetBhkRigidBody(a_nodes[b.nodeIndex]); rb && rb->GetWorld1() != nullptr) {
 				rb->SetLinearVelocity(zeroVel);
 				rb->SetAngularVelocity(zeroVel);
 			}
@@ -526,7 +526,7 @@ namespace Krypton::Runtime
 			for (const auto& b : a_snap.bodies) {
 				if (IsDynamicMotionType(b.origMotion) && b.nodeIndex < a_nodes.size() && a_nodes[b.nodeIndex]) {
 					a_nodes[b.nodeIndex]->SetMotionType(
-						static_cast<std::uint32_t>(RE::hkpMotion::MotionType::kKeyframed), false, false, false);
+						RE::hkpMotion::MotionType::kKeyframed, false, false, false);
 				}
 			}
 			std::unique_lock lock(mutex_);
@@ -535,7 +535,7 @@ namespace Krypton::Runtime
 			for (const auto& b : a_snap.bodies) {
 				if (IsDynamicMotionType(b.origMotion) && b.nodeIndex < a_nodes.size() && a_nodes[b.nodeIndex]) {
 					a_nodes[b.nodeIndex]->SetMotionType(
-						static_cast<std::uint32_t>(b.origMotion), false, false, true);
+						b.origMotion, false, false, true);
 				}
 			}
 			std::unique_lock lock(mutex_);
@@ -572,7 +572,7 @@ namespace Krypton::Runtime
 		bool inWorld = false;
 		for (const auto& b : a_snap.bodies) {
 			if (b.nodeIndex < a_nodes.size()) {
-				if (auto* rb = GetBhkRigidBody(a_nodes[b.nodeIndex]); rb && rb->world != nullptr) {
+				if (auto* rb = GetBhkRigidBody(a_nodes[b.nodeIndex]); rb && rb->GetWorld1() != nullptr) {
 					inWorld = true;
 					break;
 				}
@@ -654,7 +654,7 @@ namespace Krypton::Runtime
 		pickData.rayInput.to = end * havokScale;
 
 		GroundRayCollector collector(a_ref);
-		pickData.rayHitCollectorA8 = reinterpret_cast<RE::hkpClosestRayHitCollector*>(&collector);
+		pickData.closestRayHitCollector = reinterpret_cast<RE::hkpClosestRayHitCollector*>(&collector);
 		world->PickObject(pickData);
 		if (!collector.HasHit()) {
 			return false;
@@ -741,7 +741,7 @@ namespace Krypton::Runtime
 				if (!IsDynamicMotionType(b.origMotion) || b.nodeIndex >= a_n.size() || !a_n[b.nodeIndex]) {
 					continue;
 				}
-				if (auto* rb = GetBhkRigidBody(a_n[b.nodeIndex]); rb && rb->world != nullptr) {
+				if (auto* rb = GetBhkRigidBody(a_n[b.nodeIndex]); rb && rb->GetWorld1() != nullptr) {
 					rb->SetLinearVelocity(zeroVel);
 					rb->SetAngularVelocity(zeroVel);
 				}

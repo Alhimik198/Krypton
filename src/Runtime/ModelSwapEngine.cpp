@@ -572,12 +572,14 @@ namespace Krypton::Runtime
 
 		bool                      registeredInTree = false;
 		RE::BSResource::ErrorCode openErr = RE::BSResource::ErrorCode::kNone;
-		if (REL::Module::IsSE()) {
+		{
+			// BSResource OpenFile / RegisterLoose. AE 1.6.1170 IDs found by binary comparison
+			// (SE 68483..68490 map 1:1 to AE 69838..69845), see docs/AE_1_6_1170_AND_DMENU_REPORT.md.
 			using OpenFileFn = RE::BSResource::ErrorCode (*)(const char*, RE::BSTSmartPointer<RE::BSResource::Stream>&, bool, RE::BSResource::Location*);
 			using RegisterLooseFn = bool (*)(const char*, RE::BSTSmartPointer<RE::BSResource::Stream>&);
 
-			REL::Relocation<OpenFileFn>      openFile{ REL::ID(68484) };
-			REL::Relocation<RegisterLooseFn> registerLoose{ REL::ID(68490) };
+			REL::Relocation<OpenFileFn>      openFile{ RELOCATION_ID(68484, 69839) };
+			REL::Relocation<RegisterLooseFn> registerLoose{ RELOCATION_ID(68490, 69845) };
 			if (openFile.address() != 0 && registerLoose.address() != 0) {
 				RE::BSTSmartPointer<RE::BSResource::Stream> stream;
 				openErr = openFile(fullRel.c_str(), stream, false, nullptr);
@@ -585,26 +587,6 @@ namespace Krypton::Runtime
 					registeredInTree = registerLoose(fullRel.c_str(), stream);
 				}
 			}
-		}
-
-		if (!REL::Module::IsSE()) {
-			// The loose-file tree registration addresses are only known for SE 1.5.97. On AE, files
-			// created after startup (generated previews) may not be found until the game restarts.
-			static std::once_flag s_warned;
-			std::call_once(s_warned, []() {
-				logger::warn("[ModelSwapEngine] RegisterLooseAsset: loose-file registration is SE-only; "
-							 "on this runtime newly generated meshes may need a game restart.");
-			});
-		}
-
-		if (!REL::Module::IsSE()) {
-			// The loose-file tree registration addresses are only known for SE 1.5.97. On AE, files
-			// created after startup (generated previews) may not be found until the game restarts.
-			static std::once_flag s_warned;
-			std::call_once(s_warned, []() {
-				logger::warn("[ModelSwapEngine] RegisterLooseAsset: loose-file registration is SE-only; "
-							 "on this runtime newly generated meshes may need a game restart.");
-			});
 		}
 
 		RE::NiPointer<RE::NiNode>       modelNode;

@@ -35,7 +35,7 @@ namespace Krypton::Assets
 					return RE::BSVisit::BSVisitControl::kStop;
 				}
 				if (auto* geo = skyrim_cast<RE::BSGeometry*>(a_obj); geo) {
-					if (auto* eff = geo->GetGeometryRuntimeData().properties[RE::BSGeometry::States::kEffect].get();
+					if (auto* eff = geo->GetGeometryRuntimeData().shaderProperty.get();
 						eff && skyrim_cast<RE::BSEffectShaderProperty*>(eff) != nullptr) {
 						found = true;
 						return RE::BSVisit::BSVisitControl::kStop;

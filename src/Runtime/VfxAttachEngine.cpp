@@ -63,7 +63,7 @@ namespace Krypton::Runtime
 			if (!a_proto) {
 				return nullptr;
 			}
-			RE::NiAVObject* cloned = a_proto->Clone();
+			RE::NiAVObject* cloned = netimmerse_cast<RE::NiAVObject*>(a_proto->Clone());
 			if (!cloned) {
 				return nullptr;
 			}

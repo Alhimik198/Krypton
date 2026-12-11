@@ -338,7 +338,7 @@ namespace Krypton::Runtime
 				continue;
 			}
 			RE::BSSoundHandle h;
-			if (am->BuildSoundDataFromDescriptor(h, desc, 0x1A)) {
+			if (am->GetSoundHandle(h, desc, 0x1A)) {
 				h.SetVolume(d.volume);
 				h.SetObjectToFollow(root3D);
 				if (h.Play()) {
@@ -374,7 +374,7 @@ namespace Krypton::Runtime
 			return;
 		}
 		RE::BSSoundHandle h;
-		if (!am->BuildSoundDataFromDescriptor(h, desc, 0x1A)) {
+		if (!am->GetSoundHandle(h, desc, 0x1A)) {
 			return;
 		}
 		h.SetVolume(std::clamp(a_volume, 0.0f, 3.0f));

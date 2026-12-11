@@ -9,6 +9,7 @@
 #include <Windows.h>
 #include <d3d11.h>
 #include <dxgi.h>
+#undef GetObject  // <Windows.h> macro clashes with CommonLib methods
 
 #include <imgui.h>
 #include <imgui_impl_win32.h>

@@ -156,7 +156,7 @@ namespace Krypton::Preview
 		const auto scan = Runtime::ReferenceScanner::ScanTarget();
 		if (!scan.ref) {
 			if (!UI::OverlayRenderer::GetSingleton()->IsVisible()) {
-				RE::DebugNotification("[Krypton] No object under crosshair");
+				RE::SendHUDMessage::ShowHUDMessage("[Krypton] No object under crosshair");
 			} else {
 				std::scoped_lock lock(mutex_);
 				statusMessage_ = "No object under crosshair";
@@ -2043,7 +2043,7 @@ namespace Krypton::Preview
 			}
 			if (crossCell) {
 				CancelAndClose();
-				RE::DebugNotification(std::format("[Krypton] {}", msg).c_str());
+				RE::SendHUDMessage::ShowHUDMessage(std::format("[Krypton] {}", msg).c_str());
 				return;
 			}
 			if (const auto formID = FormUtils::ResolveFormSpec(key); formID != 0) {
@@ -2070,7 +2070,7 @@ namespace Krypton::Preview
 			}
 			if (crossCell) {
 				CancelAndClose();
-				RE::DebugNotification(std::format("[Krypton] {}", msg).c_str());
+				RE::SendHUDMessage::ShowHUDMessage(std::format("[Krypton] {}", msg).c_str());
 				return;
 			}
 			std::scoped_lock lock(mutex_);

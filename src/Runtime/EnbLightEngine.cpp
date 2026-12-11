@@ -244,7 +244,7 @@ namespace Krypton::Runtime
 			const float clampedScale = std::clamp(a_intensity, 0.0f, 50.0f);
 
 			RE::BSVisit::TraverseScenegraphGeometries(a_emitterNode, [&](RE::BSGeometry* a_geo) -> RE::BSVisit::BSVisitControl {
-				auto* effect = a_geo->GetGeometryRuntimeData().properties[RE::BSGeometry::States::kEffect].get();
+				auto* effect = a_geo->GetGeometryRuntimeData().shaderProperty.get();
 				auto* effProp = effect ? skyrim_cast<RE::BSEffectShaderProperty*>(effect) : nullptr;
 				if (!effProp || !effProp->material) {
 					return RE::BSVisit::BSVisitControl::kContinue;
@@ -666,12 +666,12 @@ namespace Krypton::Runtime
 		if (!pureProto_) {
 			return result;
 		}
-		RE::NiPointer<RE::NiAVObject> clonedTree{ pureProto_->Clone() };
+		RE::NiPointer<RE::NiAVObject> clonedTree{ netimmerse_cast<RE::NiAVObject*>(pureProto_->Clone()) };
 		if (!clonedTree) {
 			return result;
 		}
 		RE::BSVisit::TraverseScenegraphGeometries(clonedTree.get(), [&](RE::BSGeometry* a_geo) -> RE::BSVisit::BSVisitControl {
-			auto* alphaObj = a_geo->GetGeometryRuntimeData().properties[RE::BSGeometry::States::kProperty].get();
+			auto* alphaObj = a_geo->GetGeometryRuntimeData().alphaProperty.get();
 			auto* clonedAlpha = alphaObj ? skyrim_cast<RE::NiAlphaProperty*>(alphaObj) : nullptr;
 			if (!clonedAlpha) {
 				return RE::BSVisit::BSVisitControl::kContinue;
@@ -832,7 +832,7 @@ namespace Krypton::Runtime
 			}
 
 			if (!emitterNode) {
-				RE::NiAVObject* clonedRaw = proto->Clone();
+				RE::NiAVObject* clonedRaw = netimmerse_cast<RE::NiAVObject*>(proto->Clone());
 				emitterNode = clonedRaw ? clonedRaw->AsNode() : nullptr;
 				if (!emitterNode) {
 					continue;
@@ -1060,7 +1060,7 @@ namespace Krypton::Runtime
 
 		StopAudition();
 
-		RE::NiAVObject* clonedRaw = proto->Clone();
+		RE::NiAVObject* clonedRaw = netimmerse_cast<RE::NiAVObject*>(proto->Clone());
 		RE::NiNode*     audNode = clonedRaw ? clonedRaw->AsNode() : nullptr;
 		if (!audNode) {
 			return false;

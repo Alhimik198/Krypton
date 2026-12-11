@@ -51,7 +51,7 @@ namespace Krypton::Runtime
 				}
 
 				const auto* collidable = static_cast<const RE::hkpCollidable*>(root);
-				const auto  layer = static_cast<RE::COL_LAYER>(collidable->broadPhaseHandle.collisionFilterInfo & 0x7Fu);
+				const auto  layer = collidable->broadPhaseHandle.collisionFilterInfo.GetCollisionLayer();
 
 				switch (layer) {
 				case RE::COL_LAYER::kUnidentified:
@@ -68,8 +68,8 @@ namespace Krypton::Runtime
 				case RE::COL_LAYER::kDebrisSmall:
 				case RE::COL_LAYER::kDebrisLarge:
 				case RE::COL_LAYER::kTransparentSmallAnim:
-				case RE::COL_LAYER::kClutterLarge:
-				case RE::COL_LAYER::kItemPicker:
+				case static_cast<RE::COL_LAYER>(29):  // kClutterLarge (named kWard in this CommonLib)
+				case RE::COL_LAYER::kItemPick:
 				case RE::COL_LAYER::kDroppingPick:
 					break;
 				case RE::COL_LAYER::kBiped:
@@ -385,7 +385,7 @@ namespace Krypton::Runtime
 			return true;
 		}, true);
 
-		pickData.rayHitCollectorA8 = reinterpret_cast<RE::hkpClosestRayHitCollector*>(&collector);
+		pickData.closestRayHitCollector = reinterpret_cast<RE::hkpClosestRayHitCollector*>(&collector);
 		physicsWorld->PickObject(pickData);
 
 		std::vector<CrosshairRayCollector::HitResult> sorted = collector.GetHits();
@@ -503,7 +503,7 @@ namespace Krypton::Runtime
 			return ResolveRefFromAVObject(a_av, player3D) != nullptr;
 		}, false);
 
-		pickData.rayHitCollectorA8 = reinterpret_cast<RE::hkpClosestRayHitCollector*>(&collector);
+		pickData.closestRayHitCollector = reinterpret_cast<RE::hkpClosestRayHitCollector*>(&collector);
 		physicsWorld->PickObject(pickData);
 
 		const CrosshairRayCollector::HitResult* best = nullptr;

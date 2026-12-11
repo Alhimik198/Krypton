@@ -153,8 +153,14 @@ namespace Krypton::UI
 		LoadIniConfig();
 
 		REL::Relocation<std::uintptr_t> target{ RELOCATION_ID(67315, 68617) };
-		const auto                      offset = REL::Relocate(0x7B, 0x7B);
-		ProcessInputQueueHook::orig = SKSE::GetTrampoline().write_call<5>(target.address() + offset, ProcessInputQueueHook::thunk);
+		const auto                      site = target.address() + REL::Relocate(0x7B, 0x7B);
+		// Patch only an intact CALL rel32: another plugin may already have replaced it with a JMP.
+		if (*reinterpret_cast<const std::uint8_t*>(site) != 0xE8) {
+			logger::error("[HotkeyManager] ProcessInputQueue call site 0x{:X} is not a CALL (byte 0x{:02X}); hotkeys disabled.",
+				site, *reinterpret_cast<const std::uint8_t*>(site));
+			return;
+		}
+		ProcessInputQueueHook::orig = SKSE::GetTrampoline().write_call<5>(site, ProcessInputQueueHook::thunk);
 		installed_ = true;
 
 		logger::info("[HotkeyManager] Installed ProcessInputQueue hook (Toggle={} / 0x{:X})",
