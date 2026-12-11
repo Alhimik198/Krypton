@@ -335,31 +335,42 @@ namespace Krypton::MO2
 	{
 		std::error_code ec;
 		if (!std::filesystem::exists(a_iniPath, ec)) {
+			logger::warn("[ModIndex] ModOrganizer.ini not found: '{}'", FormUtils::PathToUtf8(a_iniPath));
 			return false;
 		}
 
-		const auto modDir = ReadIniKey(a_iniPath, "mod_directory");
-		if (!modDir || modDir->empty()) {
-			return false;
+		// Same rules as MO2 itself: base_directory defaults to the ini's folder, the other folders
+		// default to <base>\mods|profiles|overwrite and may use %BASE_DIR% or be relative to base.
+		// A stock portable instance writes none of these keys at all.
+		std::filesystem::path baseDir = a_iniPath.parent_path();
+		if (const auto base = ReadIniKey(a_iniPath, "base_directory"); base && !base->empty()) {
+			baseDir = Utf8ToPath(*base);
 		}
-		const auto resolved = Utf8ToPath(*modDir);
+		const auto resolveDir = [&](std::string_view a_key, std::string_view a_default) {
+			auto value = ReadIniKey(a_iniPath, a_key);
+			if (!value || value->empty()) {
+				return baseDir / Utf8ToPath(a_default);
+			}
+			std::string v = *value;
+			constexpr std::string_view kBaseToken = "%BASE_DIR%";
+			for (auto pos = v.find(kBaseToken); pos != std::string::npos; pos = v.find(kBaseToken)) {
+				v.replace(pos, kBaseToken.size(), FormUtils::PathToUtf8(baseDir));
+			}
+			auto path = Utf8ToPath(v);
+			return path.is_relative() ? baseDir / path : path;
+		};
+
+		const auto resolved = resolveDir("mod_directory", "mods");
 		if (!DirExists(resolved)) {
+			logger::warn("[ModIndex] '{}': mods folder '{}' does not exist.",
+				FormUtils::PathToUtf8(a_iniPath), FormUtils::PathToUtf8(resolved));
 			return false;
 		}
 
 		moIniPath_ = a_iniPath;
 		modsDir_ = resolved;
-
-		if (const auto profiles = ReadIniKey(a_iniPath, "profiles_directory"); profiles && !profiles->empty()) {
-			profilesRoot_ = Utf8ToPath(*profiles);
-		} else {
-			profilesRoot_ = modsDir_.parent_path() / "profiles";
-		}
-		if (const auto ow = ReadIniKey(a_iniPath, "overwrite_directory"); ow && !ow->empty()) {
-			overwriteDir_ = Utf8ToPath(*ow);
-		} else {
-			overwriteDir_ = modsDir_.parent_path() / "overwrite";
-		}
+		profilesRoot_ = resolveDir("profiles_directory", "profiles");
+		overwriteDir_ = resolveDir("overwrite_directory", "overwrite");
 		if (const auto game = ReadIniKey(a_iniPath, "gamePath"); game && !game->empty()) {
 			gameDir_ = Utf8ToPath(*game);
 		}
@@ -367,7 +378,8 @@ namespace Krypton::MO2
 			profileName_ = *sel;
 		}
 
-		logger::info("[ModIndex] Parsed '{}' (profile='{}').", FormUtils::PathToUtf8(a_iniPath), profileName_);
+		logger::info("[ModIndex] Parsed '{}' (profile='{}', mods='{}').", FormUtils::PathToUtf8(a_iniPath), profileName_,
+			FormUtils::PathToUtf8(modsDir_));
 		return true;
 	}
 

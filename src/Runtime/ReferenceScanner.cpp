@@ -411,45 +411,69 @@ namespace Krypton::Runtime
 			result.hits.push_back(std::move(pickHit));
 		}
 
-		// Ray-sphere fallback for loaded objects whose collision was disabled by Krypton (kNonCollidable),
-		// so the user can still click to inspect or re-enable their collision.
-		if (const auto colDisabled = TransformOverrideEngine::GetSingleton()->GetCollisionDisabledRefIDs(); !colDisabled.empty()) {
-			bool addedFallback = false;
-			for (const auto refID : colDisabled) {
+		// Ray-sphere fallback for loaded objects the Havok ray cannot hit: objects without any collision
+		// (decals, small clutter, many plants and FX meshes) and objects whose collision Krypton disabled
+		// (kNonCollidable), so the user can still click to inspect them.
+		{
+			const auto colDisabledList = TransformOverrideEngine::GetSingleton()->GetCollisionDisabledRefIDs();
+			const std::unordered_set<RE::FormID> colDisabled(colDisabledList.begin(), colDisabledList.end());
+			bool                                 addedFallback = false;
+
+			const auto tryAdd = [&](RE::TESObjectREFR* a_ref) {
+				if (!a_ref || a_ref->IsPlayerRef() || a_ref->IsDisabled() || a_ref->IsDeleted() || !a_ref->GetBaseObject()) {
+					return;
+				}
+				const auto refID = a_ref->GetFormID();
 				if (seenRefs.contains(refID)) {
-					continue;
+					return;
 				}
-				auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(refID);
-				if (!ref || ref->IsDisabled() || ref->IsDeleted() || !ref->GetBaseObject()) {
-					continue;
+				auto* node = a_ref->Get3D();
+				if (!node || node->GetAppCulled()) {
+					return;
 				}
-				auto* node = ref->Get3D();
-				if (!node) {
-					continue;
+				const float rawRadius = node->worldBound.radius;
+				if (rawRadius <= 0.5f || rawRadius > 2048.0f) {  // skip empty nodes and sky/water-sized planes
+					return;
 				}
 				RE::NiPoint3 center = node->worldBound.center;
 				if (center.SqrLength() < 1.0f) {
-					center = ref->GetPosition();
+					center = a_ref->GetPosition();
 				}
-				const float        radius = std::clamp(node->worldBound.radius, 18.0f, 320.0f);
+				const float        radius = std::max(rawRadius, 8.0f);
 				const RE::NiPoint3 oc = center - rayStart;
 				const float        proj = oc.Dot(result.rayDir);
-				if (proj <= 0.0f || proj >= a_maxDist) {
-					continue;
+				if (proj <= 0.0f || proj - radius >= a_maxDist) {
+					return;
 				}
 				const float distSq = oc.SqrLength() - proj * proj;
 				if (distSq > radius * radius) {
-					continue;
+					return;
 				}
-				const float hitDist = std::max(0.0f, proj - std::sqrt(radius * radius - distSq));
+				// Objects with live collision were already tested by the Havok ray: a miss there is a real miss.
+				if (!colDisabled.contains(refID)) {
+					const auto visit = RE::BSVisit::TraverseScenegraphCollision(node, [](RE::bhkNiCollisionObject*) {
+						return RE::BSVisit::BSVisitControl::kStop;
+					});
+					if (visit == RE::BSVisit::BSVisitControl::kStop) {
+						return;
+					}
+				}
+				const float   hitDist = std::max(0.0f, proj - std::sqrt(radius * radius - distSq));
 				ScreenPickHit pickHit;
-				pickHit.handle = ref->GetHandle();
+				pickHit.handle = a_ref->GetHandle();
 				pickHit.formID = refID;
 				pickHit.hitPos = rayStart + result.rayDir * hitDist;
 				pickHit.distance = hitDist;
 				result.hits.push_back(std::move(pickHit));
 				seenRefs.insert(refID);
 				addedFallback = true;
+			};
+
+			if (auto* tes = RE::TES::GetSingleton(); tes) {
+				tes->ForEachReference([&](RE::TESObjectREFR* a_ref) -> RE::BSContainer::ForEachResult {
+					tryAdd(a_ref);
+					return RE::BSContainer::ForEachResult::kContinue;
+				});
 			}
 			if (addedFallback) {
 				std::ranges::sort(result.hits, [](const ScreenPickHit& a, const ScreenPickHit& b) {
