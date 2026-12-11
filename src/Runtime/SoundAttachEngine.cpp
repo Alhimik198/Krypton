@@ -589,6 +589,11 @@ namespace Krypton::Runtime
 		return store_.SavedCount();
 	}
 
+	namespace
+	{
+		HeldRules g_heldRules;
+	}
+
 	bool SoundAttachEngine::LoadConfig()
 	{
 		const auto      path = GetConfigFilePath();
@@ -604,11 +609,14 @@ namespace Krypton::Runtime
 			nlohmann::json j;
 			ifs >> j;
 			if (!j.is_object() || !j.contains("sounds") || !j["sounds"].is_array()) {
+				ifs.close();
+				QuarantineBrokenConfig(path, "unexpected layout");
 				return false;
 			}
 			std::unordered_map<std::string, SoundRule> newRef, newBase, newModel;
 			std::size_t                                loaded = 0;
 
+			g_heldRules.Clear();
 			for (const auto& item : j["sounds"]) {
 				if (!item.is_object()) {
 					continue;
@@ -628,6 +636,7 @@ namespace Krypton::Runtime
 				if (rec.scope != EffectScope::ModelPath) {
 					rec.formID = FormUtils::ResolveFormSpec(rec.key);
 					if (rec.formID == 0) {
+						g_heldRules.Add(item.dump());
 						continue;
 					}
 				}
@@ -668,9 +677,14 @@ namespace Krypton::Runtime
 				RecomputeFastPathLocked();
 			}
 			logger::info("[SoundAttachEngine] Loaded '{}': {} sound rule(s).", FormUtils::PathToUtf8(path), loaded);
+			if (const auto held = g_heldRules.Count(); held > 0) {
+				logger::warn("[SoundAttachEngine] {} rule(s) kept on hold: their plugin is not loaded. They stay in the file and apply again once it is.", held);
+			}
 			return true;
 		} catch (const std::exception& e) {
 			logger::error("[SoundAttachEngine] Parse error in '{}': {}", FormUtils::PathToUtf8(path), e.what());
+			ifs.close();
+			QuarantineBrokenConfig(path, e.what());
 			return false;
 		}
 	}
@@ -693,6 +707,13 @@ namespace Krypton::Runtime
 				item["entries"].push_back(SerializeSoundAttachmentJson(s));
 			}
 			root["sounds"].push_back(std::move(item));
+		}
+
+		for (const auto& held : g_heldRules.Snapshot()) {
+			try {
+				root["sounds"].push_back(nlohmann::json::parse(held));
+			} catch (...) {
+			}
 		}
 
 		return WriteTextAtomicWithBackup(

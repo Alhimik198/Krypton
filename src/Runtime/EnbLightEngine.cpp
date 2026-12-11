@@ -1259,6 +1259,11 @@ namespace Krypton::Runtime
 		return store_.SavedCount();
 	}
 
+	namespace
+	{
+		HeldRules g_heldRules;
+	}
+
 	bool EnbLightEngine::LoadConfig()
 	{
 		const auto      path = GetConfigFilePath();
@@ -1278,6 +1283,8 @@ namespace Krypton::Runtime
 			ifs >> j;
 			if (!j.is_object() || !j.contains("lights") || !j["lights"].is_array()) {
 				logger::warn("[EnbLightEngine] Unexpected JSON layout in '{}'.", FormUtils::PathToUtf8(path));
+				ifs.close();
+				QuarantineBrokenConfig(path, "unexpected layout");
 				return false;
 			}
 
@@ -1287,6 +1294,7 @@ namespace Krypton::Runtime
 			std::size_t                                     loaded = 0;
 			std::size_t                                     skipped = 0;
 
+			g_heldRules.Clear();
 			for (const auto& item : j["lights"]) {
 				if (!item.is_object()) {
 					++skipped;
@@ -1308,6 +1316,7 @@ namespace Krypton::Runtime
 				if (rec.scope != LightScope::ModelPath) {
 					rec.formID = FormUtils::ResolveFormSpec(rec.key);
 					if (rec.formID == 0) {
+						g_heldRules.Add(item.dump());
 						logger::warn("[EnbLightEngine] Skipping light rule '{}' (form not loaded).", rec.key);
 						++skipped;
 						continue;
@@ -1354,9 +1363,14 @@ namespace Krypton::Runtime
 			}
 			logger::info("[EnbLightEngine] Loaded '{}': {} active light rule(s), {} skipped.",
 				FormUtils::PathToUtf8(path), loaded, skipped);
+			if (const auto held = g_heldRules.Count(); held > 0) {
+				logger::warn("[EnbLightEngine] {} rule(s) kept on hold: their plugin is not loaded. They stay in the file and apply again once it is.", held);
+			}
 			return true;
 		} catch (const std::exception& e) {
 			logger::error("[EnbLightEngine] JSON parse error in '{}': {}", FormUtils::PathToUtf8(path), e.what());
+			ifs.close();
+			QuarantineBrokenConfig(path, e.what());
 			return false;
 		}
 	}
@@ -1379,6 +1393,13 @@ namespace Krypton::Runtime
 				item["emitters"].push_back(SerializeEmitterJson(em));
 			}
 			root["lights"].push_back(std::move(item));
+		}
+
+		for (const auto& held : g_heldRules.Snapshot()) {
+			try {
+				root["lights"].push_back(nlohmann::json::parse(held));
+			} catch (...) {
+			}
 		}
 
 		return WriteTextAtomicWithBackup(

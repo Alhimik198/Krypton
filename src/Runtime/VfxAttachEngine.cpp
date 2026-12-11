@@ -822,6 +822,11 @@ namespace Krypton::Runtime
 		return store_.SavedCount();
 	}
 
+	namespace
+	{
+		HeldRules g_heldRules;
+	}
+
 	bool VfxAttachEngine::LoadConfig()
 	{
 		const auto      path = GetConfigFilePath();
@@ -837,11 +842,14 @@ namespace Krypton::Runtime
 			nlohmann::json j;
 			ifs >> j;
 			if (!j.is_object() || !j.contains("vfx") || !j["vfx"].is_array()) {
+				ifs.close();
+				QuarantineBrokenConfig(path, "unexpected layout");
 				return false;
 			}
 			std::unordered_map<std::string, VfxRule> newRef, newBase, newModel;
 			std::size_t                              loaded = 0;
 
+			g_heldRules.Clear();
 			for (const auto& item : j["vfx"]) {
 				if (!item.is_object()) {
 					continue;
@@ -861,6 +869,7 @@ namespace Krypton::Runtime
 				if (rec.scope != EffectScope::ModelPath) {
 					rec.formID = FormUtils::ResolveFormSpec(rec.key);
 					if (rec.formID == 0) {
+						g_heldRules.Add(item.dump());
 						continue;
 					}
 				}
@@ -894,9 +903,14 @@ namespace Krypton::Runtime
 				RecomputeFastPathLocked();
 			}
 			logger::info("[VfxAttachEngine] Loaded '{}': {} VFX rule(s).", FormUtils::PathToUtf8(path), loaded);
+			if (const auto held = g_heldRules.Count(); held > 0) {
+				logger::warn("[VfxAttachEngine] {} rule(s) kept on hold: their plugin is not loaded. They stay in the file and apply again once it is.", held);
+			}
 			return true;
 		} catch (const std::exception& e) {
 			logger::error("[VfxAttachEngine] Parse error in '{}': {}", FormUtils::PathToUtf8(path), e.what());
+			ifs.close();
+			QuarantineBrokenConfig(path, e.what());
 			return false;
 		}
 	}
@@ -919,6 +933,13 @@ namespace Krypton::Runtime
 				item["attachments"].push_back(SerializeAttachmentJson(att));
 			}
 			root["vfx"].push_back(std::move(item));
+		}
+
+		for (const auto& held : g_heldRules.Snapshot()) {
+			try {
+				root["vfx"].push_back(nlohmann::json::parse(held));
+			} catch (...) {
+			}
 		}
 
 		return WriteTextAtomicWithBackup(

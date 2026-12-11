@@ -581,6 +581,11 @@ namespace Krypton::Runtime
 		return store_.SavedCount();
 	}
 
+	namespace
+	{
+		HeldRules g_heldRules;
+	}
+
 	bool EffectShaderEngine::LoadConfig()
 	{
 		const auto      path = GetConfigFilePath();
@@ -596,11 +601,14 @@ namespace Krypton::Runtime
 			nlohmann::json j;
 			ifs >> j;
 			if (!j.is_object() || !j.contains("shaders") || !j["shaders"].is_array()) {
+				ifs.close();
+				QuarantineBrokenConfig(path, "unexpected layout");
 				return false;
 			}
 			std::unordered_map<std::string, EffectShaderRule> newRef, newBase, newModel;
 			std::size_t                                       loaded = 0;
 
+			g_heldRules.Clear();
 			for (const auto& item : j["shaders"]) {
 				if (!item.is_object()) {
 					continue;
@@ -620,6 +628,7 @@ namespace Krypton::Runtime
 				if (rec.scope != EffectScope::ModelPath) {
 					rec.formID = FormUtils::ResolveFormSpec(rec.key);
 					if (rec.formID == 0) {
+						g_heldRules.Add(item.dump());
 						continue;
 					}
 				}
@@ -652,9 +661,14 @@ namespace Krypton::Runtime
 				RecomputeFastPathLocked();
 			}
 			logger::info("[EffectShaderEngine] Loaded '{}': {} EffectShader rule(s).", FormUtils::PathToUtf8(path), loaded);
+			if (const auto held = g_heldRules.Count(); held > 0) {
+				logger::warn("[EffectShaderEngine] {} rule(s) kept on hold: their plugin is not loaded. They stay in the file and apply again once it is.", held);
+			}
 			return true;
 		} catch (const std::exception& e) {
 			logger::error("[EffectShaderEngine] Parse error in '{}': {}", FormUtils::PathToUtf8(path), e.what());
+			ifs.close();
+			QuarantineBrokenConfig(path, e.what());
 			return false;
 		}
 	}
@@ -677,6 +691,13 @@ namespace Krypton::Runtime
 				item["entries"].push_back(SerializeShaderEntryJson(s));
 			}
 			root["shaders"].push_back(std::move(item));
+		}
+
+		for (const auto& held : g_heldRules.Snapshot()) {
+			try {
+				root["shaders"].push_back(nlohmann::json::parse(held));
+			} catch (...) {
+			}
 		}
 
 		return WriteTextAtomicWithBackup(

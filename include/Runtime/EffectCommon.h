@@ -81,4 +81,40 @@ namespace Krypton::Runtime
 		std::string_view             a_backupPrefix,
 		std::string_view             a_content,
 		std::string&                 a_outError);
+
+	// Rules whose form cannot be resolved this session (plugin disabled, renamed or removed).
+	// They are kept verbatim and written back on every save, so a temporarily missing plugin
+	// never costs the user their edits. Items are stored as serialized JSON objects.
+	class HeldRules
+	{
+	public:
+		void Clear()
+		{
+			std::scoped_lock lk(m_);
+			items_.clear();
+		}
+		void Add(std::string a_json)
+		{
+			std::scoped_lock lk(m_);
+			items_.push_back(std::move(a_json));
+		}
+		std::vector<std::string> Snapshot() const
+		{
+			std::scoped_lock lk(m_);
+			return items_;
+		}
+		std::size_t Count() const
+		{
+			std::scoped_lock lk(m_);
+			return items_.size();
+		}
+
+	private:
+		mutable std::mutex       m_;
+		std::vector<std::string> items_;
+	};
+
+	// Moves an unreadable config aside (<name>.broken-<timestamp><ext>) so the next save cannot
+	// overwrite the user's only copy with an empty rule set. Returns the new path (empty on failure).
+	std::filesystem::path QuarantineBrokenConfig(const std::filesystem::path& a_path, std::string_view a_reason);
 }

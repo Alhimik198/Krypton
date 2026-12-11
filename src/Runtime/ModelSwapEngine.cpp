@@ -622,8 +622,28 @@ namespace Krypton::Runtime
 		return GetKryptonBackupDir();
 	}
 
+	namespace
+	{
+		// Patch lines whose form or source mesh is missing this session (plugin or mod disabled).
+		// They are written back unchanged, so a temporarily missing mod never costs the user an edit.
+		std::mutex               g_heldMeshMutex;
+		std::vector<std::string> g_heldRefLines;
+		std::vector<std::string> g_heldFormLines;
+
+		void HoldMeshLine(bool a_byReference, std::string a_line)
+		{
+			std::scoped_lock lk(g_heldMeshMutex);
+			(a_byReference ? g_heldRefLines : g_heldFormLines).push_back(std::move(a_line));
+		}
+	}
+
 	void ModelSwapEngine::LoadPatchFile()
 	{
+		{
+			std::scoped_lock lk(g_heldMeshMutex);
+			g_heldRefLines.clear();
+			g_heldFormLines.clear();
+		}
 		{
 			std::unique_lock lock(mutex_);
 			persistentByRef_.clear();
@@ -669,7 +689,8 @@ namespace Krypton::Runtime
 			rec.spec = FormUtils::Trim(std::string_view(trimmed).substr(0, eq));
 			rec.formID = FormUtils::ResolveFormSpec(rec.spec);
 			if (rec.formID == 0) {
-				logger::warn("[ModelSwapEngine] Patch entry skipped, form not found: '{}'", rec.spec);
+				logger::warn("[ModelSwapEngine] Patch entry kept on hold, form not found (plugin not loaded?): '{}'", rec.spec);
+				HoldMeshLine(byReference, std::string{ trimmed });
 				++failed;
 				continue;
 			}
@@ -759,8 +780,9 @@ namespace Krypton::Runtime
 				std::string error;
 				const bool  hasSrc = variant.isFromBsa ? !variant.bsaLocation.archivePath.empty() : !variant.realPath.empty();
 				if (!hasSrc || !Assets::MeshVariantResolver::GetSingleton()->Materialize(variant, false, error)) {
-					logger::warn("[ModelSwapEngine] Patch entry '{}' cannot be re-materialized from '{}' ({}); skipped.",
+					logger::warn("[ModelSwapEngine] Patch entry '{}' cannot be re-materialized from '{}' ({}); kept on hold.",
 						rec.spec, rec.sourceMod, error.empty() ? "source not found" : error);
+					HoldMeshLine(byReference, std::string{ trimmed });
 					++failed;
 					continue;
 				}
@@ -815,13 +837,36 @@ namespace Krypton::Runtime
 			return src;
 		};
 
+		std::vector<std::string> heldRef;
+		std::vector<std::string> heldForm;
+		{
+			std::scoped_lock lk(g_heldMeshMutex);
+			heldRef = g_heldRefLines;
+			heldForm = g_heldFormLines;
+		}
+		// A held line loses to a live override of the same form (the user re-did the swap meanwhile).
+		const auto dropSuperseded = [](std::vector<std::string>& a_held, const std::vector<MeshOverrideRecord>& a_live) {
+			std::erase_if(a_held, [&](const std::string& a_line) {
+				const auto spec = FormUtils::ToLower(FormUtils::Trim(std::string_view(a_line).substr(0, a_line.find('='))));
+				return std::ranges::any_of(a_live, [&](const MeshOverrideRecord& r) { return FormUtils::ToLower(r.spec) == spec; });
+			});
+		};
+		dropSuperseded(heldRef, byRef);
+		dropSuperseded(heldForm, byBase);
+
 		out << "\n[References]\n";
 		for (const auto& rec : byRef) {
 			out << rec.spec << " = " << rec.originalModel << " | " << sanitizePipeSource(rec.sourceMod) << " | " << rec.targetModel << "\n";
 		}
+		for (const auto& held : heldRef) {
+			out << held << "\n";
+		}
 		out << "\n[Forms]\n";
 		for (const auto& rec : byBase) {
 			out << rec.spec << " = " << rec.originalModel << " | " << sanitizePipeSource(rec.sourceMod) << " | " << rec.targetModel << "\n";
+		}
+		for (const auto& held : heldForm) {
+			out << held << "\n";
 		}
 
 		if (!WriteTextAtomicWithBackup(path, GetBackupDir(), "Krypton_Meshes", out.str(), a_outMessage)) {

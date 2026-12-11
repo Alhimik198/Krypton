@@ -528,4 +528,28 @@ namespace Krypton::Runtime
 		}
 		return true;
 	}
+
+	std::filesystem::path QuarantineBrokenConfig(const std::filesystem::path& a_path, std::string_view a_reason)
+	{
+		std::error_code ec;
+		if (!std::filesystem::exists(a_path, ec)) {
+			return {};
+		}
+		auto target = a_path;
+		target.replace_filename(std::format("{}.broken-{}{}",
+			FormUtils::PathToUtf8(a_path.stem()),
+			FormUtils::FormatFilenameTimestampNow(),
+			FormUtils::PathToUtf8(a_path.extension())));
+		std::filesystem::rename(a_path, target, ec);
+		if (ec) {
+			logger::error("[Config] '{}' is unreadable ({}) and could not be moved aside: {}. "
+						  "Saving a rule of this kind will overwrite it (a backup is still taken).",
+				FormUtils::PathToUtf8(a_path), a_reason, ec.message());
+			return {};
+		}
+		logger::error("[Config] '{}' is unreadable ({}); moved to '{}' so it is not overwritten. "
+					  "Fix it and rename it back, or restore a backup.",
+			FormUtils::PathToUtf8(a_path), a_reason, FormUtils::PathToUtf8(target.filename()));
+		return target;
+	}
 }
