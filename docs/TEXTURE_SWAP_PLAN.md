@@ -21,6 +21,15 @@
 
 Ниша «правило в JSON → подмена текстуры конкретной части объекта» свободна.
 
+## Где это писать (после декомпозиции 2026-12-11)
+
+- Правила: `MaterialRule` уже хранится в `Runtime::ScopedRuleStore` (`include/Runtime/ScopedRuleStore.h`) —
+  новые поля текстур просто расширяют `SubMeshOverride`, поиск по областям и превью менять не надо.
+- Жизненный цикл примерка / сохранение / отмена: `PreviewSession::MaterialAxis` в `src/Preview/PreviewEffects.cpp`
+  (общие шаблоны). Если текстуры станут отдельной вкладкой с отдельным JSON — новая `*Axis` + новый движок на `ScopedRuleStore`.
+- UI: `src/UI/Effects/MaterialTab.cpp` (+ общие виджеты `include/UI/EffectsCommon.h`), браузер — `src/UI/AssetBrowser.cpp`.
+- Перевод: после добавления строк — `python tools/i18n_check.py`.
+
 ## Архитектура
 
 ### 1. Данные
