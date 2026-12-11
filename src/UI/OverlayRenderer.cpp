@@ -253,6 +253,10 @@ namespace Krypton::UI
 		if (imguiInitialized_) {
 			return true;
 		}
+		constexpr int kMaxImGuiInitFailures = 5;
+		if (imguiInitFailures_ >= kMaxImGuiInitFailures) {
+			return false;
+		}
 
 		auto* data = RE::BSGraphics::Renderer::GetRendererDataSingleton();
 		if (!data) {
@@ -263,7 +267,7 @@ namespace Krypton::UI
 		context_ = reinterpret_cast<ID3D11DeviceContext*>(data->context);
 		hwnd_ = reinterpret_cast<HWND>(data->renderWindows[0].hWnd);
 
-		if (!device_ || !context_ || !hwnd_) {
+		if (!device_ || !context_ || !hwnd_ || !::IsWindow(hwnd_)) {
 			logger::error("[OverlayRenderer] RendererData incomplete (device={}, context={}, hwnd={}).",
 				device_ != nullptr, context_ != nullptr, hwnd_ != nullptr);
 			return false;
@@ -313,8 +317,18 @@ namespace Krypton::UI
 
 		Theme::ApplyKryptonStyle(ImGui::GetStyle());
 
-		if (!ImGui_ImplWin32_Init(hwnd_) || !ImGui_ImplDX11_Init(device_, context_)) {
-			logger::error("[OverlayRenderer] ImGui backend initialisation failed.");
+		const bool win32Ok = ImGui_ImplWin32_Init(hwnd_);
+		if (!win32Ok || !ImGui_ImplDX11_Init(device_, context_)) {
+			// Tear the half-built context down; otherwise every frame would leak a new ImGuiContext.
+			if (win32Ok) {
+				ImGui_ImplWin32_Shutdown();
+			}
+			ImGui::DestroyContext(imguiContext_);
+			imguiContext_ = nullptr;
+			++imguiInitFailures_;
+			logger::error("[OverlayRenderer] ImGui backend initialisation failed (attempt {}/{}).{}",
+				imguiInitFailures_, kMaxImGuiInitFailures,
+				imguiInitFailures_ >= kMaxImGuiInitFailures ? " Giving up: the overlay stays off this session." : "");
 			return false;
 		}
 

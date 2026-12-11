@@ -65,6 +65,7 @@ namespace Krypton::UI
 		bool          hookInstalled_{ false };
 		bool          imguiInitialized_{ false };
 		ImGuiContext* imguiContext_{ nullptr };
+		int           imguiInitFailures_{ 0 };  // backend init failures; gives up after kMaxImGuiInitFailures
 
 		std::atomic<bool>          visible_{ false };
 		std::atomic<bool>          diagRequested_{ false };
