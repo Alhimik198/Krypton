@@ -30,7 +30,8 @@ namespace Krypton::Assets
 				}
 				const auto* rtti = a_obj->GetRTTI();
 				const bool  isBillboard = rtti && rtti->GetName() && std::string_view(rtti->GetName()) == "NiBillboardNode";
-				if (skyrim_cast<RE::NiParticleSystem*>(a_obj) != nullptr || isBillboard) {
+				// AsParticlesGeom is a virtual: no Address Library ID needed (RTTI_NiParticleSystem is absent on 1.6.1170).
+				if (a_obj->AsParticlesGeom() != nullptr || isBillboard) {
 					found = true;
 					return RE::BSVisit::BSVisitControl::kStop;
 				}
