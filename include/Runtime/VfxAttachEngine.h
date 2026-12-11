@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Runtime/ScopedRuleStore.h"
+
 #include "Runtime/EffectCommon.h"
 
 namespace Krypton::Runtime
@@ -88,10 +90,7 @@ namespace Krypton::Runtime
 		// NIFs that failed to load: retried only after this many seconds, so a broken path
 		// does not redo disk lookups / BSA extraction on every Load3D of a matching ref.
 		std::unordered_map<std::string, std::chrono::steady_clock::time_point> protoFailedAt_;
-		std::unordered_map<RE::FormID, VfxRule>                previewByRef_;
-		std::unordered_map<std::string, VfxRule>               byRefKey_;
-		std::unordered_map<std::string, VfxRule>               byBaseKey_;
-		std::unordered_map<std::string, VfxRule>               byModelKey_;
+		ScopedRuleStore<VfxRule>                       store_;  // previews + saved rules by scope
 		std::unordered_set<RE::FormID>                         trackedCondRefs_;
 		RE::FormID                                             auditionRefID_{ 0 };
 		std::string                                            auditionNifPath_;

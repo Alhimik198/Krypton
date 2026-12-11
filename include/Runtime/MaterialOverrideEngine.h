@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Runtime/ScopedRuleStore.h"
+
 #include "Runtime/EffectCommon.h"
 
 namespace Krypton::Runtime
@@ -148,9 +150,6 @@ namespace Krypton::Runtime
 		mutable std::shared_mutex                                mutex_;
 		std::atomic<bool>                                        hasAny_{ false };
 		std::unordered_map<RE::FormID, CapturedRefOriginals>     originalsByRef_;
-		std::unordered_map<RE::FormID, MaterialRule>             previewByRef_;
-		std::unordered_map<std::string, MaterialRule>            byRefKey_;
-		std::unordered_map<std::string, MaterialRule>            byBaseKey_;
-		std::unordered_map<std::string, MaterialRule>            byModelKey_;
+		ScopedRuleStore<MaterialRule>                       store_;  // previews + saved rules by scope
 	};
 }

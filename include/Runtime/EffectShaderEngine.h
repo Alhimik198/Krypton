@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Runtime/ScopedRuleStore.h"
+
 #include "Runtime/EffectCommon.h"
 
 namespace Krypton::Runtime
@@ -107,10 +109,7 @@ namespace Krypton::Runtime
 		std::atomic<bool>                                           catalogBuilt_{ false };
 		std::vector<ShaderCatalogEntry>                             catalog_;
 		std::unordered_map<RE::FormID, std::vector<RE::FormID>>     appliedByRef_;
-		std::unordered_map<RE::FormID, EffectShaderRule>            previewByRef_;
-		std::unordered_map<std::string, EffectShaderRule>           byRefKey_;
-		std::unordered_map<std::string, EffectShaderRule>           byBaseKey_;
-		std::unordered_map<std::string, EffectShaderRule>           byModelKey_;
+		ScopedRuleStore<EffectShaderRule>                       store_;  // previews + saved rules by scope
 		std::unordered_set<RE::FormID>                              trackedCondRefs_;
 		RE::FormID                                                  auditionRefID_{ 0 };
 		std::atomic<RE::FormID>                                     auditionShaderID_{ 0 };

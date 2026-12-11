@@ -257,40 +257,13 @@ namespace Krypton::Runtime
 	void MaterialOverrideEngine::RecomputeFastPathLocked()
 	{
 		hasAny_.store(
-			!previewByRef_.empty() || !byRefKey_.empty() || !byBaseKey_.empty() || !byModelKey_.empty(),
+			!store_.Empty(),
 			std::memory_order_relaxed);
 	}
 
 	std::optional<MaterialRule> MaterialOverrideEngine::ResolveEffectiveLocked(const RE::TESObjectREFR* a_ref) const
 	{
-		if (!a_ref) {
-			return std::nullopt;
-		}
-		if (const auto it = previewByRef_.find(a_ref->GetFormID()); it != previewByRef_.end()) {
-			return it->second;
-		}
-		const auto refSpec = NormalizeSpecKey(FormUtils::FormatBosFormSpec(a_ref));
-		if (!refSpec.empty()) {
-			if (const auto it = byRefKey_.find(refSpec); it != byRefKey_.end()) {
-				return it->second;
-			}
-		}
-		const auto* base = a_ref->GetBaseObject();
-		if (base) {
-			const auto baseSpec = NormalizeSpecKey(FormUtils::FormatBosFormSpec(base));
-			if (!baseSpec.empty()) {
-				if (const auto it = byBaseKey_.find(baseSpec); it != byBaseKey_.end()) {
-					return it->second;
-				}
-			}
-			const auto modelKey = NormalizeModelKey(FormUtils::GetModelPath(base));
-			if (!modelKey.empty()) {
-				if (const auto it = byModelKey_.find(modelKey); it != byModelKey_.end()) {
-					return it->second;
-				}
-			}
-		}
-		return std::nullopt;
+		return store_.Resolve(a_ref);
 	}
 
 	void MaterialOverrideEngine::FlashSubMesh(RE::FormID a_refID, std::uint32_t a_index)
@@ -686,31 +659,28 @@ namespace Krypton::Runtime
 			return;
 		}
 		std::unique_lock lock(mutex_);
-		previewByRef_[a_refID] = a_rule;
+		store_.preview[a_refID] = a_rule;
 		RecomputeFastPathLocked();
 	}
 
 	void MaterialOverrideEngine::ClearPreviewRule(RE::FormID a_refID)
 	{
 		std::unique_lock lock(mutex_);
-		previewByRef_.erase(a_refID);
+		store_.preview.erase(a_refID);
 		RecomputeFastPathLocked();
 	}
 
 	void MaterialOverrideEngine::ClearAllPreviews()
 	{
 		std::unique_lock lock(mutex_);
-		previewByRef_.clear();
+		store_.preview.clear();
 		RecomputeFastPathLocked();
 	}
 
 	std::optional<MaterialRule> MaterialOverrideEngine::GetPreviewRule(RE::FormID a_refID) const
 	{
 		std::shared_lock lock(mutex_);
-		if (const auto it = previewByRef_.find(a_refID); it != previewByRef_.end()) {
-			return it->second;
-		}
-		return std::nullopt;
+		return store_.FindPreview(a_refID);
 	}
 
 	bool MaterialOverrideEngine::SaveRecord(const MaterialRule& a_rule, std::string& a_outMessage)
@@ -730,11 +700,7 @@ namespace Krypton::Runtime
 
 		{
 			std::unique_lock lock(mutex_);
-			switch (norm.scope) {
-			case EffectScope::Reference: byRefKey_[norm.key] = norm; break;
-			case EffectScope::BaseForm: byBaseKey_[norm.key] = norm; break;
-			case EffectScope::ModelPath: byModelKey_[norm.key] = norm; break;
-			}
+			store_.PutSaved(norm);
 			RecomputeFastPathLocked();
 		}
 		if (!SaveConfig(a_outMessage)) {
@@ -752,11 +718,7 @@ namespace Krypton::Runtime
 		bool              removed = false;
 		{
 			std::unique_lock lock(mutex_);
-			switch (a_scope) {
-			case EffectScope::Reference: removed = byRefKey_.erase(normKey) > 0; break;
-			case EffectScope::BaseForm: removed = byBaseKey_.erase(normKey) > 0; break;
-			case EffectScope::ModelPath: removed = byModelKey_.erase(normKey) > 0; break;
-			}
+			removed = store_.EraseSaved(a_scope, normKey);
 			RecomputeFastPathLocked();
 		}
 		if (!removed) {
@@ -778,42 +740,20 @@ namespace Krypton::Runtime
 
 	std::optional<MaterialRule> MaterialOverrideEngine::FindPersistentRecord(EffectScope a_scope, std::string_view a_key) const
 	{
-		const std::string normKey = a_scope == EffectScope::ModelPath ? NormalizeModelKey(a_key) : NormalizeSpecKey(a_key);
-		std::shared_lock  lock(mutex_);
-		switch (a_scope) {
-		case EffectScope::Reference:
-			if (const auto it = byRefKey_.find(normKey); it != byRefKey_.end()) return it->second;
-			break;
-		case EffectScope::BaseForm:
-			if (const auto it = byBaseKey_.find(normKey); it != byBaseKey_.end()) return it->second;
-			break;
-		case EffectScope::ModelPath:
-			if (const auto it = byModelKey_.find(normKey); it != byModelKey_.end()) return it->second;
-			break;
-		}
-		return std::nullopt;
+		std::shared_lock lock(mutex_);
+		return store_.FindSaved(a_scope, a_key);
 	}
 
 	std::vector<MaterialRule> MaterialOverrideEngine::GetAllRecords() const
 	{
-		std::vector<MaterialRule> out;
-		{
-			std::shared_lock lock(mutex_);
-			out.reserve(byRefKey_.size() + byBaseKey_.size() + byModelKey_.size());
-			for (const auto& [k, r] : byRefKey_) out.push_back(r);
-			for (const auto& [k, r] : byBaseKey_) out.push_back(r);
-			for (const auto& [k, r] : byModelKey_) out.push_back(r);
-		}
-		std::ranges::sort(out, [](const MaterialRule& a, const MaterialRule& b) {
-			return a.scope != b.scope ? static_cast<int>(a.scope) < static_cast<int>(b.scope) : a.key < b.key;
-		});
-		return out;
+		std::shared_lock lock(mutex_);
+		return store_.AllSaved();
 	}
 
 	std::size_t MaterialOverrideEngine::GetPersistentCount() const
 	{
 		std::shared_lock lock(mutex_);
-		return byRefKey_.size() + byBaseKey_.size() + byModelKey_.size();
+		return store_.SavedCount();
 	}
 
 	bool MaterialOverrideEngine::LoadConfig()
@@ -880,9 +820,7 @@ namespace Krypton::Runtime
 
 			{
 				std::unique_lock lock(mutex_);
-				byRefKey_ = std::move(newRef);
-				byBaseKey_ = std::move(newBase);
-				byModelKey_ = std::move(newModel);
+				store_.ReplaceSaved(std::move(newRef), std::move(newBase), std::move(newModel));
 				RecomputeFastPathLocked();
 			}
 			logger::info("[MaterialOverrideEngine] Loaded '{}': {} material rule(s).", FormUtils::PathToUtf8(path), loaded);

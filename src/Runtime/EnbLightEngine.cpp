@@ -690,7 +690,7 @@ namespace Krypton::Runtime
 	void EnbLightEngine::RecomputeFastPathLocked()
 	{
 		hasAnyLight_.store(
-			!previewByRef_.empty() || !byRefKey_.empty() || !byBaseKey_.empty() || !byModelKey_.empty(),
+			!store_.Empty(),
 			std::memory_order_relaxed);
 
 		bool anyAnim = false;
@@ -708,15 +708,15 @@ namespace Krypton::Runtime
 				}
 			}
 		};
-		scanMap(previewByRef_);
+		scanMap(store_.preview);
 		if (!anyAnim || !anyCond) {
-			scanMap(byRefKey_);
+			scanMap(store_.byRef);
 		}
 		if (!anyAnim || !anyCond) {
-			scanMap(byBaseKey_);
+			scanMap(store_.byBase);
 		}
 		if (!anyAnim || !anyCond) {
-			scanMap(byModelKey_);
+			scanMap(store_.byModel);
 		}
 
 		hasAnimated_.store(anyAnim, std::memory_order_relaxed);
@@ -725,38 +725,7 @@ namespace Krypton::Runtime
 
 	std::optional<EnbLightRecord> EnbLightEngine::ResolveEffectiveLocked(const RE::TESObjectREFR* a_ref) const
 	{
-		if (!a_ref) {
-			return std::nullopt;
-		}
-
-		if (const auto it = previewByRef_.find(a_ref->GetFormID()); it != previewByRef_.end()) {
-			return it->second;
-		}
-
-		const auto refSpec = NormalizeSpecKey(FormUtils::FormatBosFormSpec(a_ref));
-		if (!refSpec.empty()) {
-			if (const auto it = byRefKey_.find(refSpec); it != byRefKey_.end()) {
-				return it->second;
-			}
-		}
-
-		const auto* base = a_ref->GetBaseObject();
-		if (base) {
-			const auto baseSpec = NormalizeSpecKey(FormUtils::FormatBosFormSpec(base));
-			if (!baseSpec.empty()) {
-				if (const auto it = byBaseKey_.find(baseSpec); it != byBaseKey_.end()) {
-					return it->second;
-				}
-			}
-			const auto modelKey = NormalizeModelKey(FormUtils::GetModelPath(base));
-			if (!modelKey.empty()) {
-				if (const auto it = byModelKey_.find(modelKey); it != byModelKey_.end()) {
-					return it->second;
-				}
-			}
-		}
-
-		return std::nullopt;
+		return store_.Resolve(a_ref);
 	}
 
 	bool EnbLightEngine::ShouldAttachToRef(const RE::TESObjectREFR* a_ref) const
@@ -1183,31 +1152,28 @@ namespace Krypton::Runtime
 			return;
 		}
 		std::unique_lock lock(mutex_);
-		previewByRef_[a_refID] = a_record;
+		store_.preview[a_refID] = a_record;
 		RecomputeFastPathLocked();
 	}
 
 	void EnbLightEngine::ClearPreviewLight(RE::FormID a_refID)
 	{
 		std::unique_lock lock(mutex_);
-		previewByRef_.erase(a_refID);
+		store_.preview.erase(a_refID);
 		RecomputeFastPathLocked();
 	}
 
 	void EnbLightEngine::ClearAllPreviews()
 	{
 		std::unique_lock lock(mutex_);
-		previewByRef_.clear();
+		store_.preview.clear();
 		RecomputeFastPathLocked();
 	}
 
 	std::optional<EnbLightRecord> EnbLightEngine::GetPreviewLight(RE::FormID a_refID) const
 	{
 		std::shared_lock lock(mutex_);
-		if (const auto it = previewByRef_.find(a_refID); it != previewByRef_.end()) {
-			return it->second;
-		}
-		return std::nullopt;
+		return store_.FindPreview(a_refID);
 	}
 
 	bool EnbLightEngine::SaveRecord(const EnbLightRecord& a_record, std::string& a_outMessage)
@@ -1229,17 +1195,7 @@ namespace Krypton::Runtime
 
 		{
 			std::unique_lock lock(mutex_);
-			switch (normalized.scope) {
-			case LightScope::Reference:
-				byRefKey_[normalized.key] = normalized;
-				break;
-			case LightScope::BaseForm:
-				byBaseKey_[normalized.key] = normalized;
-				break;
-			case LightScope::ModelPath:
-				byModelKey_[normalized.key] = normalized;
-				break;
-			}
+			store_.PutSaved(normalized);
 			RecomputeFastPathLocked();
 		}
 
@@ -1262,17 +1218,7 @@ namespace Krypton::Runtime
 
 		{
 			std::unique_lock lock(mutex_);
-			switch (a_scope) {
-			case LightScope::Reference:
-				removed = byRefKey_.erase(normKey) > 0;
-				break;
-			case LightScope::BaseForm:
-				removed = byBaseKey_.erase(normKey) > 0;
-				break;
-			case LightScope::ModelPath:
-				removed = byModelKey_.erase(normKey) > 0;
-				break;
-			}
+			removed = store_.EraseSaved(a_scope, normKey);
 			RecomputeFastPathLocked();
 		}
 
@@ -1297,57 +1243,20 @@ namespace Krypton::Runtime
 
 	std::optional<EnbLightRecord> EnbLightEngine::FindPersistentRecord(LightScope a_scope, std::string_view a_key) const
 	{
-		const std::string normKey = a_scope == LightScope::ModelPath ? NormalizeModelKey(a_key) : NormalizeSpecKey(a_key);
-		std::shared_lock  lock(mutex_);
-		switch (a_scope) {
-		case LightScope::Reference:
-			if (const auto it = byRefKey_.find(normKey); it != byRefKey_.end()) {
-				return it->second;
-			}
-			break;
-		case LightScope::BaseForm:
-			if (const auto it = byBaseKey_.find(normKey); it != byBaseKey_.end()) {
-				return it->second;
-			}
-			break;
-		case LightScope::ModelPath:
-			if (const auto it = byModelKey_.find(normKey); it != byModelKey_.end()) {
-				return it->second;
-			}
-			break;
-		}
-		return std::nullopt;
+		std::shared_lock lock(mutex_);
+		return store_.FindSaved(a_scope, a_key);
 	}
 
 	std::vector<EnbLightRecord> EnbLightEngine::GetAllRecords() const
 	{
-		std::vector<EnbLightRecord> out;
-		{
-			std::shared_lock lock(mutex_);
-			out.reserve(byRefKey_.size() + byBaseKey_.size() + byModelKey_.size());
-			for (const auto& [k, rec] : byRefKey_) {
-				out.push_back(rec);
-			}
-			for (const auto& [k, rec] : byBaseKey_) {
-				out.push_back(rec);
-			}
-			for (const auto& [k, rec] : byModelKey_) {
-				out.push_back(rec);
-			}
-		}
-		std::ranges::sort(out, [](const EnbLightRecord& a, const EnbLightRecord& b) {
-			if (a.scope != b.scope) {
-				return static_cast<int>(a.scope) < static_cast<int>(b.scope);
-			}
-			return a.key < b.key;
-		});
-		return out;
+		std::shared_lock lock(mutex_);
+		return store_.AllSaved();
 	}
 
 	std::size_t EnbLightEngine::GetPersistentCount() const
 	{
 		std::shared_lock lock(mutex_);
-		return byRefKey_.size() + byBaseKey_.size() + byModelKey_.size();
+		return store_.SavedCount();
 	}
 
 	bool EnbLightEngine::LoadConfig()
@@ -1440,9 +1349,7 @@ namespace Krypton::Runtime
 
 			{
 				std::unique_lock lock(mutex_);
-				byRefKey_ = std::move(newRef);
-				byBaseKey_ = std::move(newBase);
-				byModelKey_ = std::move(newModel);
+				store_.ReplaceSaved(std::move(newRef), std::move(newBase), std::move(newModel));
 				RecomputeFastPathLocked();
 			}
 			logger::info("[EnbLightEngine] Loaded '{}': {} active light rule(s), {} skipped.",

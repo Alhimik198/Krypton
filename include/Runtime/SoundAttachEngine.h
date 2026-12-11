@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Runtime/ScopedRuleStore.h"
+
 #include "Runtime/EffectCommon.h"
 
 namespace Krypton::Runtime
@@ -108,9 +110,6 @@ namespace Krypton::Runtime
 		std::atomic<RE::FormID>                                auditionDescID_{ 0 };
 		std::unordered_map<RE::FormID, std::vector<ActiveSoundSlot>> activeSounds_;
 		std::unordered_set<RE::FormID>                         trackedCondRefs_;
-		std::unordered_map<RE::FormID, SoundRule>              previewByRef_;
-		std::unordered_map<std::string, SoundRule>             byRefKey_;
-		std::unordered_map<std::string, SoundRule>             byBaseKey_;
-		std::unordered_map<std::string, SoundRule>             byModelKey_;
+		ScopedRuleStore<SoundRule>                       store_;  // previews + saved rules by scope
 	};
 }

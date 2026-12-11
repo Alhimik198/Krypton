@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Runtime/ScopedRuleStore.h"
+
 #include "Runtime/EffectCommon.h"
 
 namespace Krypton::Runtime
@@ -139,10 +141,7 @@ namespace Krypton::Runtime
 		RE::NiPointer<RE::NiNode>                       pureProto_;
 		RE::NiPointer<RE::NiNode>                       glowProto_;
 		RE::NiPointer<RE::NiNode>                       darkProto_;
-		std::unordered_map<RE::FormID, EnbLightRecord>  previewByRef_;
-		std::unordered_map<std::string, EnbLightRecord> byRefKey_;
-		std::unordered_map<std::string, EnbLightRecord> byBaseKey_;
-		std::unordered_map<std::string, EnbLightRecord> byModelKey_;
+		ScopedRuleStore<EnbLightRecord>                       store_;  // previews + saved rules by scope
 		std::unordered_set<RE::FormID>                  trackedAnimRefs_;
 		std::unordered_set<RE::FormID>                  trackedCondRefs_;
 		RE::FormID                                      auditionRefID_{ 0 };
