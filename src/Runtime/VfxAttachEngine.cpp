@@ -47,6 +47,106 @@ namespace Krypton::Runtime
 			return {};
 		}
 
+		// Every Krypton_VfxRoot container in the object's model: one per attach node in use.
+		std::vector<RE::NiNode*> CollectContainers(RE::NiNode* a_root)
+		{
+			std::vector<RE::NiNode*> out;
+			if (!a_root) {
+				return out;
+			}
+			RE::BSVisit::TraverseScenegraphObjects(a_root, [&](RE::NiAVObject* a_obj) -> RE::BSVisit::BSVisitControl {
+				if (a_obj->name.c_str() && VfxAttachEngine::kVfxRootName == a_obj->name.c_str()) {
+					if (auto* node = a_obj->AsNode(); node) {
+						out.push_back(node);
+					}
+				}
+				return RE::BSVisit::BSVisitControl::kContinue;
+			});
+			return out;
+		}
+
+		RE::NiNode* FindSlot(const std::vector<RE::NiNode*>& a_containers, std::string_view a_slotName, RE::NiNode** a_outContainer = nullptr)
+		{
+			for (auto* c : a_containers) {
+				if (auto* obj = FindDirectChildByName(c, a_slotName); obj) {
+					if (a_outContainer) {
+						*a_outContainer = c;
+					}
+					return obj->AsNode();
+				}
+			}
+			return nullptr;
+		}
+
+		RE::NiNode* ResolveAttachParent(RE::NiNode* a_root, std::string_view a_nodeName)
+		{
+			if (a_nodeName.empty()) {
+				return a_root;
+			}
+			if (auto* obj = a_root->GetObjectByName(RE::BSFixedString(std::string(a_nodeName))); obj) {
+				if (auto* node = obj->AsNode(); node) {
+					return node;
+				}
+			}
+			return a_root;  // node gone (model changed): fall back to the root instead of dropping the effect
+		}
+
+		std::string MakeSlotTag(const VfxAttachment& a_att, std::string_view a_normPath)
+		{
+			if (!a_att.HasColorChange()) {
+				return std::string(a_normPath);
+			}
+			return std::format("{}|{:.3f},{:.3f},{:.3f},{:.3f},{:.3f}", a_normPath, a_att.tintR, a_att.tintG, a_att.tintB,
+				a_att.brightness, a_att.alpha);
+		}
+
+		// Recolor a freshly cloned effect. The clone owns its shader properties, but materials are shared
+		// through the game's material cache, so each changed material is replaced by an uncached copy.
+		void ApplyColor(RE::NiAVObject* a_root, const VfxAttachment& a_att)
+		{
+			if (!a_root || !a_att.HasColorChange()) {
+				return;
+			}
+			const float tr = std::clamp(a_att.tintR, 0.0f, 4.0f);
+			const float tg = std::clamp(a_att.tintG, 0.0f, 4.0f);
+			const float tb = std::clamp(a_att.tintB, 0.0f, 4.0f);
+			const float br = std::clamp(a_att.brightness, 0.0f, 20.0f);
+			const float al = std::clamp(a_att.alpha, 0.0f, 1.0f);
+			RE::BSVisit::TraverseScenegraphGeometries(a_root, [&](RE::BSGeometry* a_geo) -> RE::BSVisit::BSVisitControl {
+				auto* sp = a_geo->GetGeometryRuntimeData().shaderProperty.get();
+				if (!sp) {
+					return RE::BSVisit::BSVisitControl::kContinue;
+				}
+				if (auto* ep = skyrim_cast<RE::BSEffectShaderProperty*>(sp); ep && ep->material &&
+					ep->material->GetType() == RE::BSShaderMaterial::Type::kEffect) {
+					auto* cur = static_cast<RE::BSEffectShaderMaterial*>(ep->material);
+					if (auto* copy = static_cast<RE::BSEffectShaderMaterial*>(cur->Create()); copy) {
+						copy->CopyMembers(cur);
+						copy->hashKey = static_cast<std::uint32_t>(-1);
+						copy->unk30 = 0;
+						copy->baseColor.red = std::min(copy->baseColor.red * tr, 1.0f);
+						copy->baseColor.green = std::min(copy->baseColor.green * tg, 1.0f);
+						copy->baseColor.blue = std::min(copy->baseColor.blue * tb, 1.0f);
+						copy->baseColor.alpha *= al;
+						copy->baseColorScale *= br;
+						ep->SetMaterial(copy, true);
+						if (ep->material != copy) {
+							delete copy;
+						}
+					}
+					ep->alpha *= al;
+				} else if (auto* lp = skyrim_cast<RE::BSLightingShaderProperty*>(sp); lp) {
+					if (lp->emissiveColor) {
+						lp->emissiveColor->red = std::min(lp->emissiveColor->red * tr, 1.0f);
+						lp->emissiveColor->green = std::min(lp->emissiveColor->green * tg, 1.0f);
+						lp->emissiveColor->blue = std::min(lp->emissiveColor->blue * tb, 1.0f);
+					}
+					lp->emissiveMult *= br;
+				}
+				return RE::BSVisit::BSVisitControl::kContinue;
+			});
+		}
+
 		void StripCollisionRecursive(RE::NiAVObject* a_root)
 		{
 			if (!a_root) {
@@ -101,6 +201,14 @@ namespace Krypton::Runtime
 			a.condition.startHour = a_j.value("startHour", 19.0f);
 			a.condition.endHour = a_j.value("endHour", 6.0f);
 			a.enabled = a_j.value("enabled", true);
+			a.attachNode = a_j.value("attachNode", std::string{});
+			if (a_j.contains("tint") && a_j["tint"].is_array() && a_j["tint"].size() >= 3) {
+				a.tintR = a_j["tint"][0].get<float>();
+				a.tintG = a_j["tint"][1].get<float>();
+				a.tintB = a_j["tint"][2].get<float>();
+			}
+			a.brightness = a_j.value("brightness", 1.0f);
+			a.alpha = a_j.value("alpha", 1.0f);
 			return a;
 		}
 
@@ -118,6 +226,14 @@ namespace Krypton::Runtime
 				obj["endHour"] = a_a.condition.endHour;
 			}
 			obj["enabled"] = a_a.enabled;
+			if (!a_a.attachNode.empty()) {
+				obj["attachNode"] = a_a.attachNode;
+			}
+			if (a_a.HasColorChange()) {
+				obj["tint"] = { a_a.tintR, a_a.tintG, a_a.tintB };
+				obj["brightness"] = a_a.brightness;
+				obj["alpha"] = a_a.alpha;
+			}
 			return obj;
 		}
 	}
@@ -256,52 +372,53 @@ namespace Krypton::Runtime
 		}
 
 		const RE::FormID refID = a_ref->GetFormID();
-		RE::NiAVObject*  containerObj = FindDirectChildByName(rootNode, kVfxRootName);
-		RE::NiNode*      container = containerObj ? containerObj->AsNode() : nullptr;
+		auto             containers = CollectContainers(rootNode);
+
+		const auto updateRoot = [rootNode]() {
+			RE::NiUpdateData ud{};
+			ud.flags = RE::NiUpdateData::Flag::kDirty;
+			rootNode->Update(ud);
+		};
 
 		if (!effective || !effective->enabled || effective->attachments.empty()) {
 			{
 				std::unique_lock lock(mutex_);
 				trackedCondRefs_.erase(refID);
 			}
-			if (containerObj) {
-				rootNode->DetachChild(containerObj);
-				RE::NiUpdateData ud{};
-				ud.flags = RE::NiUpdateData::Flag::kDirty;
-				rootNode->Update(ud);
-				return true;
-			}
-			return false;
-		}
-
-		if (!container) {
-			container = RE::NiNode::Create();
-			if (!container) {
+			if (containers.empty()) {
 				return false;
 			}
-			container->name = kVfxRootName;
-			rootNode->AttachChild(container, true);
+			for (auto* c : containers) {
+				if (auto* parent = c->parent; parent) {
+					parent->DetachChild(c);
+				}
+			}
+			updateRoot();
+			return true;
 		}
 
-		std::vector<RE::NiAVObject*> toDetach;
-		for (const auto& ch : container->GetChildren()) {
-			if (!ch) {
-				continue;
+		// Drop stale children: non-slot nodes and slots past the end of the attachment list.
+		for (auto* c : containers) {
+			std::vector<RE::NiAVObject*> toDetach;
+			for (const auto& ch : c->GetChildren()) {
+				if (!ch) {
+					continue;
+				}
+				const char* nm = ch->name.c_str();
+				if (!nm || !std::string_view(nm).starts_with(kSlotPrefix)) {
+					toDetach.push_back(ch.get());
+					continue;
+				}
+				const auto  tail = std::string_view(nm).substr(kSlotPrefix.size());
+				std::size_t idx = static_cast<std::size_t>(-1);
+				const auto [ptr, ec] = std::from_chars(tail.data(), tail.data() + tail.size(), idx);
+				if (ec != std::errc() || ptr != tail.data() + tail.size() || idx >= effective->attachments.size()) {
+					toDetach.push_back(ch.get());
+				}
 			}
-			const char* nm = ch->name.c_str();
-			if (!nm || !std::string_view(nm).starts_with(kSlotPrefix)) {
-				toDetach.push_back(ch.get());
-				continue;
+			for (auto* stale : toDetach) {
+				c->DetachChild(stale);
 			}
-			const auto tail = std::string_view(nm).substr(kSlotPrefix.size());
-			std::size_t idx = static_cast<std::size_t>(-1);
-			const auto [ptr, ec] = std::from_chars(tail.data(), tail.data() + tail.size(), idx);
-			if (ec != std::errc() || ptr != tail.data() + tail.size() || idx >= effective->attachments.size()) {
-				toDetach.push_back(ch.get());
-			}
-		}
-		for (auto* stale : toDetach) {
-			container->DetachChild(stale);
 		}
 
 		bool hasCond = false;
@@ -309,24 +426,41 @@ namespace Krypton::Runtime
 			const auto&       att = effective->attachments[i];
 			const std::string slotName = std::format("{}{}", kSlotPrefix, i);
 			const std::string normPath = NormalizeModelKey(att.nifPath);
+			const std::string tag = MakeSlotTag(att, normPath);
 			if (att.enabled && !att.condition.IsUnconditional()) {
 				hasCond = true;
 			}
 
-			RE::NiAVObject* existingObj = FindDirectChildByName(container, slotName);
-			RE::NiNode*     slotNode = existingObj ? existingObj->AsNode() : nullptr;
+			RE::NiNode* parent = ResolveAttachParent(rootNode, att.attachNode);
+			RE::NiNode* container = nullptr;
+			if (auto* obj = FindDirectChildByName(parent, kVfxRootName); obj) {
+				container = obj->AsNode();
+			}
+			if (!container) {
+				container = RE::NiNode::Create();
+				if (!container) {
+					continue;
+				}
+				container->name = kVfxRootName;
+				parent->AttachChild(container, true);
+				containers.push_back(container);
+			}
 
-			if (slotNode && ExtractSlotTag(slotNode) != normPath) {
-				container->DetachChild(slotNode);
+			RE::NiNode* owner = nullptr;
+			RE::NiNode* slotNode = FindSlot(containers, slotName, &owner);
+			// Rebuild when the file, the color or the attach node changed.
+			if (slotNode && (ExtractSlotTag(slotNode) != tag || owner != container)) {
+				owner->DetachChild(slotNode);
 				slotNode = nullptr;
 			}
 
 			if (!slotNode) {
 				auto proto = LoadPrototype(normPath);
-				slotNode = WrapClonedPrototype(proto.get(), slotName, std::format("{}{}", kTagPrefix, normPath));
+				slotNode = WrapClonedPrototype(proto.get(), slotName, std::format("{}{}", kTagPrefix, tag));
 				if (!slotNode) {
 					continue;
 				}
+				ApplyColor(slotNode, att);
 				container->AttachChild(slotNode, true);
 			}
 
@@ -339,6 +473,15 @@ namespace Krypton::Runtime
 
 			const bool condOk = att.enabled && EvaluateCondition(att.condition, a_ref);
 			slotNode->SetAppCulled(!condOk);
+		}
+
+		// Containers left empty (attach node no longer used) go away.
+		for (auto* c : containers) {
+			if (c->GetChildren().empty() || std::ranges::none_of(c->GetChildren(), [](const auto& ch) { return ch != nullptr; })) {
+				if (auto* parent = c->parent; parent) {
+					parent->DetachChild(c);
+				}
+			}
 		}
 
 		{
@@ -380,9 +523,8 @@ namespace Krypton::Runtime
 			if (!ref || !rootNode) {
 				continue;
 			}
-			RE::NiAVObject* containerObj = FindDirectChildByName(rootNode, kVfxRootName);
-			RE::NiNode*     container = containerObj ? containerObj->AsNode() : nullptr;
-			if (!container) {
+			const auto containers = CollectContainers(rootNode);
+			if (containers.empty()) {
 				continue;
 			}
 			std::optional<VfxRule> eff;
@@ -399,7 +541,7 @@ namespace Krypton::Runtime
 					continue;
 				}
 				const std::string slotName = std::format("{}{}", kSlotPrefix, i);
-				if (auto* slot = FindDirectChildByName(container, slotName); slot) {
+				if (auto* slot = FindSlot(containers, slotName); slot) {
 					const bool wantVisible = eff->enabled && att.enabled && EvaluateCondition(att.condition, ref);
 					if (slot->GetAppCulled() == wantVisible) {
 						slot->SetAppCulled(!wantVisible);
@@ -499,6 +641,39 @@ namespace Krypton::Runtime
 	{
 		std::shared_lock lock(mutex_);
 		return auditionNifPath_;
+	}
+
+	std::vector<std::string> VfxAttachEngine::ListAttachNodes(RE::TESObjectREFR* a_ref)
+	{
+		std::vector<std::string> out;
+		auto*                    root = a_ref ? a_ref->Get3D() : nullptr;
+		if (!root) {
+			return out;
+		}
+		std::unordered_set<std::string> seen;
+		// Manual walk so our own subtrees (effect containers and the effect models inside them) are skipped.
+		const auto walk = [&](auto&& a_self, RE::NiAVObject* a_obj) -> void {
+			if (!a_obj) {
+				return;
+			}
+			const char* nm = a_obj->name.c_str();
+			const std::string_view name{ nm ? nm : "" };
+			if (name.starts_with("Krypton_")) {
+				return;
+			}
+			auto* node = a_obj->AsNode();
+			if (!node) {
+				return;
+			}
+			if (a_obj != root && !name.empty() && seen.insert(std::string(name)).second) {
+				out.emplace_back(name);
+			}
+			for (const auto& ch : node->GetChildren()) {
+				a_self(a_self, ch.get());
+			}
+		};
+		walk(walk, root);
+		return out;
 	}
 
 	bool VfxAttachEngine::HasLoadFailed(std::string_view a_nifPath) const

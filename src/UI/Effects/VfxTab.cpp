@@ -82,7 +82,9 @@ namespace Krypton::UI::EffectsTabs
 						ImGui::TextColored(kBad, "%s", Tr("file missing"));
 						Widgets::Tooltip(TrF("meshes\\{}\nThis file is not in your build (a plugin points at a missing mesh), so nothing is shown.", att.nifPath).c_str());
 					} else {
-						ImGui::TextColored(kMuted, "%s", TrF("height {:.0f}, size x{:.2f}", att.offsetZ, att.scale).c_str());
+						ImGui::TextColored(kMuted, "%s", att.attachNode.empty() ?
+							TrF("height {:.0f}, size x{:.2f}", att.offsetZ, att.scale).c_str() :
+							TrF("on {}, size x{:.2f}", att.attachNode, att.scale).c_str());
 					}
 					ImGui::SameLine();
 					if (LibraryStar(lib->ContainsVfx(att.nifPath))) toggleLib(att.nifPath, att.name, "", "Collected");
@@ -135,6 +137,36 @@ namespace Krypton::UI::EffectsTabs
 					}
 					Widgets::Tooltip(Tr("Back to the default placement: 15 units above the object's origin, no rotation, size x1."));
 					auto& curAtt2 = s_edited.attachments[s_selIdx];  // re-fetched: Duplicate may reallocate
+
+					// Attach point: a named node of the object's model (candle wick, chimney, torch head...).
+					{
+						const auto& nodes = a_snap.vfxAttachNodes;
+						const bool  known = curAtt2.attachNode.empty() ||
+						                   std::ranges::find(nodes, curAtt2.attachNode) != nodes.end();
+						const std::string preview = curAtt2.attachNode.empty() ? std::string(Tr("Object origin")) :
+						                            known ? curAtt2.attachNode :
+						                                    TrF("{} (not in this model)", curAtt2.attachNode);
+						ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.6f);
+						if (ImGui::BeginCombo(Tr("Attach to##vxNode"), preview.c_str(), ImGuiComboFlags_HeightLarge)) {
+							if (ImGui::Selectable(Tr("Object origin"), curAtt2.attachNode.empty())) {
+								curAtt2.attachNode.clear();
+								changed = true;
+							}
+							for (const auto& n : nodes) {
+								if (ImGui::Selectable(n.c_str(), curAtt2.attachNode == n)) {
+									curAtt2.attachNode = n;
+									changed = true;
+								}
+							}
+							ImGui::EndCombo();
+						}
+						Widgets::Tooltip(Tr("Node of the object's model the effect follows. Offset, rotation and size are then\nmeasured from that node. If the model no longer has it, the object origin is used."));
+						ImGui::SameLine();
+						if (ImGui::SmallButton(Tr("Refresh##vxNodes"))) {
+							Queue([]() { Session()->RefreshSubMeshes(); });
+						}
+						Widgets::Tooltip(Tr("Read the model's nodes again (after the model was swapped)."));
+					}
 					float off[3]{ curAtt2.offsetX, curAtt2.offsetY, curAtt2.offsetZ };
 					if (ImGui::DragFloat3(Tr("Offset X Y Z##vxOff"), off, 0.5f, -4096.0f, 4096.0f, "%.1f")) {
 						curAtt2.offsetX = off[0];
@@ -154,6 +186,27 @@ namespace Krypton::UI::EffectsTabs
 					ImGui::TextColored(kMuted, "%s", Tr("Active:"));
 					ImGui::SameLine();
 					changed |= DrawConditionSelector("vxCond", curAtt2.condition);
+
+					// Color of the effect's own shaders.
+					ImGui::SeparatorText(Tr("Color"));
+					float tint[3]{ curAtt2.tintR, curAtt2.tintG, curAtt2.tintB };
+					if (ImGui::ColorEdit3(Tr("Tint##vxTint"), tint, ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR)) {
+						curAtt2.tintR = std::clamp(tint[0], 0.0f, 4.0f);
+						curAtt2.tintG = std::clamp(tint[1], 0.0f, 4.0f);
+						curAtt2.tintB = std::clamp(tint[2], 0.0f, 4.0f);
+						changed = true;
+					}
+					Widgets::Tooltip(Tr("Multiplies the effect's own color. White keeps it as it is.\nWorks on effect shaders (fire, glow, particles) and on the glow of regular meshes."));
+					changed |= ImGui::SliderFloat(Tr("Brightness##vxBr"), &curAtt2.brightness, 0.0f, 20.0f, "%.2fx", ImGuiSliderFlags_Logarithmic);
+					changed |= ImGui::SliderFloat(Tr("Opacity##vxAl"), &curAtt2.alpha, 0.0f, 1.0f, "%.2f");
+					Widgets::Tooltip(Tr("Effect shaders only; regular meshes stay opaque."));
+					if (curAtt2.HasColorChange()) {
+						if (ImGui::SmallButton(Tr("Original color##vxColRst"))) {
+							curAtt2.tintR = curAtt2.tintG = curAtt2.tintB = 1.0f;
+							curAtt2.brightness = curAtt2.alpha = 1.0f;
+							changed = true;
+						}
+					}
 				}
 			}
 		}

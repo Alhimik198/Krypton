@@ -89,6 +89,7 @@ namespace Krypton::Preview
 		bool                              hasSavedMatForTarget{ false };
 		Runtime::MaterialRule             activeMaterial{};
 		std::vector<Runtime::SubMeshInfo> subMeshes;
+		std::vector<std::string>          vfxAttachNodes;  // named nodes of the target model (VFX attach points)
 
 		// 4. Overlay EffectShader state
 		bool                      shaderActive{ false };
@@ -313,6 +314,7 @@ namespace Krypton::Preview
 		bool                              hasSavedMatForTarget_{ false };
 		Runtime::MaterialRule             activeMaterial_{};
 		std::vector<Runtime::SubMeshInfo> subMeshes_;
+		std::vector<std::string>          vfxAttachNodes_;
 
 		bool                      shaderActive_{ false };
 		bool                      shaderDirty_{ false };

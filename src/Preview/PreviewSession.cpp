@@ -315,6 +315,7 @@ namespace Krypton::Preview
 
 			matDirty_ = false;
 			subMeshes_ = Runtime::MaterialOverrideEngine::InspectSubMeshes(a_ref);
+			vfxAttachNodes_ = Runtime::VfxAttachEngine::ListAttachNodes(a_ref);
 			if (const auto effMat = Runtime::MaterialOverrideEngine::GetSingleton()->FindEffectiveRecord(a_ref); effMat) {
 				activeMaterial_ = *effMat;
 				matActive_ = effMat->enabled && !effMat->parts.empty();
@@ -1355,6 +1356,7 @@ namespace Krypton::Preview
 			matActive_ = false;
 			hasSavedMatForTarget_ = false;
 			subMeshes_.clear();
+			vfxAttachNodes_.clear();
 			shaderDirty_ = false;
 			shaderActive_ = false;
 			hasSavedShaderForTarget_ = false;
@@ -2306,6 +2308,7 @@ namespace Krypton::Preview
 			hasSavedMatForTarget_ = false;
 			activeMaterial_ = {};
 			subMeshes_.clear();
+			vfxAttachNodes_.clear();
 			shaderActive_ = false;
 			shaderDirty_ = false;
 			hasSavedShaderForTarget_ = false;
@@ -2395,6 +2398,7 @@ namespace Krypton::Preview
 			snap.hasSavedMatForTarget = hasSavedMatForTarget_;
 			snap.activeMaterial = activeMaterial_;
 			snap.subMeshes = subMeshes_;
+			snap.vfxAttachNodes = vfxAttachNodes_;
 
 			snap.shaderActive = shaderActive_;
 			snap.shaderDirty = shaderDirty_;

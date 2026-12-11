@@ -554,6 +554,16 @@
     "Reset": "Сброс",
     "Back to the default placement: 15 units above the object's origin, no rotation, size x1.": "Вернуть размещение по умолчанию: 15 единиц над точкой привязки объекта, без поворота, размер x1.",
     "Ctrl+click any field to type an exact value.": "Ctrl+щелчок по полю — ввести точное значение.",
-    "Effect file not found": "Файл эффекта не найден"
+    "Effect file not found": "Файл эффекта не найден",
+    "on {}, size x{:.2f}": "на {}, размер x{:.2f}",
+    "Object origin": "Точка привязки объекта",
+    "{} (not in this model)": "{} (нет в этой модели)",
+    "Attach to": "Крепление",
+    "Node of the object's model the effect follows. Offset, rotation and size are then\nmeasured from that node. If the model no longer has it, the object origin is used.": "Узел модели объекта, за которым следует эффект. Смещение, поворот и размер\nотсчитываются от этого узла. Если узла в модели больше нет, эффект крепится к точке привязки объекта.",
+    "Read the model's nodes again (after the model was swapped).": "Перечитать узлы модели (после замены модели).",
+    "Tint": "Оттенок",
+    "Multiplies the effect's own color. White keeps it as it is.\nWorks on effect shaders (fire, glow, particles) and on the glow of regular meshes.": "Умножает собственный цвет эффекта. Белый оставляет его без изменений.\nДействует на эффект-шейдеры (огонь, свечение, частицы) и на свечение обычных моделей.",
+    "Effect shaders only; regular meshes stay opaque.": "Только для эффект-шейдеров; обычные модели остаются непрозрачными.",
+    "Original color": "Исходный цвет"
  }
 }

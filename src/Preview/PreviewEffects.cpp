@@ -473,9 +473,11 @@ namespace Krypton::Preview
 		Core::QueueMainTask([this, handle, refID]() {
 			auto* ref = handle.get().get();
 			auto  list = ref ? Runtime::MaterialOverrideEngine::InspectSubMeshes(ref) : std::vector<Runtime::SubMeshInfo>{};
+			auto  nodes = ref ? Runtime::VfxAttachEngine::ListAttachNodes(ref) : std::vector<std::string>{};
 			std::scoped_lock lock(mutex_);
 			if (active_ && report_.refFormID == refID) {
 				subMeshes_ = std::move(list);
+				vfxAttachNodes_ = std::move(nodes);
 			}
 		});
 	}

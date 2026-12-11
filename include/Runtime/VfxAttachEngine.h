@@ -19,6 +19,19 @@ namespace Krypton::Runtime
 		float           scale{ 1.0f };
 		EffectCondition condition{};
 		bool            enabled{ true };
+		std::string     attachNode;  // name of a NiNode in the object's model; empty = model root
+		// Color of the effect's own shaders: multiplies effect-shader base color / lighting emissive.
+		float tintR{ 1.0f };
+		float tintG{ 1.0f };
+		float tintB{ 1.0f };
+		float brightness{ 1.0f };  // effect baseColorScale / lighting emissiveMult multiplier
+		float alpha{ 1.0f };       // effect-shader opacity multiplier
+
+		bool HasColorChange() const
+		{
+			const auto off = [](float v) { return std::fabs(v - 1.0f) > 0.001f; };
+			return off(tintR) || off(tintG) || off(tintB) || off(brightness) || off(alpha);
+		}
 	};
 
 	struct VfxRule
@@ -59,6 +72,9 @@ namespace Krypton::Runtime
 		std::string GetAuditionNifPath() const;
 		// True when the NIF could not be loaded on the last attempt (missing file, broken path in a plugin).
 		bool        HasLoadFailed(std::string_view a_nifPath) const;
+
+		// Named NiNodes of the object's model an effect can be attached to (model root excluded).
+		static std::vector<std::string> ListAttachNodes(RE::TESObjectREFR* a_ref);
 
 		void                   SetPreviewRule(RE::FormID a_refID, const VfxRule& a_rule);
 		void                   ClearPreviewRule(RE::FormID a_refID);
