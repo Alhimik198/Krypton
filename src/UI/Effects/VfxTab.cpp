@@ -1,0 +1,301 @@
+#include "UI/EffectsCommon.h"
+
+namespace Krypton::UI::EffectsTabs
+{
+	using namespace Detail;
+
+	// =============================================================================================
+	// VFX
+	// =============================================================================================
+	void DrawVfxTab(const Preview::SessionSnapshot& a_snap)
+	{
+		const auto& r = a_snap.report;
+		auto*       lib = Assets::EffectLibrary::GetSingleton();
+
+		static RE::FormID       s_lastRefID = 0;
+		static bool             s_lastDirty = false;
+		static Runtime::VfxRule s_edited{};
+		static int              s_selIdx = 0;
+		static int              s_suppress = 0;
+
+		SyncEditedState(r.refFormID, a_snap.vfxDirty, a_snap.activeVfx, s_lastRefID, s_lastDirty, s_edited, s_suppress);
+
+		bool changed = DrawTabTopBar("vfx", s_edited.scope, !r.currentModelPath.empty(), r.refFormID, a_snap.vfxDirty, a_snap.hasSavedVfxForTarget,
+			a_snap.vfxActive, a_snap.activeVfx.scope, a_snap.activeVfx.key, "Krypton_Vfx.json",
+			[]() { Queue([]() { Session()->RevertActiveVfx(); }); });
+
+		auto attachNif = [&](std::string_view a_name, std::string_view a_nifPath) {
+			Runtime::VfxAttachment att;
+			att.name = a_name.empty() ? ExtractFileName(a_nifPath) : std::string(a_name);
+			att.nifPath = Runtime::NormalizeModelKey(a_nifPath);
+			att.offsetZ = 15.0f;
+			att.scale = 1.0f;
+			att.enabled = true;
+			StopAuditions();
+			s_edited.attachments.push_back(std::move(att));
+			s_selIdx = static_cast<int>(s_edited.attachments.size()) - 1;
+			s_edited.enabled = true;
+			changed = true;
+			Widgets::Notify(TrF("Added: {} (unsaved)", s_edited.attachments.back().name));
+		};
+		auto audition = [](const std::string& a_nif) { Queue([a_nif]() { Session()->ShowVfxAudition(a_nif); }); };
+		auto isPreviewing = [&](const std::string& a_nif) { return a_snap.auditionVfxNif == Runtime::NormalizeModelKey(a_nif); };
+		auto toggleLib = [lib](const std::string& a_nif, const std::string& a_name, const std::string& a_source, const char* a_cat) {
+			std::string msg;
+			const bool  ok = lib->ContainsVfx(a_nif) ? lib->RemoveVfxItem(a_nif, msg) : lib->AddVfxItem({ a_name, a_cat, a_nif, a_source, false }, msg);
+			LibResult(ok, msg);
+		};
+
+		// Attached list on top: it is what the user is editing.
+		const bool hasSaved = a_snap.hasSavedVfxForTarget;
+		DrawAppliedHeader("vx", Tr("On this object"), s_edited.attachments.size(), hasSaved, [&]() {
+			s_edited.attachments.clear();
+			s_suppress = 4;
+			Queue([]() { Session()->RemoveActiveVfx(); });
+		});
+		if (s_edited.attachments.empty()) {
+			ImGui::TextColored(kMuted, "%s", Tr("No effects yet: pick one below (click to try, \"Attach\" to add)."));
+		} else {
+			s_selIdx = std::clamp(s_selIdx, 0, static_cast<int>(s_edited.attachments.size()) - 1);
+			const float listH = std::min(110.0f, 28.0f + 24.0f * static_cast<float>(s_edited.attachments.size()));
+			if (ImGui::BeginTable("##vxAppTbl", 4, kListFlags, ImVec2(0.0f, listH))) {
+				ImGui::TableSetupColumn("##on", ImGuiTableColumnFlags_WidthFixed, 26.0f);
+				ImGui::TableSetupColumn(Tr("Effect"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
+				ImGui::TableSetupColumn(Tr("Placement"), ImGuiTableColumnFlags_WidthStretch, 0.7f);
+				ImGui::TableSetupColumn("##del", ImGuiTableColumnFlags_WidthFixed, 26.0f);
+				for (int i = 0; i < static_cast<int>(s_edited.attachments.size()); ++i) {
+					auto& att = s_edited.attachments[i];
+					ImGui::PushID(400 + i);
+					ImGui::TableNextRow();
+					if (i == s_selIdx) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, Theme::kRowSelectedCol32);
+					ImGui::TableNextColumn();
+					if (ImGui::Checkbox("##vxEn", &att.enabled)) s_edited.enabled = changed = true;
+					Widgets::Tooltip(Tr("Switch this effect on / off"));
+					ImGui::TableNextColumn();
+					if (ImGui::Selectable(std::format("{}##vxAppRow", att.name).c_str(), i == s_selIdx,
+							ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) {
+						s_selIdx = i;
+					}
+					Widgets::Tooltip(TrF("{}\nClick to edit its placement below.", att.nifPath).c_str());
+					ImGui::TableNextColumn();
+					ImGui::TextColored(kMuted, "%s", TrF("height {:.0f}, size x{:.2f}", att.offsetZ, att.scale).c_str());
+					ImGui::SameLine();
+					if (LibraryStar(lib->ContainsVfx(att.nifPath))) toggleLib(att.nifPath, att.name, "", "Collected");
+					ImGui::TableNextColumn();
+					const bool removed = RemoveRowButton(s_edited.attachments.size() <= 1 && hasSaved, [&, i]() {
+						if (s_edited.attachments.size() <= 1) {
+							s_edited.attachments.clear();
+							s_suppress = 4;
+							Queue([]() { Session()->RemoveActiveVfx(); });
+						} else {
+							s_edited.attachments.erase(s_edited.attachments.begin() + i);
+							s_selIdx = std::max(0, s_selIdx - (i <= s_selIdx ? 1 : 0));
+							s_suppress = 4;
+							Queue([copy = s_edited]() { Session()->PreviewVfx(copy); });
+						}
+					});
+					ImGui::PopID();
+					if (removed) break;
+				}
+				ImGui::EndTable();
+			}
+			if (!s_edited.attachments.empty()) {
+				s_selIdx = std::clamp(s_selIdx, 0, static_cast<int>(s_edited.attachments.size()) - 1);
+				auto& curAtt = s_edited.attachments[s_selIdx];
+				if (ImGui::CollapsingHeader(TrF("Placement of \"{}\"###vxEditHdr", curAtt.name).c_str())) {
+					float off[3]{ curAtt.offsetX, curAtt.offsetY, curAtt.offsetZ };
+					if (ImGui::DragFloat3(Tr("Offset X Y Z##vxOff"), off, 0.5f, -500.0f, 500.0f, "%.1f")) {
+						curAtt.offsetX = off[0];
+						curAtt.offsetY = off[1];
+						curAtt.offsetZ = off[2];
+						changed = true;
+					}
+					float rot[3]{ curAtt.rotX, curAtt.rotY, curAtt.rotZ };
+					if (ImGui::SliderFloat3(Tr("Rotation X Y Z##vxRot"), rot, -180.0f, 180.0f, "%.0f°")) {
+						curAtt.rotX = rot[0];
+						curAtt.rotY = rot[1];
+						curAtt.rotZ = rot[2];
+						changed = true;
+					}
+					changed |= ImGui::SliderFloat(Tr("Size##vxSc"), &curAtt.scale, 0.05f, 6.0f, "%.2fx");
+					ImGui::TextColored(kMuted, "%s", Tr("Active:"));
+					ImGui::SameLine();
+					changed |= DrawConditionSelector("vxCond", curAtt.condition);
+				}
+			}
+		}
+
+		ImGui::Separator();
+		const auto  items = lib->GetVfxItems();
+		const float pickerH = std::max(160.0f, ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() - 6.0f);
+
+		if (ImGui::BeginTabBar("##vfxPickerTabs")) {
+			if (ImGui::BeginTabItem(Tr("All meshes##vxBrowse"))) {
+				StopPreviewButton(!a_snap.auditionVfxNif.empty(), "vxStopB");
+				AssetBrowser::Callbacks cb;
+				cb.preview = audition;
+				cb.attach = [&](const std::string& a_rel, const std::string& a_name) { attachNif(a_name, a_rel); };
+				cb.inLibrary = [lib](const std::string& a_rel) { return lib->ContainsVfx(a_rel); };
+				cb.toggleLibrary = [&](const std::string& a_rel, const std::string& a_name, const std::string& a_src) {
+					toggleLib(a_rel, a_name, a_src, "Collected");
+				};
+				cb.isPreviewing = isPreviewing;
+				AssetBrowser::DrawMeshBrowser("vfx", pickerH - ImGui::GetFrameHeightWithSpacing(), cb);
+				ImGui::EndTabItem();
+			}
+
+			if (ImGui::BeginTabItem(TrF("My library ({})###vxLibTab", items.size()).c_str())) {
+				static char libFilter[96]{};
+				Widgets::SearchBox("##vxLibFilt", libFilter, sizeof(libFilter), Tr("Filter your library..."),
+					ImGui::GetContentRegionAvail().x - (a_snap.auditionVfxNif.empty() ? 0.0f : 130.0f));
+				StopPreviewButton(!a_snap.auditionVfxNif.empty(), "vxStopL");
+				const auto query = Widgets::ParseQuery(libFilter);
+				if (ImGui::BeginTable("##vxLibTbl", 4, kListFlags, ImVec2(0.0f, pickerH - 2.0f * ImGui::GetFrameHeightWithSpacing()))) {
+					ImGui::TableSetupScrollFreeze(0, 1);
+					ImGui::TableSetupColumn(Tr("Group"), ImGuiTableColumnFlags_WidthFixed, 84.0f);
+					ImGui::TableSetupColumn(Tr("Name"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
+					ImGui::TableSetupColumn(Tr("From"), ImGuiTableColumnFlags_WidthFixed, 90.0f);
+					ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, 92.0f);
+					ImGui::TableHeadersRow();
+					for (int i = 0; i < static_cast<int>(items.size()); ++i) {
+						const auto& it = items[i];
+						if (!query.Empty() && Widgets::MatchScore(FormUtils::ToLower(it.name + " " + it.category + " " + it.nifPath), query) < 0) continue;
+						const bool previewing = isPreviewing(it.nifPath);
+						ImGui::PushID(i);
+						ImGui::TableNextRow();
+						if (previewing) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, Theme::kRowSelectedCol32);
+						ImGui::TableNextColumn();
+						if (ImGui::Selectable(std::format("{}##vxLRow", it.category).c_str(), previewing,
+								ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) {
+							audition(it.nifPath);
+						}
+						Widgets::Tooltip(TrF("Click to preview on the object\n{}", it.nifPath).c_str());
+						ImGui::TableNextColumn();
+						ImGui::TextUnformatted(it.name.c_str());
+						PreviewMark(previewing);
+						ImGui::TableNextColumn();
+						ImGui::TextColored(it.builtin ? kMuted : kGood, "%s", it.sourceMod.c_str());
+						ImGui::TableNextColumn();
+						if (ImGui::SmallButton(Tr("Attach"))) attachNif(it.name, it.nifPath);
+						if (!it.builtin) {
+							ImGui::SameLine(0.0f, 3.0f);
+							if (ImGui::SmallButton("x")) {
+								std::string msg;
+								LibResult(lib->RemoveVfxItem(it.nifPath, msg), msg);
+							}
+							Widgets::Tooltip(Tr("Remove from your library"));
+						} else {
+							ImGui::SameLine(0.0f, 3.0f);
+							ImGui::TextColored(kMuted, "%s", Tr("built-in"));
+							Widgets::Tooltip(Tr("Comes with Krypton and cannot be removed."));
+						}
+						ImGui::PopID();
+					}
+					ImGui::EndTable();
+				}
+				ImGui::EndTabItem();
+			}
+
+			if (ImGui::BeginTabItem(Tr("Game effects##vxForms"))) {
+				static char                              s_query[96]{ "fire" };
+				static std::vector<Assets::VfxSearchHit> s_results;
+				static std::string                       s_last;
+				if (s_last != s_query) {
+					s_last = s_query;
+					s_results = Assets::EffectLibrary::SearchGameVfxNifs(s_query, 400);
+				}
+				Widgets::SearchBox("##vxNifQ", s_query, sizeof(s_query), Tr("Search art objects and effect meshes (e.g. flame, mist, glow)"),
+					ImGui::GetContentRegionAvail().x - (a_snap.auditionVfxNif.empty() ? 0.0f : 130.0f));
+				StopPreviewButton(!a_snap.auditionVfxNif.empty(), "vxStopS");
+				ImGui::TextColored(kMuted, "%s", TrF("{} found. Art objects from plugins and meshes from archives.", s_results.size()).c_str());
+				if (ImGui::BeginTable("##vxFindTbl", 3, kListFlags, ImVec2(0.0f, pickerH - 3.0f * ImGui::GetFrameHeightWithSpacing()))) {
+					ImGui::TableSetupScrollFreeze(0, 1);
+					ImGui::TableSetupColumn(Tr("Effect"), ImGuiTableColumnFlags_WidthStretch, 1.3f);
+					ImGui::TableSetupColumn(Tr("From"), ImGuiTableColumnFlags_WidthStretch, 0.7f);
+					ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, 92.0f);
+					ImGui::TableHeadersRow();
+					ImGuiListClipper clip;
+					clip.Begin(static_cast<int>(s_results.size()));
+					while (clip.Step()) {
+						for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+							const auto& hit = s_results[i];
+							const bool  previewing = isPreviewing(hit.nifPath);
+							ImGui::PushID(i);
+							ImGui::TableNextRow();
+							if (previewing) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, Theme::kRowSelectedCol32);
+							ImGui::TableNextColumn();
+							if (ImGui::Selectable(std::format("{}##vxFRow", hit.nifPath).c_str(), previewing,
+									ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) {
+								audition(hit.nifPath);
+							}
+							PreviewMark(previewing);
+							ImGui::TableNextColumn();
+							ImGui::TextColored(kMuted, "%s", hit.source.c_str());
+							ImGui::TableNextColumn();
+							if (ImGui::SmallButton(Tr("Attach"))) attachNif(hit.displayName, hit.nifPath);
+							ImGui::SameLine(0.0f, 3.0f);
+							if (LibraryStar(lib->ContainsVfx(hit.nifPath))) toggleLib(hit.nifPath, hit.displayName, hit.source, "Collected");
+							ImGui::PopID();
+						}
+					}
+					ImGui::EndTable();
+				}
+				ImGui::EndTabItem();
+			}
+
+			if (ImGui::BeginTabItem(Tr("Nearby##vxScan"))) {
+				if (ImGui::SmallButton(Tr("Find effects around me##vxSc"))) {
+					Queue([]() { Session()->RefreshNearbyFx(); });
+				}
+				Widgets::Tooltip(Tr("Lists the effect meshes used by this object and by objects around you."));
+				StopPreviewButton(!a_snap.auditionVfxNif.empty(), "vxStopN");
+				ImGui::SameLine();
+				ImGui::TextColored(kMuted, "%s", TrF("on the object: {}, around: {}", a_snap.targetFxHits.size(), a_snap.nearbyFxHits.size()).c_str());
+				if (ImGui::BeginTable("##vxScanTbl", 4, kListFlags, ImVec2(0.0f, pickerH - 2.0f * ImGui::GetFrameHeightWithSpacing()))) {
+					ImGui::TableSetupScrollFreeze(0, 1);
+					ImGui::TableSetupColumn(Tr("Distance"), ImGuiTableColumnFlags_WidthFixed, 64.0f);
+					ImGui::TableSetupColumn(Tr("Object / plugin"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
+					ImGui::TableSetupColumn("FX", ImGuiTableColumnFlags_WidthFixed, 28.0f);
+					ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, 92.0f);
+					ImGui::TableHeadersRow();
+					auto drawScanRow = [&](const Assets::NearbyFxHit& a_hit, int a_uid, bool a_isTarget) {
+						const bool previewing = isPreviewing(a_hit.nifPath);
+						ImGui::PushID(a_uid);
+						ImGui::TableNextRow();
+						if (previewing) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, Theme::kRowSelectedCol32);
+						ImGui::TableNextColumn();
+						if (ImGui::Selectable(std::format("{}##vxSRow", a_isTarget ? Tr("this") : std::format("{:.0f}", a_hit.distance)).c_str(),
+								previewing, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) {
+							audition(a_hit.nifPath);
+						}
+						Widgets::Tooltip(TrF("Click to preview on the object\n{}", a_hit.nifPath).c_str());
+						ImGui::TableNextColumn();
+						ImGui::Text("%s [%s]", a_hit.displayName.c_str(), a_hit.sourcePlugin.c_str());
+						PreviewMark(previewing);
+						ImGui::TableNextColumn();
+						ImGui::TextColored(a_hit.hasParticlesOrEffect ? kGood : kMuted, "%s", a_hit.hasParticlesOrEffect ? "FX" : "-");
+						Widgets::Tooltip(a_hit.hasParticlesOrEffect ? Tr("Has particles or effect shaders.") : Tr("Plain model without particles."));
+						ImGui::TableNextColumn();
+						if (ImGui::SmallButton(Tr("Attach"))) attachNif(a_hit.displayName, a_hit.nifPath);
+						ImGui::SameLine(0.0f, 3.0f);
+						if (LibraryStar(lib->ContainsVfx(a_hit.nifPath))) {
+							toggleLib(a_hit.nifPath, a_hit.displayName, a_hit.sourcePlugin, a_hit.hasParticlesOrEffect ? "Mod FX" : "Mod 3D");
+						}
+						ImGui::PopID();
+					};
+					int rowId = 0;
+					for (const auto& t : a_snap.targetFxHits) drawScanRow(t, 1000 + rowId++, true);
+					for (const auto& n : a_snap.nearbyFxHits) drawScanRow(n, 2000 + rowId++, false);
+					ImGui::EndTable();
+				}
+				ImGui::EndTabItem();
+			}
+			ImGui::EndTabBar();
+		}
+
+		if (changed) {
+			s_suppress = 4;
+			Queue([copy = s_edited]() { Session()->PreviewVfx(copy); });
+		}
+	}
+}
