@@ -78,7 +78,12 @@ namespace Krypton::UI::EffectsTabs
 					}
 					Widgets::Tooltip(TrF("{}\nClick to edit its placement below.", att.nifPath).c_str());
 					ImGui::TableNextColumn();
-					ImGui::TextColored(kMuted, "%s", TrF("height {:.0f}, size x{:.2f}", att.offsetZ, att.scale).c_str());
+					if (Runtime::VfxAttachEngine::GetSingleton()->HasLoadFailed(att.nifPath)) {
+						ImGui::TextColored(kBad, "%s", Tr("file missing"));
+						Widgets::Tooltip(TrF("meshes\\{}\nThis file is not in your build (a plugin points at a missing mesh), so nothing is shown.", att.nifPath).c_str());
+					} else {
+						ImGui::TextColored(kMuted, "%s", TrF("height {:.0f}, size x{:.2f}", att.offsetZ, att.scale).c_str());
+					}
 					ImGui::SameLine();
 					if (LibraryStar(lib->ContainsVfx(att.nifPath))) toggleLib(att.nifPath, att.name, "", "Collected");
 					ImGui::TableNextColumn();
@@ -103,24 +108,52 @@ namespace Krypton::UI::EffectsTabs
 				s_selIdx = std::clamp(s_selIdx, 0, static_cast<int>(s_edited.attachments.size()) - 1);
 				auto& curAtt = s_edited.attachments[s_selIdx];
 				if (ImGui::CollapsingHeader(TrF("Placement of \"{}\"###vxEditHdr", curAtt.name).c_str())) {
-					float off[3]{ curAtt.offsetX, curAtt.offsetY, curAtt.offsetZ };
-					if (ImGui::DragFloat3(Tr("Offset X Y Z##vxOff"), off, 0.5f, -500.0f, 500.0f, "%.1f")) {
-						curAtt.offsetX = off[0];
-						curAtt.offsetY = off[1];
-						curAtt.offsetZ = off[2];
+					char nameBuf[96]{};
+					std::snprintf(nameBuf, sizeof(nameBuf), "%s", curAtt.name.c_str());
+					ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.5f);
+					if (ImGui::InputText(Tr("Name##vxName"), nameBuf, sizeof(nameBuf)) && nameBuf[0] != '\0') {
+						curAtt.name = nameBuf;
 						changed = true;
 					}
-					float rot[3]{ curAtt.rotX, curAtt.rotY, curAtt.rotZ };
+					ImGui::SameLine();
+					if (ImGui::SmallButton(Tr("Duplicate##vxDup"))) {
+						auto copy = curAtt;
+						copy.name += Tr(" (copy)");
+						s_edited.attachments.insert(s_edited.attachments.begin() + s_selIdx + 1, std::move(copy));
+						++s_selIdx;
+						changed = true;
+					}
+					Widgets::Tooltip(Tr("Add a second copy of this effect, e.g. to place it on the other side."));
+					ImGui::SameLine();
+					if (ImGui::SmallButton(Tr("Reset##vxReset"))) {
+						auto& a = s_edited.attachments[s_selIdx];
+						a.offsetX = a.offsetY = 0.0f;
+						a.offsetZ = 15.0f;
+						a.rotX = a.rotY = a.rotZ = 0.0f;
+						a.scale = 1.0f;
+						changed = true;
+					}
+					Widgets::Tooltip(Tr("Back to the default placement: 15 units above the object's origin, no rotation, size x1."));
+					auto& curAtt2 = s_edited.attachments[s_selIdx];  // re-fetched: Duplicate may reallocate
+					float off[3]{ curAtt2.offsetX, curAtt2.offsetY, curAtt2.offsetZ };
+					if (ImGui::DragFloat3(Tr("Offset X Y Z##vxOff"), off, 0.5f, -4096.0f, 4096.0f, "%.1f")) {
+						curAtt2.offsetX = off[0];
+						curAtt2.offsetY = off[1];
+						curAtt2.offsetZ = off[2];
+						changed = true;
+					}
+					float rot[3]{ curAtt2.rotX, curAtt2.rotY, curAtt2.rotZ };
 					if (ImGui::SliderFloat3(Tr("Rotation X Y Z##vxRot"), rot, -180.0f, 180.0f, "%.0f°")) {
-						curAtt.rotX = rot[0];
-						curAtt.rotY = rot[1];
-						curAtt.rotZ = rot[2];
+						curAtt2.rotX = rot[0];
+						curAtt2.rotY = rot[1];
+						curAtt2.rotZ = rot[2];
 						changed = true;
 					}
-					changed |= ImGui::SliderFloat(Tr("Size##vxSc"), &curAtt.scale, 0.05f, 6.0f, "%.2fx");
+					changed |= ImGui::SliderFloat(Tr("Size##vxSc"), &curAtt2.scale, 0.02f, 25.0f, "%.2fx", ImGuiSliderFlags_Logarithmic);
+					Widgets::Tooltip(Tr("Ctrl+click any field to type an exact value."));
 					ImGui::TextColored(kMuted, "%s", Tr("Active:"));
 					ImGui::SameLine();
-					changed |= DrawConditionSelector("vxCond", curAtt.condition);
+					changed |= DrawConditionSelector("vxCond", curAtt2.condition);
 				}
 			}
 		}

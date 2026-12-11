@@ -501,6 +501,13 @@ namespace Krypton::Runtime
 		return auditionNifPath_;
 	}
 
+	bool VfxAttachEngine::HasLoadFailed(std::string_view a_nifPath) const
+	{
+		const std::string key = NormalizeModelKey(a_nifPath);
+		std::shared_lock  lock(mutex_);
+		return protoFailedAt_.contains(key);
+	}
+
 	void VfxAttachEngine::RefreshAllLoaded()
 	{
 		auto* tes = RE::TES::GetSingleton();

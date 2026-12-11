@@ -57,6 +57,8 @@ namespace Krypton::Runtime
 		bool        ShowAudition(RE::TESObjectREFR* a_ref, std::string_view a_nifPath);
 		void        StopAudition();
 		std::string GetAuditionNifPath() const;
+		// True when the NIF could not be loaded on the last attempt (missing file, broken path in a plugin).
+		bool        HasLoadFailed(std::string_view a_nifPath) const;
 
 		void                   SetPreviewRule(RE::FormID a_refID, const VfxRule& a_rule);
 		void                   ClearPreviewRule(RE::FormID a_refID);

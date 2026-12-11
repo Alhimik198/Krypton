@@ -545,6 +545,15 @@
   "Asset not found in loose mod folders, Stock Game, or mounted BSAs.": "Файл не найден ни в папках модов, ни в папке игры, ни в архивах BSA.",
   "Base form carries no model path (no asset variants).": "У базовой формы нет модели (вариантов нет).",
   "MO2 build layout unknown — set [MO2] in Krypton.ini.": "Структура сборки MO2 неизвестна — укажите [MO2] в Krypton.ini.",
-  "Updated": "Обновлено"
+  "Updated": "Обновлено",
+    "file missing": "файла нет",
+    "meshes\\{}\nThis file is not in your build (a plugin points at a missing mesh), so nothing is shown.": "meshes\\{}\nЭтого файла нет в сборке (плагин ссылается на отсутствующую модель), поэтому эффект не отображается.",
+    "Duplicate": "Копия",
+    " (copy)": " (копия)",
+    "Add a second copy of this effect, e.g. to place it on the other side.": "Добавить вторую копию эффекта, например чтобы поставить её с другой стороны.",
+    "Reset": "Сброс",
+    "Back to the default placement: 15 units above the object's origin, no rotation, size x1.": "Вернуть размещение по умолчанию: 15 единиц над точкой привязки объекта, без поворота, размер x1.",
+    "Ctrl+click any field to type an exact value.": "Ctrl+щелчок по полю — ввести точное значение.",
+    "Effect file not found": "Файл эффекта не найден"
  }
 }

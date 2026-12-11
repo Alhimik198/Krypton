@@ -1905,9 +1905,18 @@ namespace Krypton::Preview
 			handle = refHandle_;
 		}
 		const std::string path{ a_nifPath };
-		Core::QueueMainTask([handle, path]() {
-			if (auto* ref = handle.get().get(); ref) {
-				Runtime::VfxAttachEngine::GetSingleton()->ShowAudition(ref, path);
+		Core::QueueMainTask([this, handle, path]() {
+			auto* ref = handle.get().get();
+			if (!ref) {
+				return;
+			}
+			auto*      engine = Runtime::VfxAttachEngine::GetSingleton();
+			const auto norm = Runtime::NormalizeModelKey(path);
+			const bool togglingOff = engine->GetAuditionNifPath() == norm;
+			if (!engine->ShowAudition(ref, path) && !togglingOff && engine->HasLoadFailed(norm)) {
+				// Otherwise the click looks like it did nothing: the plugin points at a file the build does not have.
+				std::scoped_lock lock(mutex_);
+				statusMessage_ = std::format("Effect file not found: meshes\\{}", norm);
 			}
 		});
 	}
