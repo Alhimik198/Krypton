@@ -234,6 +234,20 @@ namespace Krypton::Preview
 	private:
 		PreviewSession() = default;
 
+		// Shared life cycle of the five effect tabs (light, VFX, material, shader, sound);
+		// see PreviewEffects.cpp. Each *Axis struct tells the templates where its state lives.
+		struct LightAxis;
+		struct VfxAxis;
+		struct MaterialAxis;
+		struct ShaderAxis;
+		struct SoundAxis;
+		template <class A> void PreviewAxis(const typename A::Rule& a_cfg);
+		template <class A> void SaveAxis();
+		template <class A> void RevertAxis();
+		template <class A> void RemoveAxis();
+		template <class A> void RevertSavedAxis(Runtime::EffectScope a_scope, std::string_view a_key);
+		template <class A> void SyncAxisLocked(RE::TESObjectREFR* a_ref);
+
 		void InspectReference(RE::TESObjectREFR* a_ref, std::string_view a_source);
 		void UpdateTargetWorldPosLocked(RE::TESObjectREFR* a_ref);
 
