@@ -2,6 +2,7 @@
 #include "Preview/PreviewHelpers.h"
 #include "Core/MainTask.h"
 #include "Core/SaveGuard.h"
+#include "History/EditHistory.h"
 #include "Assets/EffectLibrary.h"
 #include "Assets/MeshVariantResolver.h"
 #include "BOS/BOSConfigParser.h"
@@ -352,6 +353,7 @@ namespace Krypton::Preview
 			}
 
 			transDirty_ = false;
+			transInLiveDrag_ = false;
 			if (const auto effTr = Runtime::TransformOverrideEngine::GetSingleton()->FindEffectiveRecord(a_ref); effTr) {
 				activeTransform_ = *effTr;
 				transActive_ = effTr->enabled && effTr->HasAnyEffect();
@@ -1508,12 +1510,29 @@ namespace Krypton::Preview
 			History::HistoryManager::GetSingleton()->RecordNote(refID, History::HistoryEventType::UserSaved,
 				std::format("Deleted reference {} [posA(..., -30000), flags(0x800)]", refSpec));
 
-			std::scoped_lock lock(mutex_);
-			deletedStack_.push_back(DeletedRefRecord{
+			DeletedRefRecord delRec{
 				handle,
 				refID,
 				refSpec.empty() ? FormUtils::FormatBosFormSpec(ref) : refSpec,
-				displayName });
+				displayName
+			};
+			{
+				History::EditStep step;
+				step.label = std::format("Deleted object: {}", displayName);
+				step.undo = [this, delRec]() {
+					if (!Core::SaveGuard::IsDeletedThisSession(delRec.refFormID)) {
+						return std::format("Already restored: {}", delRec.displayName);
+					}
+					{
+						std::scoped_lock lk(mutex_);
+						std::erase_if(deletedStack_, [&](const DeletedRefRecord& d) { return d.refFormID == delRec.refFormID; });
+					}
+					return RestoreDeletedNow(delRec);
+				};
+				History::EditHistory::GetSingleton()->Push(std::move(step));
+			}
+			std::scoped_lock lock(mutex_);
+			deletedStack_.push_back(std::move(delRec));
 			active_ = false;
 			isDirty_ = false;
 			meshDirty_ = false;
@@ -1547,32 +1566,37 @@ namespace Krypton::Preview
 		}
 
 		Core::QueueMainTask([this, rec]() {
-			Core::SaveGuard::UnmarkDeleted(rec.refFormID);
-			Core::SaveGuard::Untrack(rec.refFormID, Core::SaveGuard::kFormFlagsBits);
-			std::string msg;
-			if (!Override::OverrideGenerator::RemoveDisableTransform(rec.refBosSpec, msg)) {
-				logger::warn("[PreviewSession] UndoDelete INI removal warning: {}", msg);
-			} else {
-				BOS::BOSConfigParser::GetSingleton()->LoadAll();
-			}
-
-			auto* ref = rec.handle.get().get();
-			if (!ref && rec.refFormID != 0) {
-				ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(rec.refFormID);
-			}
-			if (!ref) {
-				std::scoped_lock lock(mutex_);
-				statusMessage_ = std::format("Removed INI delete rule for {}, but reference is not loaded in cell.", rec.refBosSpec);
-				return;
-			}
-
-			ref->Enable(false);
-			History::HistoryManager::GetSingleton()->RecordNote(rec.refFormID, History::HistoryEventType::UserRollback,
-				std::format("Undid delete for {}", rec.refBosSpec));
-			InspectReference(ref, "UndoDelete");
+			auto msg = RestoreDeletedNow(rec);
 			std::scoped_lock lock(mutex_);
-			statusMessage_ = std::format("Restored {} ({})", rec.displayName, rec.refBosSpec);
+			statusMessage_ = std::move(msg);
 		});
+	}
+
+	// Main thread: undo one delete (drop the BOS hide rule, show the object again).
+	std::string PreviewSession::RestoreDeletedNow(const DeletedRefRecord& a_rec)
+	{
+		Core::SaveGuard::UnmarkDeleted(a_rec.refFormID);
+		Core::SaveGuard::Untrack(a_rec.refFormID, Core::SaveGuard::kFormFlagsBits);
+		std::string msg;
+		if (!Override::OverrideGenerator::RemoveDisableTransform(a_rec.refBosSpec, msg)) {
+			logger::warn("[PreviewSession] UndoDelete INI removal warning: {}", msg);
+		} else {
+			BOS::BOSConfigParser::GetSingleton()->LoadAll();
+		}
+
+		auto* ref = a_rec.handle.get().get();
+		if (!ref && a_rec.refFormID != 0) {
+			ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_rec.refFormID);
+		}
+		if (!ref) {
+			return std::format("Removed INI delete rule for {}, but reference is not loaded in cell.", a_rec.refBosSpec);
+		}
+
+		ref->Enable(false);
+		History::HistoryManager::GetSingleton()->RecordNote(a_rec.refFormID, History::HistoryEventType::UserRollback,
+			std::format("Undid delete for {}", a_rec.refBosSpec));
+		InspectReference(ref, "UndoDelete");
+		return std::format("Restored {} ({})", a_rec.displayName, a_rec.refBosSpec);
 	}
 
 	void PreviewSession::RevertSavedBosRule(std::string_view a_section, std::string_view a_lhsSpec, bool a_isDelete)
@@ -1708,6 +1732,27 @@ namespace Krypton::Preview
 			norm.enabled = a_cfg.enabled;
 			handle = refHandle_;
 			refID = report_.refFormID;
+			if (a_isLiveDrag && !transInLiveDrag_) {
+				transInLiveDrag_ = true;
+				transDragStart_ = activeTransform_;
+			}
+			if (!a_isLiveDrag) {
+				const auto before = transInLiveDrag_ ? transDragStart_ : activeTransform_;
+				transInLiveDrag_ = false;
+				const auto same = [](const Runtime::TransformRule& a, const Runtime::TransformRule& b) {
+					return a.posX == b.posX && a.posY == b.posY && a.posZ == b.posZ && a.rotX == b.rotX && a.rotY == b.rotY &&
+					       a.rotZ == b.rotZ && a.scale == b.scale && a.staticLock == b.staticLock &&
+					       a.disableCollision == b.disableCollision && a.enabled == b.enabled && a.hasTransform == b.hasTransform;
+				};
+				if (before.refFormID == refID && !same(before, norm)) {
+					History::EditStep step;
+					step.label = std::format("Moved: {}", norm.displayName);
+					step.mergeKey = std::format("move:{:08X}", refID);
+					step.undo = [this, refID, before]() { return ApplyTransformPreviewState(refID, before); };
+					step.redo = [this, refID, norm]() { return ApplyTransformPreviewState(refID, norm); };
+					History::EditHistory::GetSingleton()->Push(std::move(step));
+				}
+			}
 			activeTransform_ = norm;
 			transActive_ = norm.enabled && norm.HasAnyEffect();
 			transDirty_ = true;
@@ -1748,11 +1793,14 @@ namespace Krypton::Preview
 		Core::QueueMainTask([this, rec, refID]() {
 			auto*       eng = Runtime::TransformOverrideEngine::GetSingleton();
 			std::string msg;
+			auto        before = eng->FindPersistentRecord(rec.refSpec);
 			if (!eng->SaveRecord(rec, msg)) {
 				std::scoped_lock lock(mutex_);
 				statusMessage_ = "Save failed: " + msg;
 				return;
 			}
+			PushTransformSaveStep(std::format("Saved position: {}", rec.displayName), rec.refSpec, refID,
+				std::move(before), eng->FindPersistentRecord(rec.refSpec));
 			Runtime::BookmarkManager::GetSingleton()->RecordCurrentPlayerLocation(rec.refSpec, rec.displayName);
 			eng->ClearPreviewRule(refID);
 			if (auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(refID); ref) {
@@ -1872,16 +1920,149 @@ namespace Krypton::Preview
 		});
 	}
 
+	void PreviewSession::PushTransformSaveStep(std::string a_label, const std::string& a_spec, RE::FormID a_refID,
+		std::optional<Runtime::TransformRule> a_before, std::optional<Runtime::TransformRule> a_after)
+	{
+		History::EditStep step;
+		step.label = std::move(a_label);
+		step.undo = [this, a_spec, a_refID, a_before]() { return ApplyTransformSavedState(a_spec, a_refID, a_before); };
+		step.redo = [this, a_spec, a_refID, a_after]() { return ApplyTransformSavedState(a_spec, a_refID, a_after); };
+		History::EditHistory::GetSingleton()->Push(std::move(step));
+	}
+
+	// Main thread: make the saved transform rule of a_spec equal a_state (nullopt = no rule), drop any preview.
+	std::string PreviewSession::ApplyTransformSavedState(const std::string& a_spec, RE::FormID a_refID,
+		const std::optional<Runtime::TransformRule>& a_state)
+	{
+		auto*       eng = Runtime::TransformOverrideEngine::GetSingleton();
+		std::string msg;
+		eng->ClearPreviewRule(a_refID);
+		if (a_state) {
+			if (!eng->SaveRecord(*a_state, msg)) {
+				return "Undo failed: " + msg;
+			}
+		} else if (eng->FindPersistentRecord(a_spec)) {
+			if (!eng->RemoveRecord(a_spec, msg)) {
+				return "Undo failed: " + msg;
+			}
+		}
+		auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_refID);
+		if (ref) {
+			eng->ApplyToRef(ref, false);
+		}
+		std::scoped_lock lock(mutex_);
+		if (active_ && report_.refFormID == a_refID) {
+			if (a_state) {
+				activeTransform_ = *a_state;
+			} else if (ref) {
+				activeTransform_ = Runtime::TransformOverrideEngine::CaptureFromRef(ref);
+			}
+			transActive_ = a_state && a_state->HasAnyEffect();
+			transDirty_ = false;
+			transInLiveDrag_ = false;
+			hasSavedTransForTarget_ = a_state.has_value();
+			UpdateTargetWorldPosLocked(ref);
+		}
+		return msg;
+	}
+
+	// Main thread: put an unsaved (preview) transform back on the object, as one gizmo move undone.
+	std::string PreviewSession::ApplyTransformPreviewState(RE::FormID a_refID, const Runtime::TransformRule& a_rule)
+	{
+		auto*      eng = Runtime::TransformOverrideEngine::GetSingleton();
+		auto*      ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_refID);
+		const auto saved = eng->FindPersistentRecord(a_rule.refSpec);
+		// Back at the saved (or untouched) state: no preview needed, the tab is clean again.
+		const bool atSaved = saved ? (saved->posX == a_rule.posX && saved->posY == a_rule.posY && saved->posZ == a_rule.posZ &&
+										 saved->rotX == a_rule.rotX && saved->rotY == a_rule.rotY && saved->rotZ == a_rule.rotZ &&
+										 saved->scale == a_rule.scale && saved->staticLock == a_rule.staticLock &&
+										 saved->disableCollision == a_rule.disableCollision) :
+		                             !a_rule.HasAnyEffect();
+		if (atSaved) {
+			eng->ClearPreviewRule(a_refID);
+		} else {
+			eng->SetPreviewRule(a_refID, a_rule);
+		}
+		if (ref) {
+			eng->ApplyToRef(ref, false);
+		}
+		std::scoped_lock lock(mutex_);
+		if (active_ && report_.refFormID == a_refID) {
+			activeTransform_ = (atSaved && ref && !saved) ? Runtime::TransformOverrideEngine::CaptureFromRef(ref) : a_rule;
+			transActive_ = a_rule.enabled && a_rule.HasAnyEffect();
+			transDirty_ = !atSaved;
+			transInLiveDrag_ = false;
+			hasSavedTransForTarget_ = saved.has_value();
+			UpdateTargetWorldPosLocked(ref);
+		}
+		return {};
+	}
+
+	void PreviewSession::UndoEdit()
+	{
+		RunEditStep(true);
+	}
+
+	void PreviewSession::RedoEdit()
+	{
+		RunEditStep(false);
+	}
+
+	void PreviewSession::RunEditStep(bool a_undo)
+	{
+		auto* eh = History::EditHistory::GetSingleton();
+		auto  step = a_undo ? eh->PopUndo() : eh->PopRedo();
+		if (!step) {
+			std::scoped_lock lock(mutex_);
+			statusMessage_ = a_undo ? "Nothing to undo." : "Nothing to redo.";
+			return;
+		}
+		Core::QueueMainTask([this, a_undo, step = std::move(*step)]() mutable {
+			std::string msg;
+			{
+				History::EditHistory::ReplayScope replay;
+				try {
+					msg = a_undo ? step.undo() : step.redo();
+				} catch (const std::exception& e) {
+					msg = std::format("Undo failed: {}", e.what());
+				}
+			}
+			const bool  failed = msg.starts_with("Undo failed");
+			const auto  label = step.label;
+			auto*       eh = History::EditHistory::GetSingleton();
+			if (failed) {
+				// Put it back where it was so the journal stays consistent.
+				if (a_undo) {
+					eh->PushUndoKeepRedo(std::move(step));
+				} else {
+					eh->PushRedo(std::move(step));
+				}
+			} else if (a_undo) {
+				eh->PushRedo(std::move(step));
+			} else {
+				eh->PushUndoKeepRedo(std::move(step));
+			}
+			logger::info("[EditHistory] {} '{}'{}", a_undo ? "Undo" : "Redo", label, failed ? " FAILED: " + msg : std::string{});
+			std::scoped_lock lock(mutex_);
+			statusMessage_ = failed ? msg : std::format("{}: {}", a_undo ? "Undone" : "Redone", label);
+		});
+	}
+
 	void PreviewSession::RevertSavedTransformRule(std::string_view a_refSpec)
 	{
 		const std::string spec{ a_refSpec };
 		Core::QueueMainTask([this, spec]() {
 			auto*       eng = Runtime::TransformOverrideEngine::GetSingleton();
 			std::string msg;
+			auto        before = eng->FindPersistentRecord(spec);
 			if (!eng->RemoveRecord(spec, msg)) {
 				std::scoped_lock lock(mutex_);
 				statusMessage_ = msg;
 				return;
+			}
+			if (before) {
+				PushTransformSaveStep(std::format("Removed position: {}", before->displayName), Runtime::NormalizeSpecKey(spec),
+					before->refFormID != 0 ? before->refFormID : FormUtils::ResolveFormSpec(spec), before, std::nullopt);
 			}
 			std::scoped_lock lock(mutex_);
 			if (active_ && Runtime::NormalizeSpecKey(report_.refBosSpec) == Runtime::NormalizeSpecKey(spec)) {
@@ -2377,6 +2558,13 @@ namespace Krypton::Preview
 			snap.targetWorldRadius = targetWorldRadius_;
 
 			snap.canUndoDelete = !deletedStack_.empty();
+			{
+				auto* eh = History::EditHistory::GetSingleton();
+				snap.canUndoEdit = eh->CanUndo();
+				snap.canRedoEdit = eh->CanRedo();
+				snap.undoEditLabel = eh->UndoLabel();
+				snap.redoEditLabel = eh->RedoLabel();
+			}
 			if (!deletedStack_.empty()) {
 				const auto& top = deletedStack_.back();
 				snap.lastDeletedLabel = std::format("{} ({})", top.displayName, top.refBosSpec);

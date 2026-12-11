@@ -68,6 +68,11 @@ namespace Krypton::Preview
 
 		// Delete / undo-delete & swap diagnostics
 		bool        canUndoDelete{ false };
+		// Session-wide edit journal (Ctrl+Z / Ctrl+Y)
+		bool        canUndoEdit{ false };
+		bool        canRedoEdit{ false };
+		std::string undoEditLabel;
+		std::string redoEditLabel;
 		std::string lastDeletedLabel;
 		bool        lastSwapFailed{ false };
 
@@ -151,6 +156,10 @@ namespace Krypton::Preview
 		void CancelAndClose();
 		void DeleteTarget();
 		void UndoLastDelete();
+
+		// Session-wide undo/redo of saved rules, gizmo moves and deletes (any object).
+		void UndoEdit();
+		void RedoEdit();
 
 		// 1. ENB Particle Light controls
 		void PreviewLight(const Runtime::EnbLightRecord& a_cfg);
@@ -248,6 +257,16 @@ namespace Krypton::Preview
 		template <class A> void RemoveAxis();
 		template <class A> void RevertSavedAxis(Runtime::EffectScope a_scope, std::string_view a_key);
 		template <class A> void SyncAxisLocked(RE::TESObjectREFR* a_ref);
+		template <class A> void PushAxisStep(std::string a_label, Runtime::EffectScope a_scope, std::string a_key, RE::FormID a_formID,
+			RE::FormID a_refID, std::optional<typename A::Rule> a_before, std::optional<typename A::Rule> a_after);
+		template <class A> std::string ApplyAxisState(Runtime::EffectScope a_scope, const std::string& a_key, RE::FormID a_formID,
+			RE::FormID a_refID, const std::optional<typename A::Rule>& a_state);
+
+		void        PushTransformSaveStep(std::string a_label, const std::string& a_spec, RE::FormID a_refID,
+				   std::optional<Runtime::TransformRule> a_before, std::optional<Runtime::TransformRule> a_after);
+		std::string ApplyTransformSavedState(const std::string& a_spec, RE::FormID a_refID, const std::optional<Runtime::TransformRule>& a_state);
+		std::string ApplyTransformPreviewState(RE::FormID a_refID, const Runtime::TransformRule& a_rule);
+		void        RunEditStep(bool a_undo);
 
 		void InspectReference(RE::TESObjectREFR* a_ref, std::string_view a_source);
 		void UpdateTargetWorldPosLocked(RE::TESObjectREFR* a_ref);
@@ -296,6 +315,11 @@ namespace Krypton::Preview
 		};
 
 		std::vector<DeletedRefRecord> deletedStack_;
+		std::string                   RestoreDeletedNow(const DeletedRefRecord& a_rec);
+
+		// Gizmo / slider drag in progress: the transform it started from (one undo step per drag).
+		bool                   transInLiveDrag_{ false };
+		Runtime::TransformRule transDragStart_{};
 		bool                          lastSwapFailed_{ false };
 
 		// 6 Object Effect Modules

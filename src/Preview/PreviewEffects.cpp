@@ -1,6 +1,7 @@
 #include "Preview/PreviewSession.h"
 #include "Preview/PreviewHelpers.h"
 #include "Core/MainTask.h"
+#include "History/EditHistory.h"
 #include "Assets/EffectLibrary.h"
 #include "Runtime/BookmarkManager.h"
 #include "Runtime/EffectShaderEngine.h"
@@ -27,6 +28,8 @@ namespace Krypton::Preview
 	// ---------------------------------------------------------------------------------------------
 	struct PreviewSession::LightAxis
 	{
+		static constexpr const char* kSavedLabel = "Saved light";
+		static constexpr const char* kRemovedLabel = "Removed light";
 		using Engine = Runtime::EnbLightEngine;
 		using Rule = Runtime::EnbLightRecord;
 		static constexpr bool        kStopAuditionOnPreview = true;
@@ -47,6 +50,8 @@ namespace Krypton::Preview
 
 	struct PreviewSession::VfxAxis
 	{
+		static constexpr const char* kSavedLabel = "Saved VFX";
+		static constexpr const char* kRemovedLabel = "Removed VFX";
 		using Engine = Runtime::VfxAttachEngine;
 		using Rule = Runtime::VfxRule;
 		static constexpr bool        kStopAuditionOnPreview = true;
@@ -67,6 +72,8 @@ namespace Krypton::Preview
 
 	struct PreviewSession::MaterialAxis
 	{
+		static constexpr const char* kSavedLabel = "Saved material";
+		static constexpr const char* kRemovedLabel = "Removed material";
 		using Engine = Runtime::MaterialOverrideEngine;
 		using Rule = Runtime::MaterialRule;
 		static constexpr bool        kStopAuditionOnPreview = false;
@@ -93,6 +100,8 @@ namespace Krypton::Preview
 
 	struct PreviewSession::ShaderAxis
 	{
+		static constexpr const char* kSavedLabel = "Saved shader";
+		static constexpr const char* kRemovedLabel = "Removed shader";
 		using Engine = Runtime::EffectShaderEngine;
 		using Rule = Runtime::EffectShaderRule;
 		static constexpr bool        kStopAuditionOnPreview = true;
@@ -113,6 +122,8 @@ namespace Krypton::Preview
 
 	struct PreviewSession::SoundAxis
 	{
+		static constexpr const char* kSavedLabel = "Saved sound";
+		static constexpr const char* kRemovedLabel = "Removed sound";
 		using Engine = Runtime::SoundAttachEngine;
 		using Rule = Runtime::SoundRule;
 		static constexpr bool        kStopAuditionOnPreview = false;
@@ -204,11 +215,15 @@ namespace Krypton::Preview
 		Core::QueueMainTask([this, rec, refID]() {
 			auto*       eng = A::Engine::GetSingleton();
 			std::string msg;
+			const auto  normKey = rec.scope == Runtime::EffectScope::ModelPath ? Runtime::NormalizeModelKey(rec.key) : Runtime::NormalizeSpecKey(rec.key);
+			auto        before = eng->FindPersistentRecord(rec.scope, normKey);
 			if (!eng->SaveRecord(rec, msg)) {
 				std::scoped_lock lock(mutex_);
 				statusMessage_ = "Save failed: " + msg;
 				return;
 			}
+			PushAxisStep<A>(std::format("{}: {}", A::kSavedLabel, rec.displayName.empty() ? normKey : rec.displayName),
+				rec.scope, normKey, rec.formID, refID, std::move(before), eng->FindPersistentRecord(rec.scope, normKey));
 			Runtime::BookmarkManager::GetSingleton()->RecordCurrentPlayerLocation(rec.key, rec.displayName);
 			A::ClearPreview(eng, refID);
 			eng->RefreshMatchingLoaded(rec.scope, rec.key, rec.formID);
@@ -288,12 +303,19 @@ namespace Krypton::Preview
 		Core::QueueMainTask([this, a_scope, key = std::string(a_key)]() {
 			auto*       eng = A::Engine::GetSingleton();
 			std::string msg;
+			const auto  normKey = a_scope == Runtime::EffectScope::ModelPath ? Runtime::NormalizeModelKey(key) : Runtime::NormalizeSpecKey(key);
+			auto        before = eng->FindPersistentRecord(a_scope, normKey);
 			if (!eng->RemoveRecord(a_scope, key, msg)) {
 				std::scoped_lock lock(mutex_);
 				statusMessage_ = msg;
 				return;
 			}
 			const RE::FormID id = (a_scope == Runtime::EffectScope::ModelPath) ? 0 : FormUtils::ResolveFormSpec(key);
+			if (before) {
+				const auto label = std::format("{}: {}", A::kRemovedLabel, before->displayName.empty() ? normKey : before->displayName);
+				PushAxisStep<A>(label, a_scope, normKey, id, a_scope == Runtime::EffectScope::Reference ? id : 0,
+					std::move(before), std::nullopt);
+			}
 			eng->RefreshMatchingLoaded(a_scope, key, id);
 			std::scoped_lock lock(mutex_);
 			if (active_) {
@@ -301,6 +323,58 @@ namespace Krypton::Preview
 			}
 			statusMessage_ = msg;
 		});
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	// Undo / redo of saved rules
+	// ---------------------------------------------------------------------------------------------
+
+	template <class A>
+	void PreviewSession::PushAxisStep(std::string a_label, Runtime::EffectScope a_scope, std::string a_key, RE::FormID a_formID,
+		RE::FormID a_refID, std::optional<typename A::Rule> a_before, std::optional<typename A::Rule> a_after)
+	{
+		History::EditStep step;
+		step.label = std::move(a_label);
+		step.undo = [this, a_scope, a_key, a_formID, a_refID, a_before]() {
+			return ApplyAxisState<A>(a_scope, a_key, a_formID, a_refID, a_before);
+		};
+		step.redo = [this, a_scope, a_key, a_formID, a_refID, a_after]() {
+			return ApplyAxisState<A>(a_scope, a_key, a_formID, a_refID, a_after);
+		};
+		History::EditHistory::GetSingleton()->Push(std::move(step));
+	}
+
+	// Main thread: make the saved rule (scope, key) equal a_state (nullopt = no rule) and show it.
+	template <class A>
+	std::string PreviewSession::ApplyAxisState(Runtime::EffectScope a_scope, const std::string& a_key, RE::FormID a_formID,
+		RE::FormID a_refID, const std::optional<typename A::Rule>& a_state)
+	{
+		auto*       eng = A::Engine::GetSingleton();
+		std::string msg;
+		if (a_refID != 0) {
+			A::ClearPreview(eng, a_refID);
+		}
+		if (a_state) {
+			if (!eng->SaveRecord(*a_state, msg)) {
+				return "Undo failed: " + msg;
+			}
+		} else if (eng->FindPersistentRecord(a_scope, a_key)) {
+			if (!eng->RemoveRecord(a_scope, a_key, msg)) {
+				return "Undo failed: " + msg;
+			}
+		}
+		eng->RefreshMatchingLoaded(a_scope, a_key, a_formID);
+		if (a_refID != 0) {
+			if (auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_refID); ref) {
+				eng->ApplyToHandle(ref->GetHandle());
+			}
+		}
+		std::scoped_lock lock(mutex_);
+		if (active_ && (report_.refFormID == a_refID || !A::DirtyOf(*this))) {
+			A::DirtyOf(*this) = false;
+			SyncAxisLocked<A>(refHandle_.get().get());
+		}
+		return msg;
 	}
 
 	// ---------------------------------------------------------------------------------------------

@@ -150,6 +150,7 @@ namespace Krypton::UI
 					{ Tr("Mouse wheel"), Tr("next / previous object under the cursor (when several overlap)") },
 					{ Tr("Hold right button"), Tr("free look: walk and look around, the panel stays open") },
 					{ "Ctrl+S", Tr("save all changes of the object") },
+					{ "Ctrl+Z / Ctrl+Y", Tr("undo / redo the last edit (saves, removals, moves, deletes)") },
 					{ "W / E / R / Q", Tr("gizmo: move / rotate / scale / off") },
 					{ "Shift / Ctrl", Tr("while dragging the gizmo: fine steps / snapping") },
 				};
@@ -402,6 +403,7 @@ namespace Krypton::UI
 			// Right-aligned group
 			const float deleteW = hasTarget ? ImGui::CalcTextSize(Tr("Delete object")).x + 20.0f : 0.0f;
 			float       rightW = deleteW;
+			rightW += ImGui::CalcTextSize(Tr("Undo##edit"), nullptr, true).x + ImGui::CalcTextSize(Tr("Redo##edit"), nullptr, true).x + 44.0f;
 			if (a_snap.canUndoDelete) rightW += ImGui::CalcTextSize(Tr("Restore deleted")).x + 28.0f;
 			if (bm->HasReturnLocation()) rightW += ImGui::CalcTextSize(Tr("Go back")).x + 28.0f;
 			const float rightX = ImGui::GetWindowContentRegionMax().x - rightW;
@@ -411,6 +413,23 @@ namespace Krypton::UI
 				ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), rightX));
 			}
 
+			ImGui::BeginDisabled(!a_snap.canUndoEdit);
+			if (ImGui::Button(Tr("Undo##edit"))) {
+				Queue([]() { Session()->UndoEdit(); });
+			}
+			ImGui::EndDisabled();
+			Widgets::Tooltip(a_snap.canUndoEdit ? TrF("Undo: {} (Ctrl+Z)", Widgets::TranslateStatus(a_snap.undoEditLabel)).c_str() :
+			                                      Tr("Nothing to undo yet. Saves, removals, gizmo moves and deletes can be undone (Ctrl+Z)."));
+			ImGui::SameLine(0.0f, 4.0f);
+			ImGui::BeginDisabled(!a_snap.canRedoEdit);
+			if (ImGui::Button(Tr("Redo##edit"))) {
+				Queue([]() { Session()->RedoEdit(); });
+			}
+			ImGui::EndDisabled();
+			if (a_snap.canRedoEdit) {
+				Widgets::Tooltip(TrF("Redo: {} (Ctrl+Y)", Widgets::TranslateStatus(a_snap.redoEditLabel)).c_str());
+			}
+			ImGui::SameLine();
 			if (bm->HasReturnLocation()) {
 				if (ImGui::Button(Tr("Go back##globalRet"))) {
 					Queue([]() { Session()->TeleportBack(); });
@@ -1200,6 +1219,13 @@ namespace Krypton::UI
 			}
 			if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false) && DirtyCount(a_snap) > 0) {
 				Queue([]() { Session()->SaveAllDirty(); });
+			}
+			if (io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false) && a_snap.canUndoEdit) {
+				Queue([]() { Session()->UndoEdit(); });
+			}
+			if (io.KeyCtrl && (ImGui::IsKeyPressed(ImGuiKey_Y, false) || (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false))) &&
+				a_snap.canRedoEdit) {
+				Queue([]() { Session()->RedoEdit(); });
 			}
 			if (!Settings::GetSingleton()->Get().gizmoHotkeys || io.KeyCtrl) {
 				return;
