@@ -52,6 +52,10 @@ namespace Krypton::UI
 	// up. Unknown strings fall back to English. Returned pointers stay valid for the whole session.
 	const char* Tr(const char* a_en);
 
+	// Marks an English string for translation without translating it now (for tables built once,
+	// e.g. panel titles; pass the stored pointer through Tr() when drawing). Seen by i18n_check.
+	constexpr const char* TrN(const char* a_en) { return a_en; }
+
 	// std::format with a translated format string (falls back to English if a translation is malformed).
 	template <class... Args>
 	std::string TrF(const char* a_fmt, Args&&... a_args)

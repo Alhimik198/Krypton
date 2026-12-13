@@ -19,6 +19,7 @@
 #include "UI/HotkeyManager.h"
 #include "UI/ObjectOverviewTab.h"
 #include "UI/OverlayRenderer.h"
+#include "UI/PanelRegistry.h"
 #include "UI/ScopeStats.h"
 #include "UI/Settings.h"
 #include "UI/Theme.h"
@@ -105,6 +106,7 @@ namespace Krypton::UI
 				return;
 			}
 			auto* settings = Settings::GetSingleton();
+			ImGui::TextColored(kAccent, "Krypton");
 			if (ImGui::BeginMenu(Tr("Settings"))) {
 				auto& s = settings->Edit();
 				bool  changed = false;
@@ -371,10 +373,6 @@ namespace Krypton::UI
 				!a_snap.auditionVfxNif.empty() || a_snap.auditionShaderID != 0 ||
 				a_snap.auditionSoundID != 0 || !a_snap.auditionLightPreset.empty();
 			const bool canDelete = a_snap.report.isSafeToSwap && a_snap.report.refFormID != 0 && a_snap.report.refFormID != 0x14;
-			const auto* bm = Runtime::BookmarkManager::GetSingleton();
-
-			ImGui::Separator();
-
 			if (hasTarget) {
 			ImGui::BeginDisabled(!anyDirty);
 			const std::string saveLbl = anyDirty ? TrF("Save ({})##globalSave", dirtyCount) : std::string(Tr("Save##globalSave"));
@@ -400,54 +398,13 @@ namespace Krypton::UI
 
 			}
 
-			// Right-aligned group
-			const float deleteW = hasTarget ? ImGui::CalcTextSize(Tr("Delete object")).x + 20.0f : 0.0f;
-			float       rightW = deleteW;
-			rightW += ImGui::CalcTextSize(Tr("Undo##edit"), nullptr, true).x + ImGui::CalcTextSize(Tr("Redo##edit"), nullptr, true).x + 44.0f;
-			if (a_snap.canUndoDelete) rightW += ImGui::CalcTextSize(Tr("Restore deleted")).x + 28.0f;
-			if (bm->HasReturnLocation()) rightW += ImGui::CalcTextSize(Tr("Go back")).x + 28.0f;
-			const float rightX = ImGui::GetWindowContentRegionMax().x - rightW;
-			if (hasTarget) {
-				ImGui::SameLine(rightX > ImGui::GetCursorPosX() + 8.0f ? rightX : 0.0f);
-			} else {
-				ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), rightX));
-			}
-
-			ImGui::BeginDisabled(!a_snap.canUndoEdit);
-			if (ImGui::Button(Tr("Undo##edit"))) {
-				Queue([]() { Session()->UndoEdit(); });
-			}
-			ImGui::EndDisabled();
-			Widgets::Tooltip(a_snap.canUndoEdit ? TrF("Undo: {} (Ctrl+Z)", Widgets::TranslateStatus(a_snap.undoEditLabel)).c_str() :
-			                                      Tr("Nothing to undo yet. Saves, removals, gizmo moves and deletes can be undone (Ctrl+Z)."));
-			ImGui::SameLine(0.0f, 4.0f);
-			ImGui::BeginDisabled(!a_snap.canRedoEdit);
-			if (ImGui::Button(Tr("Redo##edit"))) {
-				Queue([]() { Session()->RedoEdit(); });
-			}
-			ImGui::EndDisabled();
-			if (a_snap.canRedoEdit) {
-				Widgets::Tooltip(TrF("Redo: {} (Ctrl+Y)", Widgets::TranslateStatus(a_snap.redoEditLabel)).c_str());
-			}
-			ImGui::SameLine();
-			if (bm->HasReturnLocation()) {
-				if (ImGui::Button(Tr("Go back##globalRet"))) {
-					Queue([]() { Session()->TeleportBack(); });
-				}
-				Widgets::Tooltip(TrF("Teleport back to where you were before the last jump: {}", bm->GetReturnLocationLabel()).c_str());
-				ImGui::SameLine();
-			}
-			if (a_snap.canUndoDelete) {
-				if (ImGui::Button(Tr("Restore deleted##globalUndoDel"))) {
-					Queue([]() { Session()->UndoLastDelete(); });
-				}
-				Widgets::Tooltip(TrF("Brings back the last object you deleted: {}", a_snap.lastDeletedLabel).c_str());
-				ImGui::SameLine();
-			}
 			if (!hasTarget) {
-				ImGui::NewLine();
 				return;
 			}
+			// Delete sits at the right edge, away from Save.
+			const float deleteW = ImGui::CalcTextSize(Tr("Delete object##globalDel"), nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+			const float rightX = ImGui::GetWindowContentRegionMax().x - deleteW;
+			ImGui::SameLine(rightX > ImGui::GetCursorPosX() + 8.0f ? rightX : 0.0f);
 			ImGui::BeginDisabled(!canDelete);
 			if (Widgets::DangerButton(Tr("Delete object##globalDel"))) {
 				const auto name = a_snap.report.objectDisplayName;
@@ -1187,30 +1144,6 @@ namespace Krypton::UI
 		// ------------------------------------------------------------------------------------------
 		// Tabs
 		// ------------------------------------------------------------------------------------------
-		bool BeginStyledTab(const char* a_label, const char* a_id, int a_count, bool a_dirty, const char* a_tooltip = nullptr)
-		{
-			std::string title = a_label;
-			if (a_count > 0) title += std::format(" ({})", a_count);
-			if (a_dirty) title += " *";
-			title += "###";
-			title += a_id;
-
-			const bool highlight = (a_count > 0 || a_dirty);
-			ImGui::PushStyleColor(ImGuiCol_Text, a_dirty ? kWarn : (highlight ? Theme::kTabTextActive : Theme::kTabTextIdle));
-			if (highlight) {
-				ImGui::PushStyleColor(ImGuiCol_Tab, Theme::kTabCountedBg);
-			}
-			const bool openTab = ImGui::BeginTabItem(title.c_str());
-			ImGui::PopStyleColor(highlight ? 2 : 1);
-			if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-				std::string tip = a_tooltip ? a_tooltip : "";
-				if (a_count > 0) tip += (tip.empty() ? "" : "\n") + TrF("{} active on this object", a_count);
-				if (a_dirty) tip += (tip.empty() ? "" : "\n") + std::string(Tr("* = unsaved changes in this tab"));
-				if (!tip.empty()) ImGui::SetTooltip("%s", tip.c_str());
-			}
-			return openTab;
-		}
-
 		void HandleHotkeys(const Preview::SessionSnapshot& a_snap)
 		{
 			const ImGuiIO& io = ImGui::GetIO();
@@ -1302,133 +1235,333 @@ namespace Krypton::UI
 				Widgets::DialogChoice{ Tr("Discard and continue"), a_switch, true, false } });
 	}
 
+	// ==============================================================================================
+	// Layout: top bar (menus + toolbar), left dock, right dock (inspector), bottom bar (actions +
+	// status). The middle of the screen stays free for picking objects and dragging the gizmo.
+	// ==============================================================================================
+
+	namespace
+	{
+		// Per-frame values the registered panels read (computed once in Render).
+		struct FrameData
+		{
+			ObjectOverview::ObjectEffectCounts fx{};
+			int                                totalSaved{ 0 };
+			std::size_t                        backupCount{ 0 };
+		};
+		FrameData s_frame;
+		char      s_condBuf[256]{};
+		bool      s_dockSizeDirty{ false };
+
+		bool FxDirty(const Preview::SessionSnapshot& a_s)
+		{
+			return a_s.lightDirty || a_s.vfxDirty || a_s.matDirty || a_s.shaderDirty || a_s.soundDirty;
+		}
+
+		void RegisterBuiltins()
+		{
+			static bool s_done = false;
+			if (s_done) {
+				return;
+			}
+			s_done = true;
+			auto* reg = PanelRegistry::GetSingleton();
+
+			// ---- Left dock: finding objects and everything saved ----
+			reg->Add({ .id = "IdlePickTab", .title = TrN("Start"), .side = DockSide::Left, .order = 100,
+				.draw = [](const PanelContext& c) { DrawIdleView(c.snap, c.toggleKey, s_frame.backupCount); } });
+			reg->Add({ .id = "ChangesTab", .title = TrN("Changes"), .tooltip = TrN("Everything Krypton has saved in this load order."),
+				.side = DockSide::Left, .order = 200,
+				.badge = [](const PanelContext&) { return s_frame.totalSaved; },
+				.draw = [](const PanelContext& c) { DrawChangesTab(c.snap); } });
+
+			// ---- Right dock: the selected object ----
+			reg->Add({ .id = "ObjectFxTab", .title = TrN("Overview"), .tooltip = TrN("Everything Krypton changes on this object, in one list."),
+				.side = DockSide::Right, .order = 100, .needs = PanelNeeds::Target,
+				.badge = [](const PanelContext&) { return s_frame.fx.total; },
+				.dirty = [](const PanelContext& c) { return DirtyCount(c.snap) > 0; },
+				.draw = [](const PanelContext& c) { ObjectOverview::DrawObjectOverviewTab(c.snap); } });
+			reg->Add({ .id = "VariantsTab", .title = TrN("Model"), .tooltip = TrN("Swap the object for another form, or use another mod's model."),
+				.side = DockSide::Right, .order = 200, .needs = PanelNeeds::Target,
+				.badge = [](const PanelContext&) { return s_frame.fx.variants; },
+				.dirty = [](const PanelContext& c) { return c.snap.isDirty || c.snap.meshDirty; },
+				.draw = [](const PanelContext& c) { DrawVariantsTab(c.snap, s_condBuf, sizeof(s_condBuf)); } });
+			reg->Add({ .id = "TransformTab", .title = TrN("Position"), .tooltip = TrN("Move, rotate and scale; freeze physics; collision."),
+				.side = DockSide::Right, .order = 300, .needs = PanelNeeds::Target,
+				.badge = [](const PanelContext&) { return s_frame.fx.transform; },
+				.dirty = [](const PanelContext& c) { return c.snap.transDirty; },
+				.draw = [](const PanelContext& c) { EffectsTabs::DrawTransformTab(c.snap); } });
+			reg->Add({ .id = "EffectsTab", .title = TrN("Effects"), .tooltip = TrN("Light, visual effects, materials, shaders and sounds."),
+				.side = DockSide::Right, .order = 400, .needs = PanelNeeds::Target,
+				.badge = [](const PanelContext&) { const auto& f = s_frame.fx; return f.light + f.vfx + f.material + f.shader + f.sound; },
+				.dirty = [](const PanelContext& c) { return FxDirty(c.snap); } });
+			reg->Add({ .id = "LightTab", .parent = "EffectsTab", .title = TrN("Light"), .tooltip = TrN("Add ENB / particle lights to the object."),
+				.side = DockSide::Right, .order = 100, .needs = PanelNeeds::Target,
+				.badge = [](const PanelContext&) { return s_frame.fx.light; },
+				.dirty = [](const PanelContext& c) { return c.snap.lightDirty; },
+				.draw = [](const PanelContext& c) { EffectsTabs::DrawEnbLightTab(c.snap); } });
+			reg->Add({ .id = "VfxTab", .parent = "EffectsTab", .title = TrN("VFX"), .tooltip = TrN("Attach visual effects (fire, smoke, magic...) from any .nif."),
+				.side = DockSide::Right, .order = 200, .needs = PanelNeeds::Target,
+				.badge = [](const PanelContext&) { return s_frame.fx.vfx; },
+				.dirty = [](const PanelContext& c) { return c.snap.vfxDirty; },
+				.draw = [](const PanelContext& c) { EffectsTabs::DrawVfxTab(c.snap); } });
+			reg->Add({ .id = "MaterialTab", .parent = "EffectsTab", .title = TrN("Material"), .tooltip = TrN("Glow, shine, transparency or hide parts of the model."),
+				.side = DockSide::Right, .order = 300, .needs = PanelNeeds::Target,
+				.badge = [](const PanelContext&) { return s_frame.fx.material; },
+				.dirty = [](const PanelContext& c) { return c.snap.matDirty; },
+				.draw = [](const PanelContext& c) { EffectsTabs::DrawMaterialsTab(c.snap); } });
+			reg->Add({ .id = "ShaderTab", .parent = "EffectsTab", .title = TrN("Shader"), .tooltip = TrN("Overlay game effect shaders (burning, frost, ghost...)."),
+				.side = DockSide::Right, .order = 400, .needs = PanelNeeds::Target,
+				.badge = [](const PanelContext&) { return s_frame.fx.shader; },
+				.dirty = [](const PanelContext& c) { return c.snap.shaderDirty; },
+				.draw = [](const PanelContext& c) { EffectsTabs::DrawShadersTab(c.snap); } });
+			reg->Add({ .id = "SoundTab", .parent = "EffectsTab", .title = TrN("Sound"), .tooltip = TrN("Play sounds from the object in 3D."),
+				.side = DockSide::Right, .order = 500, .needs = PanelNeeds::Target,
+				.badge = [](const PanelContext&) { return s_frame.fx.sound; },
+				.dirty = [](const PanelContext& c) { return c.snap.soundDirty; },
+				.draw = [](const PanelContext& c) { EffectsTabs::DrawSoundsTab(c.snap); } });
+			reg->Add({ .id = "DetailsTab", .title = TrN("Details"), .tooltip = TrN("Technical information: rule files, BOS, MO2 sources, log."),
+				.side = DockSide::Right, .order = 900, .needs = PanelNeeds::Target,
+				.draw = [](const PanelContext& c) { DrawDetailsTab(c.snap, s_condBuf); } });
+
+			// ---- Toolbar ----
+			reg->AddToolbar({ .id = "pick", .align = ToolbarAlign::Left, .order = 100,
+				.draw = [](const PanelContext& c) {
+					if (ImGui::Button(Tr("Pick under crosshair##tb"))) {
+						InspectorUI::GuardedSwitch(c.snap, []() { Queue([]() { Session()->InspectUnderCrosshair(); }); });
+					}
+					Widgets::Tooltip(Tr("Selects the object in the middle of the screen (where the crosshair points)."));
+				} });
+			reg->AddToolbar({ .id = "history", .align = ToolbarAlign::Left, .order = 200,
+				.draw = [](const PanelContext& c) {
+					const auto& s = c.snap;
+					ImGui::BeginDisabled(!s.canUndoEdit);
+					if (ImGui::Button(Tr("Undo##edit"))) {
+						Queue([]() { Session()->UndoEdit(); });
+					}
+					ImGui::EndDisabled();
+					Widgets::Tooltip(s.canUndoEdit ? TrF("Undo: {} (Ctrl+Z)", Widgets::TranslateStatus(s.undoEditLabel)).c_str() :
+					                                 Tr("Nothing to undo yet. Saves, removals, gizmo moves and deletes can be undone (Ctrl+Z)."));
+					ImGui::SameLine(0.0f, 4.0f);
+					ImGui::BeginDisabled(!s.canRedoEdit);
+					if (ImGui::Button(Tr("Redo##edit"))) {
+						Queue([]() { Session()->RedoEdit(); });
+					}
+					ImGui::EndDisabled();
+					if (s.canRedoEdit) {
+						Widgets::Tooltip(TrF("Redo: {} (Ctrl+Y)", Widgets::TranslateStatus(s.redoEditLabel)).c_str());
+					}
+				} });
+			reg->AddToolbar({ .id = "navigate", .align = ToolbarAlign::Left, .order = 300,
+				.draw = [](const PanelContext& c) {
+					const auto* bm = Runtime::BookmarkManager::GetSingleton();
+					if (bm->HasReturnLocation()) {
+						if (ImGui::Button(Tr("Go back##globalRet"))) {
+							Queue([]() { Session()->TeleportBack(); });
+						}
+						Widgets::Tooltip(TrF("Teleport back to where you were before the last jump: {}", bm->GetReturnLocationLabel()).c_str());
+						ImGui::SameLine();
+					}
+					if (c.snap.canUndoDelete) {
+						if (ImGui::Button(Tr("Restore deleted##globalUndoDel"))) {
+							Queue([]() { Session()->UndoLastDelete(); });
+						}
+						Widgets::Tooltip(TrF("Brings back the last object you deleted: {}", c.snap.lastDeletedLabel).c_str());
+						ImGui::SameLine();
+					}
+					ImGui::NewLine();
+				} });
+
+			// Right side: show / hide the docks, close.
+			auto dockToggle = [](const char* a_label, bool& a_open, const char* a_tip) {
+				ImGui::PushStyleColor(ImGuiCol_Button, a_open ? ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive) : ImGui::GetStyleColorVec4(ImGuiCol_Button));
+				if (ImGui::Button(a_label)) {
+					a_open = !a_open;
+					Settings::GetSingleton()->SaveAsync();
+				}
+				ImGui::PopStyleColor();
+				Widgets::Tooltip(a_tip);
+			};
+			reg->AddToolbar({ .id = "docks", .align = ToolbarAlign::Right, .order = 100,
+				.width = [](const PanelContext&) {
+					const float pad = ImGui::GetStyle().FramePadding.x * 2.0f;
+					return ImGui::CalcTextSize(Tr("Lists##dockL"), nullptr, true).x + ImGui::CalcTextSize(Tr("Inspector##dockR"), nullptr, true).x +
+				           pad * 2.0f + ImGui::GetStyle().ItemSpacing.x;
+				},
+				.draw = [dockToggle](const PanelContext&) {
+					auto& s = Settings::GetSingleton()->Edit();
+					dockToggle(Tr("Lists##dockL"), s.leftDockOpen, Tr("Show or hide the left panel (search, recent objects, saved changes)."));
+					ImGui::SameLine();
+					dockToggle(Tr("Inspector##dockR"), s.rightDockOpen, Tr("Show or hide the right panel (the selected object)."));
+				} });
+			reg->AddToolbar({ .id = "close", .align = ToolbarAlign::Right, .order = 900,
+				.width = [](const PanelContext&) { return ImGui::CalcTextSize(Tr("Close##krClose"), nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f; },
+				.draw = [](const PanelContext& c) {
+					if (ImGui::Button(Tr("Close##krClose"))) {
+						InspectorUI::RequestClose();
+					}
+					Widgets::Tooltip(TrF("Close Krypton ({})", c.toggleKey).c_str());
+				} });
+		}
+
+		constexpr ImGuiWindowFlags kBarFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+		                                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+		                                       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse;
+
+		void PrepareWindow(ImVec2 a_pos, ImVec2 a_size)
+		{
+			ImGui::SetNextWindowPos(a_pos, ImGuiCond_Always);
+			ImGui::SetNextWindowSize(a_size, ImGuiCond_Always);
+			if (OverlayRenderer::GetSingleton()->IsFreeLook()) {
+				ImGui::SetNextWindowBgAlpha(0.55f);
+			}
+		}
+
+		float TopBarHeight()
+		{
+			return ImGui::GetFrameHeight() * 2.0f + ImGui::GetStyle().WindowPadding.y * 2.0f;
+		}
+
+		float BottomBarHeight()
+		{
+			return FooterHeight() + ImGui::GetStyle().WindowPadding.y * 2.0f;
+		}
+
+		void DrawTopBar(const PanelContext& a_ctx)
+		{
+			const ImGuiViewport* vp = ImGui::GetMainViewport();
+			PrepareWindow(vp->WorkPos, ImVec2(vp->WorkSize.x, TopBarHeight()));
+			if (ImGui::Begin("##KryptonTop", nullptr, kBarFlags | ImGuiWindowFlags_MenuBar)) {
+				DrawMenuBar(a_ctx.toggleKey);
+				auto* reg = PanelRegistry::GetSingleton();
+				bool  first = true;
+				for (const auto* t : reg->Toolbar(ToolbarAlign::Left)) {
+					if (!first) ImGui::SameLine(0.0f, 14.0f);
+					first = false;
+					ImGui::PushID(t->id.c_str());
+					ImGui::BeginGroup();
+					t->draw(a_ctx);
+					ImGui::EndGroup();
+					ImGui::PopID();
+				}
+				const auto right = reg->Toolbar(ToolbarAlign::Right);
+				float      rightW = 0.0f;
+				for (const auto* t : right) {
+					rightW += (t->width ? t->width(a_ctx) : 80.0f) + 14.0f;
+				}
+				const float x = ImGui::GetWindowContentRegionMax().x - rightW + 14.0f;
+				for (const auto* t : right) {
+					ImGui::SameLine(t == right.front() ? std::max(x, ImGui::GetCursorPosX()) : 0.0f, 14.0f);
+					ImGui::PushID(t->id.c_str());
+					ImGui::BeginGroup();
+					t->draw(a_ctx);
+					ImGui::EndGroup();
+					ImGui::PopID();
+				}
+			}
+			ImGui::End();
+		}
+
+		// A dock window glued to one screen edge; its inner edge can be dragged to resize.
+		bool BeginDock(const char* a_id, DockSide a_side, float& a_width, float a_top, float a_bottom)
+		{
+			const ImGuiViewport* vp = ImGui::GetMainViewport();
+			const float          vw = vp->WorkSize.x;
+			const float          h = std::max(120.0f, vp->WorkSize.y - a_top - a_bottom);
+			const bool           left = a_side == DockSide::Left;
+			const float          minW = left ? 220.0f : 400.0f;
+			const float          maxW = std::max(minW, vw * (left ? 0.4f : 0.55f));
+			const float          defW = left ? std::clamp(vw * 0.2f, 280.0f, 420.0f) : std::clamp(vw * 0.32f, 460.0f, 640.0f);
+			const float          w = std::clamp(a_width > 0.0f ? a_width : defW, minW, maxW);
+
+			ImGui::SetNextWindowSizeConstraints(ImVec2(minW, h), ImVec2(maxW, h));
+			PrepareWindow(ImVec2(left ? vp->WorkPos.x : vp->WorkPos.x + vw - w, vp->WorkPos.y + a_top), ImVec2(w, h));
+			const bool open = ImGui::Begin(a_id, nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove |
+			                                                ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);
+			const float newW = ImGui::GetWindowWidth();
+			if (std::abs(newW - w) > 0.5f) {
+				a_width = newW;
+				s_dockSizeDirty = true;
+			}
+			return open;
+		}
+
+		void DrawNothingSelected()
+		{
+			ImGui::Spacing();
+			ImGui::PushStyleColor(ImGuiCol_ChildBg, Theme::kCardBg);
+			ImGui::BeginChild("##noSel", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+			ImGui::TextColored(kAccent, "%s", Tr("Nothing selected"));
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextColored(kMuted, "%s", Tr("Click an object in the game world, or pick one from the list on the left."));
+			ImGui::PopTextWrapPos();
+			ImGui::EndChild();
+			ImGui::PopStyleColor();
+		}
+	}
+
 	void InspectorUI::Render()
 	{
 		if (!OverlayRenderer::GetSingleton()->IsVisible()) {
 			return;
 		}
+		RegisterBuiltins();
 
 		const auto        snap = Session()->GetSnapshot();
 		const std::string toggleKey = HotkeyManager::GetSingleton()->GetToggleKeyName();
 		Widgets::TrackStatus(snap.statusMessage);
 		TrackRecent(snap);
 		HandleCloseRequest(snap);
-
-		const ImGuiViewport* vp = ImGui::GetMainViewport();
-		const float          winW = std::min(680.0f, std::max(560.0f, vp->WorkSize.x * 0.42f));
-		const float          winH = std::min(880.0f, std::max(640.0f, vp->WorkSize.y - 64.0f));
-		ImGui::SetNextWindowPos(ImVec2(std::max(vp->WorkPos.x + 12.0f, vp->WorkPos.x + vp->WorkSize.x - winW - 20.0f), vp->WorkPos.y + 36.0f),
-			ImGuiCond_FirstUseEver);
-		ImGui::SetNextWindowSize(ImVec2(winW, winH), ImGuiCond_FirstUseEver);
-		ImGui::SetNextWindowSizeConstraints(ImVec2(500.0f, 400.0f), ImVec2(vp->WorkSize.x - 24.0f, vp->WorkSize.y - 24.0f));
-		if (OverlayRenderer::GetSingleton()->IsFreeLook()) {
-			ImGui::SetNextWindowBgAlpha(0.55f);
-		}
-
-		bool       open = true;
-		const auto title = std::format("Krypton [{}]###KryptonWin", toggleKey);
-		if (!ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_MenuBar)) {
-			ImGui::End();
-			return;
-		}
-		if (!open) {
-			RequestClose();
-		}
-
-		DrawMenuBar(toggleKey);
+		HandleHotkeys(snap);  // undo / redo work with nothing selected too
 
 		auto& cache = GetSavedChangesCache();
 		cache.RefreshIfDue();
-		const int totalSaved = static_cast<int>(cache.TotalCount());
+		s_frame.totalSaved = static_cast<int>(cache.TotalCount());
+		s_frame.backupCount = cache.backups.size();
+		s_frame.fx = snap.active ? ObjectOverview::GetObjectEffectCounts(snap) : ObjectOverview::ObjectEffectCounts{};
 		TransformGizmo::GetSingleton()->NotifyTransformTabOpen(false);
-		const std::string idleHint = TrF("Click an object to edit it. Hold the right mouse button to look around. {}: close.", toggleKey);
 
-		if (!snap.active) {
-			ImGui::BeginChild("##idleBody", ImVec2(0.0f, -FooterHeight()));
-			if (ImGui::BeginTabBar("##kryptonIdleTabs")) {
-				if (BeginStyledTab(Tr("Start"), "IdlePickTab", -1, false)) {
-					DrawIdleView(snap, toggleKey, cache.backups.size());
-					ImGui::EndTabItem();
-				}
-				if (BeginStyledTab(Tr("Changes"), "ChangesTab", totalSaved, false, Tr("Everything Krypton has saved in this load order."))) {
-					DrawChangesTab(snap);
-					ImGui::EndTabItem();
-				}
-				ImGui::EndTabBar();
+		const PanelContext ctx{ snap, toggleKey };
+		auto*              reg = PanelRegistry::GetSingleton();
+		auto&              ui = Settings::GetSingleton()->Edit();
+		const float        top = TopBarHeight();
+		const float        bottom = BottomBarHeight();
+
+		DrawTopBar(ctx);
+
+		if (ui.leftDockOpen) {
+			if (BeginDock("##KryptonLeft", DockSide::Left, ui.leftDockW, top, bottom)) {
+				reg->DrawTabs(DockSide::Left, "", ctx);
 			}
-			ImGui::EndChild();
-			DrawActionBar(snap);
-			Widgets::DrawStatusBar(idleHint.c_str());
-			Widgets::DrawDialogs();
 			ImGui::End();
-			return;
 		}
 
-		HandleHotkeys(snap);
-		DrawTargetHeader(snap);
-		ImGui::Separator();
-
-		const auto fx = ObjectOverview::GetObjectEffectCounts(snap);
-		const bool varDirty = snap.isDirty || snap.meshDirty;
-		const bool fxDirty = snap.lightDirty || snap.vfxDirty || snap.matDirty || snap.shaderDirty || snap.soundDirty;
-		const int  fxCount = fx.light + fx.vfx + fx.material + fx.shader + fx.sound;
-
-		static char condBuf[256]{};
-		ImGui::BeginChild("##activeBody", ImVec2(0.0f, -FooterHeight()));
-		if (ImGui::BeginTabBar("##kryptonTabs", ImGuiTabBarFlags_FittingPolicyScroll)) {
-			if (BeginStyledTab(Tr("Overview"), "ObjectFxTab", fx.total, DirtyCount(snap) > 0, Tr("Everything Krypton changes on this object, in one list."))) {
-				ObjectOverview::DrawObjectOverviewTab(snap);
-				ImGui::EndTabItem();
-			}
-			if (BeginStyledTab(Tr("Model"), "VariantsTab", fx.variants, varDirty, Tr("Swap the object for another form, or use another mod's model."))) {
-				DrawVariantsTab(snap, condBuf, sizeof(condBuf));
-				ImGui::EndTabItem();
-			}
-			if (BeginStyledTab(Tr("Position"), "TransformTab", fx.transform, snap.transDirty, Tr("Move, rotate and scale; freeze physics; collision."))) {
-				EffectsTabs::DrawTransformTab(snap);
-				ImGui::EndTabItem();
-			}
-			if (BeginStyledTab(Tr("Effects"), "EffectsTab", fxCount, fxDirty, Tr("Light, visual effects, materials, shaders and sounds."))) {
-				if (ImGui::BeginTabBar("##fxSubTabs", ImGuiTabBarFlags_FittingPolicyScroll)) {
-					if (BeginStyledTab(Tr("Light"), "LightTab", fx.light, snap.lightDirty, Tr("Add ENB / particle lights to the object."))) {
-						EffectsTabs::DrawEnbLightTab(snap);
-						ImGui::EndTabItem();
-					}
-					if (BeginStyledTab("VFX", "VfxTab", fx.vfx, snap.vfxDirty, Tr("Attach visual effects (fire, smoke, magic...) from any .nif."))) {
-						EffectsTabs::DrawVfxTab(snap);
-						ImGui::EndTabItem();
-					}
-					if (BeginStyledTab(Tr("Material"), "MaterialTab", fx.material, snap.matDirty, Tr("Glow, shine, transparency or hide parts of the model."))) {
-						EffectsTabs::DrawMaterialsTab(snap);
-						ImGui::EndTabItem();
-					}
-					if (BeginStyledTab(Tr("Shader"), "ShaderTab", fx.shader, snap.shaderDirty, Tr("Overlay game effect shaders (burning, frost, ghost...)."))) {
-						EffectsTabs::DrawShadersTab(snap);
-						ImGui::EndTabItem();
-					}
-					if (BeginStyledTab(Tr("Sound"), "SoundTab", fx.sound, snap.soundDirty, Tr("Play sounds from the object in 3D."))) {
-						EffectsTabs::DrawSoundsTab(snap);
-						ImGui::EndTabItem();
-					}
-					ImGui::EndTabBar();
+		if (ui.rightDockOpen) {
+			if (BeginDock("##KryptonRight", DockSide::Right, ui.rightDockW, top, bottom)) {
+				if (snap.active) {
+					DrawTargetHeader(snap);
+					ImGui::Separator();
+				} else {
+					DrawNothingSelected();
 				}
-				ImGui::EndTabItem();
+				reg->DrawTabs(DockSide::Right, "", ctx);
 			}
-			if (BeginStyledTab(Tr("Changes"), "ChangesTab", totalSaved, false, Tr("Everything Krypton has saved in this load order."))) {
-				DrawChangesTab(snap);
-				ImGui::EndTabItem();
-			}
-			if (BeginStyledTab(Tr("Details"), "DetailsTab", -1, false, Tr("Technical information: rule files, BOS, MO2 sources, log."))) {
-				DrawDetailsTab(snap, condBuf);
-				ImGui::EndTabItem();
-			}
-			ImGui::EndTabBar();
+			ImGui::End();
 		}
-		ImGui::EndChild();
 
-		// Save / Discard / Delete live at the bottom, next to the status line, on every tab.
-		DrawActionBar(snap);
-		Widgets::DrawStatusBar(idleHint.c_str());
+		if (s_dockSizeDirty && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+			s_dockSizeDirty = false;
+			Settings::GetSingleton()->SaveAsync();
+		}
+
+		// Save / Discard / Delete and the status line, full width at the bottom.
+		const ImGuiViewport* vp = ImGui::GetMainViewport();
+		PrepareWindow(ImVec2(vp->WorkPos.x, vp->WorkPos.y + vp->WorkSize.y - bottom), ImVec2(vp->WorkSize.x, bottom));
+		if (ImGui::Begin("##KryptonBottom", nullptr, kBarFlags)) {
+			DrawActionBar(snap);
+			const std::string idleHint = TrF("Click an object to edit it. Hold the right mouse button to look around. {}: close.", toggleKey);
+			Widgets::DrawStatusBar(idleHint.c_str());
+		}
 		Widgets::DrawDialogs();
 		ImGui::End();
 	}

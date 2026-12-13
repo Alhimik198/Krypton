@@ -12,6 +12,11 @@ namespace Krypton::UI
 		bool        confirmDangerous{ true };
 		bool        gizmoHotkeys{ true };  // W / E / R / Q switch gizmo mode
 		bool        showToasts{ true };
+		// Side panels (docked to the screen edges). Width 0 = automatic from the screen size.
+		float       leftDockW{ 0.0f };
+		float       rightDockW{ 0.0f };
+		bool        leftDockOpen{ true };
+		bool        rightDockOpen{ true };
 		std::vector<std::string> recentRefs;  // most recent first, "spec|display name"
 	};
 

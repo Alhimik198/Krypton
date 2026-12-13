@@ -38,6 +38,10 @@ namespace Krypton::UI
 			data_.confirmDangerous = j.value("confirmDangerous", true);
 			data_.gizmoHotkeys = j.value("gizmoHotkeys", true);
 			data_.showToasts = j.value("showToasts", true);
+			data_.leftDockW = std::clamp(j.value("leftDockW", 0.0f), 0.0f, 4000.0f);
+			data_.rightDockW = std::clamp(j.value("rightDockW", 0.0f), 0.0f, 4000.0f);
+			data_.leftDockOpen = j.value("leftDockOpen", true);
+			data_.rightDockOpen = j.value("rightDockOpen", true);
 			if (const auto r = j.find("recentRefs"); r != j.end() && r->is_array()) {
 				for (const auto& v : *r) {
 					if (v.is_string()) {
@@ -59,6 +63,10 @@ namespace Krypton::UI
 		j["confirmDangerous"] = data_.confirmDangerous;
 		j["gizmoHotkeys"] = data_.gizmoHotkeys;
 		j["showToasts"] = data_.showToasts;
+		j["leftDockW"] = data_.leftDockW;
+		j["rightDockW"] = data_.rightDockW;
+		j["leftDockOpen"] = data_.leftDockOpen;
+		j["rightDockOpen"] = data_.rightDockOpen;
 		j["recentRefs"] = data_.recentRefs;
 		std::thread([text = j.dump(2)]() {
 			static std::mutex s_mutex;

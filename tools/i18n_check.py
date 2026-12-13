@@ -14,7 +14,7 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CALL = re.compile(r'\bTrF?\(\s*((?:"(?:[^"\\]|\\.)*"\s*)+)')
+CALL = re.compile(r'\bTr[FN]?\(\s*((?:"(?:[^"\\]|\\.)*"\s*)+)')
 LIT = re.compile(r'"((?:[^"\\]|\\.)*)"')
 PH = re.compile(r"%[-+ #0]*\d*(?:\.\d+)?(?:zu|llu|lld|ll[dux]|l[dux]|[dfsxXuci])|%%|\{[^{}]*\}")
 
