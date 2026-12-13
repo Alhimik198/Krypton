@@ -199,7 +199,7 @@
   "Texture": "Текстура",
   "Changes": "Изменения",
   "Shader: {}\nTexture: {}": "Шейдер: {}\nТекстура: {}",
-  "Point at a row: that part blinks on the object.": "Наведите на строку — эта часть мигнёт на объекте.",
+  "Point at or click a row: that part blinks on the object.": "Наведите на строку или нажмите её — эта часть мигнёт на объекте.",
   "Part \"{}\"": "Часть «{}»",
   "Hide": "Скрыть",
   "Make this part invisible (e.g. remove a cloth or a candle from a model).": "Сделать часть невидимой (например, убрать скатерть или свечу с модели).",

@@ -32,6 +32,18 @@ namespace Krypton::Runtime
 			return false;
 		}
 
+		// Shader flags (own emit, two-sided, snow) pick the shader technique when the render
+		// passes are built. Clearing the passes alone keeps the old technique, so a glow switched
+		// on here never showed. Rebuild the passes the way the engine does after flag changes.
+		void RebuildShader(RE::BSGeometry* a_geo, RE::BSShaderProperty* a_sp)
+		{
+			a_sp->DoClearRenderPasses();
+			if (auto* lp = skyrim_cast<RE::BSLightingShaderProperty*>(a_sp); lp) {
+				lp->SetupGeometry(a_geo);
+				lp->FinishSetupGeometry(a_geo);
+			}
+		}
+
 		std::vector<RE::BSGeometry*> CollectTargetGeometries(RE::TESObjectREFR* a_ref)
 		{
 			std::vector<RE::BSGeometry*> out;
@@ -441,7 +453,7 @@ namespace Krypton::Runtime
 						if (!gs.hadAlphaProp) {
 							geo->GetGeometryRuntimeData().alphaProperty.reset();
 						}
-						sp->DoClearRenderPasses();
+						RebuildShader(geo, sp);
 					}
 				}
 				ReleaseSnapshot(it->second);
@@ -514,7 +526,7 @@ namespace Krypton::Runtime
 						if (!orig->hadAlphaProp) {
 							geo->GetGeometryRuntimeData().alphaProperty.reset();
 						}
-						sp->DoClearRenderPasses();
+						RebuildShader(geo, sp);
 					}
 				}
 				continue;
@@ -608,7 +620,7 @@ namespace Krypton::Runtime
 				}
 			}
 
-			sp->DoClearRenderPasses();
+			RebuildShader(geo, sp);
 		}
 		return true;
 	}

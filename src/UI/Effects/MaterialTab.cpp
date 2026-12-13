@@ -106,6 +106,10 @@ namespace Krypton::UI::EffectsTabs
 						ImGui::TableNextColumn();
 						if (ImGui::Selectable(std::format("{}  #{}##sm", sm.name, sm.index).c_str(), i == s_selShapeIdx, ImGuiSelectableFlags_SpanAllColumns)) {
 							s_selShapeIdx = i;
+							// Clicking a row blinks that part too (hover only fires once per row).
+							Queue([refID = r.refFormID, idx = sm.index]() {
+								Runtime::MaterialOverrideEngine::GetSingleton()->FlashSubMesh(refID, static_cast<std::uint32_t>(idx));
+							});
 						}
 						if (ImGui::IsItemHovered()) {
 							hoveredPart = static_cast<int>(sm.index);
@@ -129,7 +133,7 @@ namespace Krypton::UI::EffectsTabs
 						});
 					}
 				}
-				ImGui::TextColored(kMuted, "%s", Tr("Point at a row: that part blinks on the object."));
+				ImGui::TextColored(kMuted, "%s", Tr("Point at or click a row: that part blinks on the object."));
 
 				Runtime::SubMeshOverride* curOv = findPartByShape(info.index);
 				Runtime::SubMeshOverride  view = curOv ? *curOv : Runtime::SubMeshOverride{};
