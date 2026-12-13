@@ -529,6 +529,7 @@
   "No loaded object at click point": "В точке щелчка нет загруженного объекта",
   "No object under crosshair": "Под прицелом нет объекта",
   "Overlapping reference is no longer loaded": "Перекрывающийся объект уже выгружен",
+  "Selected": "Выбрано",
   "Nothing to revert": "Отменять нечего",
   "Nothing to undelete.": "Возвращать нечего.",
   "Mesh rule already removed.": "Правило модели уже удалено.",

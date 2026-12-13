@@ -370,8 +370,17 @@ namespace Krypton::Preview
 			activeShaderHits_.clear();
 			nearbySoundHits_.clear();
 
-			statusMessage_ = std::format("Acquired via {} | Certainty: {} | Variants: {}",
-				a_source, BOS::CertaintyToString(report_.swapCertainty), unified_.size());
+			// User-facing: just the object name (translated prefix), plus the position among
+			// overlapping objects under the cursor when there is more than one. The technical
+			// details (pick source, BOS certainty, candidate counts) go to the log below.
+			const std::string shownName = report_.objectDisplayName.empty()
+			                                  ? FormUtils::FormatHexFormID(report_.refFormID)
+			                                  : report_.objectDisplayName;
+			if (a_source.starts_with("MousePick") && rayHits_.size() > 1) {
+				statusMessage_ = std::format("Selected: {} [{}/{}]", shownName, rayHitIndex_ + 1, rayHits_.size());
+			} else {
+				statusMessage_ = std::format("Selected: {}", shownName);
+			}
 
 			logger::info("[PreviewSession] Inspect Ref={} ('{}') via {} | OrigBase={} ({}) | CurBase={} ({}) | Swapped={} ({}) | Candidates={} Meshes={}",
 				FormUtils::FormatHexFormID(report_.refFormID),
