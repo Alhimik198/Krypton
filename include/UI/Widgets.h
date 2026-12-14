@@ -63,4 +63,9 @@ namespace Krypton::UI::Widgets
 	const char* TextureSlotName(std::size_t a_slot);
 	// "textures: color, normal" for the replaced slots ("" when none), translated.
 	std::string SummarizeTextures(const std::array<std::string, 8>& a_slots);
+
+	// Tooltip for the last item with a picture of a .dds (loaded by the game's own texture loader,
+	// from loose files or BSAs; the first hover queues the load, the picture shows once ready).
+	// a_path: "textures\\...\\x.dds" or relative to Data\textures. Cube maps show text only.
+	void TexturePreviewTooltip(const std::string& a_path, const std::string& a_text, bool a_cubeMap = false);
 }

@@ -457,4 +457,63 @@ namespace Krypton::UI::Widgets
 		}
 		return list.empty() ? std::string{} : TrF("textures: {}", list);
 	}
+
+	namespace
+	{
+		struct PreviewEntry
+		{
+			RE::NiPointer<RE::NiTexture> tex;
+			std::uint64_t                lastUse{ 0 };
+		};
+
+		std::string PreviewKey(std::string a_path)
+		{
+			std::ranges::replace(a_path, '/', '\\');
+			std::ranges::transform(a_path, a_path.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+			if (!a_path.starts_with("textures\\")) {
+				a_path = "textures\\" + a_path;
+			}
+			return a_path;
+		}
+	}
+
+	void TexturePreviewTooltip(const std::string& a_path, const std::string& a_text, bool a_cubeMap)
+	{
+		if (!ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+			return;
+		}
+		static std::unordered_map<std::string, PreviewEntry> s_cache;
+		static std::uint64_t                                 s_tick = 0;
+		++s_tick;
+
+		ImGui::BeginTooltip();
+		if (!a_text.empty()) {
+			ImGui::TextUnformatted(a_text.c_str());
+		}
+		if (!a_path.empty() && !a_cubeMap) {
+			const std::string key = PreviewKey(a_path);
+			auto              it = s_cache.find(key);
+			if (it == s_cache.end()) {
+				if (s_cache.size() >= 48) {  // drop the least recently shown
+					auto oldest = std::ranges::min_element(s_cache, {}, [](const auto& kv) { return kv.second.lastUse; });
+					s_cache.erase(oldest);
+				}
+				PreviewEntry e;
+				RE::BSShaderManager::GetTexture(key.c_str(), false, e.tex, false);  // queued, not blocking
+				it = s_cache.emplace(key, std::move(e)).first;
+			}
+			it->second.lastUse = s_tick;
+			auto*       src = it->second.tex ? netimmerse_cast<RE::NiSourceTexture*>(it->second.tex.get()) : nullptr;
+			const auto* rt = src ? src->rendererTexture : nullptr;
+			if (rt && rt->resourceView && rt->width > 0 && rt->height > 0) {
+				const float scale = 160.0f / static_cast<float>(std::max(rt->width, rt->height));
+				ImGui::Image((ImTextureID)(std::uintptr_t)rt->resourceView,
+					ImVec2(static_cast<float>(rt->width) * scale, static_cast<float>(rt->height) * scale));
+				ImGui::TextColored(Theme::kMuted, "%u x %u", rt->width, rt->height);
+			} else {
+				ImGui::TextColored(Theme::kMuted, "%s", Tr("Loading preview..."));
+			}
+		}
+		ImGui::EndTooltip();
+	}
 }

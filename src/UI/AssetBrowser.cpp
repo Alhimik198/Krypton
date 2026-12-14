@@ -351,8 +351,12 @@ namespace Krypton::UI::AssetBrowser
 					if (ImGui::Selectable(label.c_str(), previewing, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) {
 						if (a_cb.preview) a_cb.preview(e.rel);
 					}
-					if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
-						ImGui::SetTooltip("%s\n%s\\%s\n%s: %s%s", textures ? Tr("Click to use this texture") : Tr("Click to preview on the object"),
+					if (textures) {
+						Widgets::TexturePreviewTooltip("textures\\" + e.rel,
+							std::format("{}\ntextures\\{}\n{}: {}{}", Tr("Click to use this texture"), e.rel, Tr("From"), e.source, e.loose ? "" : " (BSA)"),
+							std::string_view(TextureSlotHint(e.rel)) == "Reflection");
+					} else if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+						ImGui::SetTooltip("%s\n%s\\%s\n%s: %s%s", Tr("Click to preview on the object"),
 							cat.root, e.rel.c_str(), Tr("From"), e.source.c_str(), e.loose ? "" : " (BSA)");
 					}
 					ImGui::TableNextColumn();

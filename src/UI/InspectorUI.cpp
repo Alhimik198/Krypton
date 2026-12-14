@@ -209,11 +209,6 @@ namespace Krypton::UI
 		void DrawFindObject(const Preview::SessionSnapshot& a_snap)
 		{
 			static char s_find[96]{};
-			if (Widgets::PrimaryButton(Tr("Pick under crosshair"))) {
-				InspectorUI::GuardedSwitch(a_snap, []() { Queue([]() { Session()->InspectUnderCrosshair(); }); });
-			}
-			Widgets::Tooltip(Tr("Selects the object in the middle of the screen (where the crosshair points)."));
-			ImGui::SameLine();
 			ImGui::SetNextItemWidth(std::max(120.0f, ImGui::GetContentRegionAvail().x - 70.0f));
 			const bool enter = ImGui::InputTextWithHint("##findRef", Tr("FormID or EditorID, e.g. 0x1A2B3~Skyrim.esm"),
 				s_find, sizeof(s_find), ImGuiInputTextFlags_EnterReturnsTrue);
@@ -248,7 +243,8 @@ namespace Krypton::UI
 			}
 		}
 
-		void DrawIdleView(const Preview::SessionSnapshot& a_snap, const std::string& a_toggleKey, std::size_t a_backupCount)
+		// How to start (right dock while nothing is selected).
+		void DrawHelpCard(const std::string& a_toggleKey)
 		{
 			ImGui::Spacing();
 			ImGui::PushStyleColor(ImGuiCol_ChildBg, Theme::kCardBg);
@@ -257,27 +253,38 @@ namespace Krypton::UI
 			ImGui::TextColored(kAccent, "%s", Tr("Click any object in the world to edit it"));
 			ImGui::SetWindowFontScale(1.0f);
 			ImGui::Spacing();
+			ImGui::PushTextWrapPos(0.0f);
 			ImGui::BulletText("%s", Tr("Left click: select. Mouse wheel: switch between overlapping objects."));
 			ImGui::BulletText("%s", Tr("Hold the right mouse button to walk and look around without closing the panel."));
 			ImGui::BulletText("%s", TrF("{}: close the panel.", a_toggleKey).c_str());
+			ImGui::PopTextWrapPos();
 			ImGui::EndChild();
 			ImGui::PopStyleColor();
+		}
 
-			ImGui::Spacing();
+		// Left dock, top: find an object by id, recently inspected objects.
+		void DrawFindBlock(const Preview::SessionSnapshot& a_snap)
+		{
 			DrawFindObject(a_snap);
-			DrawRecent(a_snap);
+			if (!Settings::GetSingleton()->Get().recentRefs.empty() && ImGui::CollapsingHeader(Tr("Recently inspected"))) {
+				DrawRecent(a_snap);
+			}
+		}
 
-			ImGui::Spacing();
+		void DrawAboutLoadOrder(std::size_t a_backupCount)
+		{
 			if (ImGui::CollapsingHeader(Tr("About this load order"))) {
 				const auto* bos = BOS::BOSConfigParser::GetSingleton();
 				const auto* mo2 = MO2::ModIndex::GetSingleton();
 				const auto* bsa = Assets::BsaIndex::GetSingleton();
+				ImGui::PushTextWrapPos(0.0f);
 				ImGui::TextColored(kMuted, "%s", TrF("Base Object Swapper: {} ini files, {} rules", bos->GetIniCount(), bos->GetRuleCount()).c_str());
 				ImGui::TextColored(kMuted, "%s", TrF("Mod Organizer: {} enabled mods", mo2->GetEnabledModCount()).c_str());
 				ImGui::TextColored(kMuted, "%s", TrF("Archives: {} BSA files with {} meshes", bsa->GetArchiveCount(), bsa->GetIndexedNifCount()).c_str());
 				ImGui::TextColored(kMuted, "%s", TrF("Saved lights: {}  |  Bookmarks: {}  |  Backups: {}",
 					Runtime::EnbLightEngine::GetSingleton()->GetPersistentCount(),
 					Runtime::BookmarkManager::GetSingleton()->GetBookmarkCount(), a_backupCount).c_str());
+				ImGui::PopTextWrapPos();
 				if (ImGui::SmallButton(Tr("Reload indexes"))) {
 					AssetBrowser::Invalidate();
 					Queue([]() {
@@ -1267,62 +1274,69 @@ namespace Krypton::UI
 			s_done = true;
 			auto* reg = PanelRegistry::GetSingleton();
 
-			// ---- Left dock: finding objects and everything saved ----
-			reg->Add({ .id = "IdlePickTab", .title = TrN("Start"), .side = DockSide::Left, .order = 100,
-				.draw = [](const PanelContext& c) { DrawIdleView(c.snap, c.toggleKey, s_frame.backupCount); } });
-			reg->Add({ .id = "ChangesTab", .title = TrN("Changes"), .tooltip = TrN("Everything Krypton has saved in this load order."),
-				.side = DockSide::Left, .order = 200,
-				.badge = [](const PanelContext&) { return s_frame.totalSaved; },
-				.draw = [](const PanelContext& c) { DrawChangesTab(c.snap); } });
+			// ---- Sections: navigator on the left, accordion on the right ----
+			reg->Add({ .id = "StartTab", .group = TrN("Krypton"), .title = TrN("Start"), .order = 10, .needs = PanelNeeds::NoTarget,
+				.draw = [](const PanelContext& c) { DrawHelpCard(c.toggleKey); } });
 
-			// ---- Right dock: the selected object ----
-			reg->Add({ .id = "ObjectFxTab", .title = TrN("Overview"), .tooltip = TrN("Everything Krypton changes on this object, in one list."),
-				.side = DockSide::Right, .order = 100, .needs = PanelNeeds::Target,
+			reg->Add({ .id = "ObjectFxTab", .group = TrN("Object"), .title = TrN("Overview"), .tooltip = TrN("Everything Krypton changes on this object, in one list."),
+				.order = 100, .needs = PanelNeeds::Target,
 				.badge = [](const PanelContext&) { return s_frame.fx.total; },
 				.dirty = [](const PanelContext& c) { return DirtyCount(c.snap) > 0; },
 				.draw = [](const PanelContext& c) { ObjectOverview::DrawObjectOverviewTab(c.snap); } });
-			reg->Add({ .id = "VariantsTab", .title = TrN("Model"), .tooltip = TrN("Swap the object for another form, or use another mod's model."),
-				.side = DockSide::Right, .order = 200, .needs = PanelNeeds::Target,
+			reg->Add({ .id = "VariantsTab", .group = TrN("Object"), .title = TrN("Model"), .tooltip = TrN("Swap the object for another form, or use another mod's model."),
+				.order = 200, .needs = PanelNeeds::Target,
 				.badge = [](const PanelContext&) { return s_frame.fx.variants; },
 				.dirty = [](const PanelContext& c) { return c.snap.isDirty || c.snap.meshDirty; },
 				.draw = [](const PanelContext& c) { DrawVariantsTab(c.snap, s_condBuf, sizeof(s_condBuf)); } });
-			reg->Add({ .id = "TransformTab", .title = TrN("Position"), .tooltip = TrN("Move, rotate and scale; freeze physics; collision."),
-				.side = DockSide::Right, .order = 300, .needs = PanelNeeds::Target,
+			reg->Add({ .id = "TransformTab", .group = TrN("Object"), .title = TrN("Position"), .tooltip = TrN("Move, rotate and scale; freeze physics; collision."),
+				.order = 300, .needs = PanelNeeds::Target,
 				.badge = [](const PanelContext&) { return s_frame.fx.transform; },
 				.dirty = [](const PanelContext& c) { return c.snap.transDirty; },
 				.draw = [](const PanelContext& c) { EffectsTabs::DrawTransformTab(c.snap); } });
-			reg->Add({ .id = "EffectsTab", .title = TrN("Effects"), .tooltip = TrN("Light, visual effects, materials, shaders and sounds."),
-				.side = DockSide::Right, .order = 400, .needs = PanelNeeds::Target,
-				.badge = [](const PanelContext&) { const auto& f = s_frame.fx; return f.light + f.vfx + f.material + f.shader + f.sound; },
-				.dirty = [](const PanelContext& c) { return FxDirty(c.snap); } });
-			reg->Add({ .id = "LightTab", .parent = "EffectsTab", .title = TrN("Light"), .tooltip = TrN("Add ENB / particle lights to the object."),
-				.side = DockSide::Right, .order = 100, .needs = PanelNeeds::Target,
-				.badge = [](const PanelContext&) { return s_frame.fx.light; },
-				.dirty = [](const PanelContext& c) { return c.snap.lightDirty; },
-				.draw = [](const PanelContext& c) { EffectsTabs::DrawEnbLightTab(c.snap); } });
-			reg->Add({ .id = "VfxTab", .parent = "EffectsTab", .title = TrN("VFX"), .tooltip = TrN("Attach visual effects (fire, smoke, magic...) from any .nif."),
-				.side = DockSide::Right, .order = 200, .needs = PanelNeeds::Target,
-				.badge = [](const PanelContext&) { return s_frame.fx.vfx; },
-				.dirty = [](const PanelContext& c) { return c.snap.vfxDirty; },
-				.draw = [](const PanelContext& c) { EffectsTabs::DrawVfxTab(c.snap); } });
-			reg->Add({ .id = "MaterialTab", .parent = "EffectsTab", .title = TrN("Material"), .tooltip = TrN("Glow, shine, transparency or hide parts of the model."),
-				.side = DockSide::Right, .order = 300, .needs = PanelNeeds::Target,
+
+			reg->Add({ .id = "MaterialTab", .group = TrN("Appearance"), .title = TrN("Material"), .tooltip = TrN("Glow, shine, transparency or hide parts of the model."),
+				.order = 400, .needs = PanelNeeds::Target,
 				.badge = [](const PanelContext&) { return s_frame.fx.material; },
 				.dirty = [](const PanelContext& c) { return c.snap.matDirty; },
 				.draw = [](const PanelContext& c) { EffectsTabs::DrawMaterialsTab(c.snap); } });
-			reg->Add({ .id = "ShaderTab", .parent = "EffectsTab", .title = TrN("Shader"), .tooltip = TrN("Overlay game effect shaders (burning, frost, ghost...)."),
-				.side = DockSide::Right, .order = 400, .needs = PanelNeeds::Target,
+			reg->Add({ .id = "TexturesTab", .group = TrN("Appearance"), .title = TrN("Textures"), .tooltip = TrN("Replace the images (textures) of the model's parts."),
+				.order = 450, .needs = PanelNeeds::Target,
+				.badge = [](const PanelContext& c) {
+					int n = 0;
+					for (const auto& p : c.snap.activeMaterial.parts) n += p.HasTextures() ? 1 : 0;
+					return n;
+				},
+				.dirty = [](const PanelContext& c) { return c.snap.matDirty; },
+				.draw = [](const PanelContext& c) { EffectsTabs::DrawTexturesTab(c.snap); } });
+
+			reg->Add({ .id = "LightTab", .group = TrN("Effects"), .title = TrN("Light"), .tooltip = TrN("Add ENB / particle lights to the object."),
+				.order = 500, .needs = PanelNeeds::Target,
+				.badge = [](const PanelContext&) { return s_frame.fx.light; },
+				.dirty = [](const PanelContext& c) { return c.snap.lightDirty; },
+				.draw = [](const PanelContext& c) { EffectsTabs::DrawEnbLightTab(c.snap); } });
+			reg->Add({ .id = "VfxTab", .group = TrN("Effects"), .title = TrN("VFX"), .tooltip = TrN("Attach visual effects (fire, smoke, magic...) from any .nif."),
+				.order = 600, .needs = PanelNeeds::Target,
+				.badge = [](const PanelContext&) { return s_frame.fx.vfx; },
+				.dirty = [](const PanelContext& c) { return c.snap.vfxDirty; },
+				.draw = [](const PanelContext& c) { EffectsTabs::DrawVfxTab(c.snap); } });
+			reg->Add({ .id = "ShaderTab", .group = TrN("Effects"), .title = TrN("Shader"), .tooltip = TrN("Overlay game effect shaders (burning, frost, ghost...)."),
+				.order = 700, .needs = PanelNeeds::Target,
 				.badge = [](const PanelContext&) { return s_frame.fx.shader; },
 				.dirty = [](const PanelContext& c) { return c.snap.shaderDirty; },
 				.draw = [](const PanelContext& c) { EffectsTabs::DrawShadersTab(c.snap); } });
-			reg->Add({ .id = "SoundTab", .parent = "EffectsTab", .title = TrN("Sound"), .tooltip = TrN("Play sounds from the object in 3D."),
-				.side = DockSide::Right, .order = 500, .needs = PanelNeeds::Target,
+			reg->Add({ .id = "SoundTab", .group = TrN("Effects"), .title = TrN("Sound"), .tooltip = TrN("Play sounds from the object in 3D."),
+				.order = 800, .needs = PanelNeeds::Target,
 				.badge = [](const PanelContext&) { return s_frame.fx.sound; },
 				.dirty = [](const PanelContext& c) { return c.snap.soundDirty; },
 				.draw = [](const PanelContext& c) { EffectsTabs::DrawSoundsTab(c.snap); } });
-			reg->Add({ .id = "DetailsTab", .title = TrN("Details"), .tooltip = TrN("Technical information: rule files, BOS, MO2 sources, log."),
-				.side = DockSide::Right, .order = 900, .needs = PanelNeeds::Target,
+
+			reg->Add({ .id = "DetailsTab", .group = TrN("Krypton"), .title = TrN("Details"), .tooltip = TrN("Technical information: rule files, BOS, MO2 sources, log."),
+				.order = 900, .needs = PanelNeeds::Target,
 				.draw = [](const PanelContext& c) { DrawDetailsTab(c.snap, s_condBuf); } });
+			reg->Add({ .id = "ChangesTab", .group = TrN("Krypton"), .title = TrN("Changes"), .tooltip = TrN("Everything Krypton has saved in this load order."),
+				.order = 950,
+				.badge = [](const PanelContext&) { return s_frame.totalSaved; },
+				.draw = [](const PanelContext& c) { DrawChangesTab(c.snap); } });
 
 			// ---- Toolbar ----
 			reg->AddToolbar({ .id = "pick", .align = ToolbarAlign::Left, .order = 100,
@@ -1463,15 +1477,15 @@ namespace Krypton::UI
 		}
 
 		// A dock window glued to one screen edge; its inner edge can be dragged to resize.
-		bool BeginDock(const char* a_id, DockSide a_side, float& a_width, float a_top, float a_bottom)
+		bool BeginDock(const char* a_id, bool a_left, float& a_width, float a_top, float a_bottom)
 		{
 			const ImGuiViewport* vp = ImGui::GetMainViewport();
 			const float          vw = vp->WorkSize.x;
 			const float          h = std::max(120.0f, vp->WorkSize.y - a_top - a_bottom);
-			const bool           left = a_side == DockSide::Left;
+			const bool           left = a_left;
 			const float          minW = left ? 220.0f : 400.0f;
 			const float          maxW = std::max(minW, vw * (left ? 0.4f : 0.55f));
-			const float          defW = left ? std::clamp(vw * 0.2f, 280.0f, 420.0f) : std::clamp(vw * 0.32f, 460.0f, 640.0f);
+			const float          defW = left ? std::clamp(vw * 0.16f, 240.0f, 340.0f) : std::clamp(vw * 0.36f, 480.0f, 720.0f);
 			const float          w = std::clamp(a_width > 0.0f ? a_width : defW, minW, maxW);
 
 			ImGui::SetNextWindowSizeConstraints(ImVec2(minW, h), ImVec2(maxW, h));
@@ -1486,18 +1500,6 @@ namespace Krypton::UI
 			return open;
 		}
 
-		void DrawNothingSelected()
-		{
-			ImGui::Spacing();
-			ImGui::PushStyleColor(ImGuiCol_ChildBg, Theme::kCardBg);
-			ImGui::BeginChild("##noSel", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
-			ImGui::TextColored(kAccent, "%s", Tr("Nothing selected"));
-			ImGui::PushTextWrapPos(0.0f);
-			ImGui::TextColored(kMuted, "%s", Tr("Click an object in the game world, or pick one from the list on the left."));
-			ImGui::PopTextWrapPos();
-			ImGui::EndChild();
-			ImGui::PopStyleColor();
-		}
 	}
 
 	void InspectorUI::Render()
@@ -1523,6 +1525,7 @@ namespace Krypton::UI
 
 		const PanelContext ctx{ snap, toggleKey };
 		auto*              reg = PanelRegistry::GetSingleton();
+		reg->Validate(ctx);
 		auto&              ui = Settings::GetSingleton()->Edit();
 		const float        top = TopBarHeight();
 		const float        bottom = BottomBarHeight();
@@ -1530,21 +1533,22 @@ namespace Krypton::UI
 		DrawTopBar(ctx);
 
 		if (ui.leftDockOpen) {
-			if (BeginDock("##KryptonLeft", DockSide::Left, ui.leftDockW, top, bottom)) {
-				reg->DrawTabs(DockSide::Left, "", ctx);
+			if (BeginDock("##KryptonLeft", true, ui.leftDockW, top, bottom)) {
+				DrawFindBlock(snap);
+				reg->DrawNavigator(ctx);
+				ImGui::Spacing();
+				DrawAboutLoadOrder(s_frame.backupCount);
 			}
 			ImGui::End();
 		}
 
 		if (ui.rightDockOpen) {
-			if (BeginDock("##KryptonRight", DockSide::Right, ui.rightDockW, top, bottom)) {
+			if (BeginDock("##KryptonRight", false, ui.rightDockW, top, bottom)) {
 				if (snap.active) {
 					DrawTargetHeader(snap);
 					ImGui::Separator();
-				} else {
-					DrawNothingSelected();
 				}
-				reg->DrawTabs(DockSide::Right, "", ctx);
+				reg->DrawAccordion(ctx);
 			}
 			ImGui::End();
 		}

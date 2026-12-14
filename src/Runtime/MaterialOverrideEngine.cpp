@@ -151,7 +151,36 @@ namespace Krypton::Runtime
 			return a_path;
 		}
 
-		void CloneLightingMaterialAndApply(
+		// Which material feature the filled texture slots need (only from a plain material: switching
+		// between special materials, or away from one, breaks the model).
+		RE::BSShaderMaterial::Feature WantedFeature(const RE::BSLightingShaderMaterialBase* a_base, const SubMeshOverride& a_ov)
+		{
+			using F = RE::BSShaderMaterial::Feature;
+			const F cur = a_base->GetFeature();
+			if (!a_ov.linkShader || !a_ov.HasTextures() || cur != F::kDefault) {
+				return cur;
+			}
+			if (!a_ov.textures[RE::BSTextureSet::Texture::kGlowMap].empty()) return F::kGlowMap;
+			if (!a_ov.textures[RE::BSTextureSet::Texture::kHeight].empty()) return F::kParallax;
+			if (!a_ov.textures[RE::BSTextureSet::Texture::kEnvironment].empty()) return F::kEnvironmentMap;
+			return cur;
+		}
+
+		// Shader flags that go with a material feature switched on by WantedFeature().
+		std::uint64_t FlagsForFeature(RE::BSShaderMaterial::Feature a_feature)
+		{
+			using F = RE::BSShaderMaterial::Feature;
+			using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
+			switch (a_feature) {
+			case F::kGlowMap: return std::to_underlying(Flag::kGlowMap) | std::to_underlying(Flag::kOwnEmit);
+			case F::kParallax: return std::to_underlying(Flag::kParallax);
+			case F::kEnvironmentMap: return std::to_underlying(Flag::kEnvMap);
+			default: return 0;
+			}
+		}
+
+		// Returns shader flags the caller must add (feature switched for new texture slots).
+		std::uint64_t CloneLightingMaterialAndApply(
 			RE::BSLightingShaderProperty* a_lp,
 			RE::BSShaderMaterial*         a_baseSrc,
 			const SubMeshOverride&        a_ov)
@@ -162,12 +191,26 @@ namespace Krypton::Runtime
 				if (a_ov.overrideAlpha) {
 					a_lp->SetMaterialAlpha(std::clamp(a_ov.alpha, 0.0f, 1.0f));
 				}
-				return;
+				return 0;
 			}
 
-			auto* sample = static_cast<RE::BSLightingShaderMaterialBase*>(CloneUncachedMaterial(curBase));
+			const auto                        wanted = WantedFeature(curBase, a_ov);
+			RE::BSLightingShaderMaterialBase* sample = nullptr;
+			std::uint64_t                     addFlags = 0;
+			if (wanted != curBase->GetFeature()) {
+				// Another material class (e.g. glow map): new material with the shared base members.
+				if (sample = RE::BSLightingShaderMaterialBase::CreateMaterial(wanted); sample) {
+					sample->CopyBaseMembers(curBase);
+					sample->hashKey = static_cast<std::uint32_t>(-1);
+					sample->unk30 = 0;
+					addFlags = FlagsForFeature(wanted);
+				}
+			}
 			if (!sample) {
-				return;
+				sample = static_cast<RE::BSLightingShaderMaterialBase*>(CloneUncachedMaterial(curBase));
+			}
+			if (!sample) {
+				return 0;
 			}
 
 			if (a_ov.overrideSpecular) {
@@ -214,6 +257,7 @@ namespace Krypton::Runtime
 			if (a_lp->material != sample) {
 				delete sample;
 			}
+			return addFlags;
 		}
 
 		SubMeshOverride ParsePartJson(const nlohmann::json& a_j)
@@ -250,6 +294,7 @@ namespace Krypton::Runtime
 					}
 				}
 			}
+			ov.linkShader = a_j.value("linkShader", true);
 			ov.enabled = a_j.value("enabled", true);
 			return ov;
 		}
@@ -277,6 +322,7 @@ namespace Krypton::Runtime
 			};
 			if (a_ov.HasTextures()) {
 				j["textures"] = a_ov.textures;  // 8 slots, "" = keep
+				j["linkShader"] = a_ov.linkShader;
 			}
 			return j;
 		}
@@ -411,8 +457,14 @@ namespace Krypton::Runtime
 						for (std::uint32_t t = 0; t < kTextureSlots; ++t) {
 							const char* path = set->GetTexturePath(static_cast<RE::BSTextureSet::Texture>(t));
 							info.textures[t] = path ? path : "";
+							std::string lower = info.textures[t];
+							std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+							info.pbr |= lower.find("\\pbr\\") != std::string::npos || lower.starts_with("pbr\\");
 						}
 					}
+					info.feature = static_cast<int>(mat->GetFeature());
+					info.maybeComplex = mat->GetFeature() == RE::BSShaderMaterial::Feature::kEnvironmentMap &&
+					                    !info.textures[RE::BSTextureSet::Texture::kEnvironmentMask].empty();
 					info.specularR = mat->specularColor.red;
 					info.specularG = mat->specularColor.green;
 					info.specularB = mat->specularColor.blue;
@@ -677,7 +729,24 @@ namespace Krypton::Runtime
 
 				const bool wantTex = ov->HasTextures();
 				if (ov->overrideSpecular || ov->overrideEnvMap || ov->overrideAlpha || wantTex) {
-					CloneLightingMaterialAndApply(lp, orig ? orig->origMaterialClone : nullptr, *ov);
+					if (const auto addFlags = CloneLightingMaterialAndApply(lp, orig ? orig->origMaterialClone : nullptr, *ov); addFlags) {
+						lp->flags = static_cast<RE::BSShaderProperty::EShaderPropertyFlag>(lp->flags.underlying() | addFlags);
+						// Own-emit reads the emissive colour: a plain material may not have one.
+						if ((addFlags & std::to_underlying(RE::BSShaderProperty::EShaderPropertyFlag::kOwnEmit)) && !ov->overrideEmissive) {
+							if (!lp->emissiveColor) {
+								lp->emissiveColor = RE::calloc<RE::NiColor>(1);
+								if (orig) {
+									orig->weAllocEmissive = true;
+								}
+							}
+							if (lp->emissiveColor && lp->emissiveColor->red + lp->emissiveColor->green + lp->emissiveColor->blue < 0.01f) {
+								*lp->emissiveColor = RE::NiColor{ 1.0f, 1.0f, 1.0f };
+							}
+							if (lp->emissiveMult < 0.01f) {
+								lp->emissiveMult = 1.0f;
+							}
+						}
+					}
 				} else if (orig && orig->origMaterialClone) {
 					lp->SetMaterial(orig->origMaterialClone, true);
 				}

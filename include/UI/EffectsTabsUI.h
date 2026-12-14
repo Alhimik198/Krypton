@@ -8,6 +8,7 @@ namespace Krypton::UI::EffectsTabs
 	void DrawEnbLightTab(const Preview::SessionSnapshot& a_snap);
 	void DrawVfxTab(const Preview::SessionSnapshot& a_snap);
 	void DrawMaterialsTab(const Preview::SessionSnapshot& a_snap);
+	void DrawTexturesTab(const Preview::SessionSnapshot& a_snap);  // shares the material rule
 	void DrawShadersTab(const Preview::SessionSnapshot& a_snap);
 	void DrawSoundsTab(const Preview::SessionSnapshot& a_snap);
 }

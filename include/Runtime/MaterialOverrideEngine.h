@@ -32,6 +32,9 @@ namespace Krypton::Runtime
 		bool          snowFlag{ false };
 		bool          twoSided{ false };
 		TextureSlots  textures;  // current texture set paths (Lighting only), "textures\\...\\x.dds"
+		bool          pbr{ false };            // Community Shaders PBR (textures\pbr\...): other slot layout
+		bool          maybeComplex{ false };   // environment map + mask: may be ENB Complex Material
+		int           feature{ 0 };            // BSShaderMaterial::Feature of the lighting material
 	};
 
 	struct SubMeshOverride
@@ -57,6 +60,9 @@ namespace Krypton::Runtime
 		bool         disableSnow{ false };
 		bool         forceTwoSided{ false };
 		TextureSlots textures;  // replaced texture paths ("" = keep); Lighting shader only
+		// Switch the shader to use newly filled slots (glow map, height/parallax, environment map)
+		// when the model's material is a plain one. Off: only the image changes.
+		bool         linkShader{ true };
 		bool         enabled{ true };
 
 		bool HasTextures() const
