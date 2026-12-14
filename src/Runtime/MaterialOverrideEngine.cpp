@@ -32,16 +32,16 @@ namespace Krypton::Runtime
 			return false;
 		}
 
-		// Shader flags (own emit, two-sided, snow) pick the shader technique when the render
-		// passes are built. Clearing the passes alone keeps the old technique, so a glow switched
-		// on here never showed. Rebuild the passes the way the engine does after flag changes.
-		void RebuildShader(RE::BSGeometry* a_geo, RE::BSShaderProperty* a_sp)
+		// Shader flags (own emit, two-sided, snow) pick the shader technique when the render passes
+		// are built. The property caches the state those passes were built for: clearing the passes
+		// alone kept the old technique, so a glow switched on here never showed. Invalidating the
+		// cached state makes the renderer rebuild them with the new flags (as PapyrusExtender does).
+		// SetupGeometry/FinishSetupGeometry are not called: re-running them on a live property
+		// undid the material edits.
+		void RebuildShader([[maybe_unused]] RE::BSGeometry* a_geo, RE::BSShaderProperty* a_sp)
 		{
+			a_sp->lastRenderPassState = std::numeric_limits<std::int32_t>::max();
 			a_sp->DoClearRenderPasses();
-			if (auto* lp = skyrim_cast<RE::BSLightingShaderProperty*>(a_sp); lp) {
-				lp->SetupGeometry(a_geo);
-				lp->FinishSetupGeometry(a_geo);
-			}
 		}
 
 		std::vector<RE::BSGeometry*> CollectTargetGeometries(RE::TESObjectREFR* a_ref)
@@ -390,6 +390,13 @@ namespace Krypton::Runtime
 	{
 		if (!a_ref || a_ref->IsDeleted() || !a_ref->Get3D()) {
 			return false;
+		}
+		// A part blink restores the culled state it saw when it started; stop it first, or a "Hide"
+		// applied during the blink is undone when the blink ends.
+		if (flash_.geo) {
+			flash_.geo->SetAppCulled(flash_.origCulled);
+			flash_.geo.reset();
+			flashActive_.store(false);
 		}
 		const auto       refID = a_ref->GetFormID();
 		const auto       rootAddr = reinterpret_cast<std::uintptr_t>(a_ref->Get3D());

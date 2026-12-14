@@ -101,8 +101,9 @@ namespace
 				Krypton::Runtime::TransformOverrideEngine::GetSingleton()->Initialize();
 				Krypton::Runtime::BookmarkManager::GetSingleton()->Initialize();
 				Krypton::UI::Settings::GetSingleton()->ApplyLanguage();
-				logger::info("[Lifecycle] Step 5/6: Installing D3D11 Present overlay...");
-				Krypton::UI::OverlayRenderer::GetSingleton()->Install();
+				logger::info("[Lifecycle] Step 5/6: Activating the overlay (hook installed at plugin load)...");
+				Krypton::UI::OverlayRenderer::GetSingleton()->Install();  // no-op if already hooked
+				Krypton::UI::OverlayRenderer::GetSingleton()->Activate();
 				logger::info("[Lifecycle] Companion DLLs (kDataLoaded): po3_BaseObjectSwapper={}, po3_Tweaks={}",
 					::GetModuleHandleW(L"po3_BaseObjectSwapper.dll") != nullptr,
 					::GetModuleHandleW(L"po3_Tweaks.dll") != nullptr);
@@ -207,6 +208,9 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 
 	SKSE::Init(a_skse, { .log = false });  // Krypton.log is opened above by InitializeLog()
 	SKSE::AllocTrampoline(256);  // ProcessInputQueue + Renderer::End call hooks
+	// Overlay hook now (not at kDataLoaded): hooks on the same call chain run in reverse install
+	// order, so installing before other plugins makes Krypton draw above their HUDs.
+	Krypton::UI::OverlayRenderer::GetSingleton()->Install();
 
 	if (const auto* ser = SKSE::GetSerializationInterface(); ser) {
 		ser->SetUniqueID('KRYP');

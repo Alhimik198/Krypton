@@ -11,7 +11,11 @@ namespace Krypton::UI
 	public:
 		static OverlayRenderer* GetSingleton();
 
+		// Hooked from SKSEPluginLoad, before other plugins' kDataLoaded hooks on the same call: the
+		// hook installed first runs innermost, so Krypton draws last, above HUD overlays such as
+		// EleriumUI. Until Activate() (kDataLoaded) the hook only passes the call on.
 		void Install();
+		void Activate() { active_.store(true, std::memory_order_release); }
 		bool IsInstalled() const { return hookInstalled_; }
 
 		void SetVisible(bool a_visible);
@@ -63,6 +67,7 @@ namespace Krypton::UI
 
 		std::filesystem::path uiIniPath_;
 		bool          hookInstalled_{ false };
+		std::atomic<bool> active_{ false };
 		bool          imguiInitialized_{ false };
 		ImGuiContext* imguiContext_{ nullptr };
 		int           imguiInitFailures_{ 0 };  // backend init failures; gives up after kMaxImGuiInitFailures

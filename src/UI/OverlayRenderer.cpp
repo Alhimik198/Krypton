@@ -527,6 +527,10 @@ namespace Krypton::UI
 	void OverlayRenderer::EndFrameHook::thunk(std::uint32_t a_windowID)
 	{
 		auto* self = GetSingleton();
+		if (!self->active_.load(std::memory_order_acquire)) {
+			orig(a_windowID);
+			return;
+		}
 		self->frameCount_.fetch_add(1, std::memory_order_relaxed);
 
 		Core::PerfMonitor::GetSingleton()->OnFrame();
