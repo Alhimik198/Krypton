@@ -552,6 +552,16 @@ namespace Krypton::UI
 			}
 		}
 
+		// UV scrolling: every frame, so the motion is smooth.
+		if (Runtime::MaterialOverrideEngine::GetSingleton()->HasScrolling() &&
+			!self->scrollTickPending_.exchange(true, std::memory_order_acq_rel)) {
+			const float elapsed = std::chrono::duration<float>(now - self->effectStartTime_).count();
+			Core::QueueMainTask([self, elapsed]() {
+				Runtime::MaterialOverrideEngine::GetSingleton()->OnScrollTick(elapsed);
+				self->scrollTickPending_.store(false, std::memory_order_release);
+			});
+		}
+
 		if (Runtime::MaterialOverrideEngine::GetSingleton()->IsFlashing() &&
 			!self->flashTickPending_.exchange(true, std::memory_order_acq_rel)) {
 			Core::QueueMainTask([self]() {
@@ -564,6 +574,7 @@ namespace Krypton::UI
 			self->lastCondTick_ = now;
 			const bool anyCond =
 				Runtime::EnbLightEngine::GetSingleton()->HasConditionedLights() ||
+				Runtime::MaterialOverrideEngine::GetSingleton()->HasConditionedRules() ||
 				Runtime::VfxAttachEngine::GetSingleton()->HasConditionedRules() ||
 				Runtime::EffectShaderEngine::GetSingleton()->HasConditionedRules() ||
 				Runtime::SoundAttachEngine::GetSingleton()->HasActiveSounds() ||
@@ -571,6 +582,7 @@ namespace Krypton::UI
 			if (anyCond && !self->condTickPending_.exchange(true, std::memory_order_acq_rel)) {
 				Core::QueueMainTask([self]() {
 					Runtime::EnbLightEngine::GetSingleton()->OnConditionTick();
+					Runtime::MaterialOverrideEngine::GetSingleton()->OnConditionTick();
 					Runtime::VfxAttachEngine::GetSingleton()->OnConditionTick();
 					Runtime::EffectShaderEngine::GetSingleton()->OnConditionTick();
 					Runtime::SoundAttachEngine::GetSingleton()->OnHygieneAndConditionTick();

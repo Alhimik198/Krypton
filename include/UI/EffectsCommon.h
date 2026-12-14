@@ -168,12 +168,12 @@ namespace Krypton::UI::EffectsTabs::Detail
 		inline bool HasAnyMaterialFlag(const Runtime::SubMeshOverride& a_p)
 		{
 			return a_p.hidden || a_p.overrideEmissive || a_p.overrideSpecular || a_p.overrideEnvMap || a_p.overrideAlpha ||
-			       a_p.disableSnow || a_p.forceTwoSided || a_p.HasTextures();
+			       a_p.disableSnow || a_p.forceTwoSided || a_p.HasTextures() || a_p.overrideUV;
 		}
 
 		inline void PruneEmptyMaterialParts(Runtime::MaterialRule& a_rule)
 		{
-			std::erase_if(a_rule.parts, [](const Runtime::SubMeshOverride& a_p) { return !HasAnyMaterialFlag(a_p); });
+			std::erase_if(a_rule.parts, [](const Runtime::SubMeshOverride& a_p) { return !HasAnyMaterialFlag(a_p) && a_p.condition.IsUnconditional(); });
 		}
 
 		inline std::string SummarizeMaterialFlags(const Runtime::SubMeshOverride& a_p)
@@ -191,6 +191,8 @@ namespace Krypton::UI::EffectsTabs::Detail
 			if (a_p.disableSnow) add(Tr("no snow"));
 			if (a_p.forceTwoSided) add(Tr("two-sided"));
 			if (a_p.HasTextures()) add(Widgets::SummarizeTextures(a_p.textures));
+			if (a_p.overrideUV) add((a_p.uvScrollU != 0.0f || a_p.uvScrollV != 0.0f) ? Tr("UV scroll") : Tr("UV"));
+			if (!a_p.condition.IsUnconditional()) add(TrF("only: {}", Tr(Runtime::ConditionModeToString(a_p.condition.mode))));
 			return out.empty() ? std::string(Tr("unchanged")) : out;
 		}
 

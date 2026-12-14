@@ -151,6 +151,14 @@ namespace Krypton::Runtime
 			return a_path;
 		}
 
+		void ApplyUV(RE::BSShaderMaterial* a_mat, const SubMeshOverride& a_ov)
+		{
+			for (int k = 0; k < 2; ++k) {
+				a_mat->texCoordOffset[k] = RE::NiPoint2{ a_ov.uvOffsetU, a_ov.uvOffsetV };
+				a_mat->texCoordScale[k] = RE::NiPoint2{ a_ov.uvScaleU != 0.0f ? a_ov.uvScaleU : 1.0f, a_ov.uvScaleV != 0.0f ? a_ov.uvScaleV : 1.0f };
+			}
+		}
+
 		// Which material feature the filled texture slots need (only from a plain material: switching
 		// between special materials, or away from one, breaks the model).
 		RE::BSShaderMaterial::Feature WantedFeature(const RE::BSLightingShaderMaterialBase* a_base, const SubMeshOverride& a_ov)
@@ -222,6 +230,9 @@ namespace Krypton::Runtime
 			}
 			if (a_ov.overrideAlpha) {
 				sample->materialAlpha = std::clamp(a_ov.alpha, 0.0f, 1.0f);
+			}
+			if (a_ov.overrideUV) {
+				ApplyUV(sample, a_ov);
 			}
 			if (a_ov.overrideEnvMap) {
 				const auto feat = sample->GetFeature();
@@ -295,6 +306,21 @@ namespace Krypton::Runtime
 				}
 			}
 			ov.linkShader = a_j.value("linkShader", true);
+			if (const auto uv = a_j.find("uv"); uv != a_j.end() && uv->is_object()) {
+				ov.overrideUV = true;
+				const auto pair = [&](const char* a_key, float& a_u, float& a_v) {
+					if (const auto it = uv->find(a_key); it != uv->end() && it->is_array() && it->size() >= 2) {
+						a_u = (*it)[0].get<float>();
+						a_v = (*it)[1].get<float>();
+					}
+				};
+				pair("offset", ov.uvOffsetU, ov.uvOffsetV);
+				pair("scale", ov.uvScaleU, ov.uvScaleV);
+				pair("scroll", ov.uvScrollU, ov.uvScrollV);
+			}
+			ov.condition.mode = ConditionModeFromString(a_j.value("condition", "always"));
+			ov.condition.startHour = a_j.value("startHour", 19.0f);
+			ov.condition.endHour = a_j.value("endHour", 6.0f);
 			ov.enabled = a_j.value("enabled", true);
 			return ov;
 		}
@@ -323,6 +349,17 @@ namespace Krypton::Runtime
 			if (a_ov.HasTextures()) {
 				j["textures"] = a_ov.textures;  // 8 slots, "" = keep
 				j["linkShader"] = a_ov.linkShader;
+			}
+			if (a_ov.overrideUV) {
+				j["uv"] = { { "offset", { a_ov.uvOffsetU, a_ov.uvOffsetV } }, { "scale", { a_ov.uvScaleU, a_ov.uvScaleV } },
+					{ "scroll", { a_ov.uvScrollU, a_ov.uvScrollV } } };
+			}
+			if (!a_ov.condition.IsUnconditional()) {
+				j["condition"] = ConditionModeToString(a_ov.condition.mode);
+				if (a_ov.condition.mode == ConditionMode::CustomHours) {
+					j["startHour"] = a_ov.condition.startHour;
+					j["endHour"] = a_ov.condition.endHour;
+				}
 			}
 			return j;
 		}
@@ -423,6 +460,58 @@ namespace Krypton::Runtime
 		// 4 blinks: hidden / shown every 125 ms (a hidden part is shown instead).
 		const bool flip = (static_cast<int>(t / 0.125f) % 2) == 0;
 		flash_.geo->SetAppCulled(flip ? !flash_.origCulled : flash_.origCulled);
+	}
+
+	void MaterialOverrideEngine::OnScrollTick(float a_elapsedSeconds)
+	{
+		std::erase_if(scrolls_, [](const ScrollEntry& e) { return !e.geo || !e.geo->parent; });  // 3D unloaded
+		for (auto& e : scrolls_) {
+			auto* prop = e.geo->GetGeometryRuntimeData().shaderProperty.get();
+			auto* mat = prop ? prop->material : nullptr;
+			if (!mat) {
+				continue;
+			}
+			// The property owns a unique copy of the material (SetMaterial(..., true)): safe to animate.
+			const float u = e.baseU + std::fmod(e.speedU * a_elapsedSeconds, 1.0f);
+			const float v = e.baseV + std::fmod(e.speedV * a_elapsedSeconds, 1.0f);
+			mat->texCoordOffset[0] = RE::NiPoint2{ u, v };
+			mat->texCoordOffset[1] = RE::NiPoint2{ u, v };
+		}
+		hasScrolling_.store(!scrolls_.empty(), std::memory_order_relaxed);
+	}
+
+	void MaterialOverrideEngine::OnConditionTick()
+	{
+		std::vector<std::pair<RE::FormID, std::uint64_t>> refs(condState_.begin(), condState_.end());
+		for (const auto& [refID, lastMask] : refs) {
+			auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(refID);
+			if (!ref || !ref->Get3D()) {
+				condState_.erase(refID);
+				continue;
+			}
+			std::optional<MaterialRule> eff;
+			{
+				std::shared_lock lock(mutex_);
+				eff = ResolveEffectiveLocked(ref);
+			}
+			if (!eff) {
+				condState_.erase(refID);
+				continue;
+			}
+			std::uint64_t mask = 0;
+			const auto    geos = CollectTargetGeometries(ref);
+			for (std::uint32_t i = 0; i < geos.size(); ++i) {
+				const std::string_view name = geos[i]->name.c_str() ? geos[i]->name.c_str() : "";
+				if (const auto* ov = FindMatchingOverride(*eff, i, name); ov && !ov->condition.IsUnconditional() &&
+																		  EvaluateCondition(ov->condition, ref)) {
+					mask |= (1ull << std::min<std::uint32_t>(i, 63));
+				}
+			}
+			if (mask != lastMask) {
+				ApplyToRef(ref);  // updates condState_
+			}
+		}
+		hasConditioned_.store(!condState_.empty(), std::memory_order_relaxed);
 	}
 
 	std::vector<SubMeshInfo> MaterialOverrideEngine::InspectSubMeshes(RE::TESObjectREFR* a_ref)
@@ -529,6 +618,12 @@ namespace Krypton::Runtime
 			effective = ResolveEffectiveLocked(a_ref);
 			hasOrig = originalsByRef_.contains(refID);
 		}
+		if (!effective || !effective->enabled || effective->parts.empty()) {
+			std::erase_if(scrolls_, [&](const ScrollEntry& e) { return e.refID == refID; });
+			condState_.erase(refID);
+			hasScrolling_.store(!scrolls_.empty(), std::memory_order_relaxed);
+			hasConditioned_.store(!condState_.empty(), std::memory_order_relaxed);
+		}
 		if ((!effective || !effective->enabled || effective->parts.empty()) && !hasOrig) {
 			if (effective) {
 				logger::info("[MaterialOverrideEngine] Apply ref={:08X}: nothing to do (enabled={} parts={})",
@@ -631,10 +726,21 @@ namespace Krypton::Runtime
 		// Diagnostics: one line per apply (rate-limited) with what was changed on which part.
 		std::string diag;
 		int         matched = 0;
+		bool          anyConditioned = false;
+		std::uint64_t condMask = 0;
+		std::erase_if(scrolls_, [&](const ScrollEntry& e) { return e.refID == refID; });
 		for (std::uint32_t i = 0; i < geos.size(); ++i) {
 			auto*                  geo = geos[i];
 			const std::string_view shapeName = geo->name.c_str() ? geo->name.c_str() : "";
 			const SubMeshOverride* ov = FindMatchingOverride(*effective, i, shapeName);
+			if (ov && !ov->condition.IsUnconditional()) {
+				anyConditioned = true;
+				if (EvaluateCondition(ov->condition, a_ref)) {
+					condMask |= (1ull << std::min<std::uint32_t>(i, 63));
+				} else {
+					ov = nullptr;  // condition not met: the part looks as in the model
+				}
+			}
 			OriginalGeoState*      orig = nullptr;
 			{
 				std::unique_lock lock(mutex_);
@@ -728,7 +834,7 @@ namespace Krypton::Runtime
 				}
 
 				const bool wantTex = ov->HasTextures();
-				if (ov->overrideSpecular || ov->overrideEnvMap || ov->overrideAlpha || wantTex) {
+				if (ov->overrideSpecular || ov->overrideEnvMap || ov->overrideAlpha || ov->overrideUV || wantTex) {
 					if (const auto addFlags = CloneLightingMaterialAndApply(lp, orig ? orig->origMaterialClone : nullptr, *ov); addFlags) {
 						lp->flags = static_cast<RE::BSShaderProperty::EShaderPropertyFlag>(lp->flags.underlying() | addFlags);
 						// Own-emit reads the emissive colour: a plain material may not have one.
@@ -768,7 +874,7 @@ namespace Krypton::Runtime
 				}
 			} else if (auto* ep = netimmerse_cast<RE::BSEffectShaderProperty*>(sp); ep && ep->material &&
 					   ep->material->GetType() == RE::BSShaderMaterial::Type::kEffect) {
-				if (ov->overrideEmissive || ov->overrideAlpha) {
+				if (ov->overrideEmissive || ov->overrideAlpha || ov->overrideUV) {
 					RE::BSShaderMaterial* rawSrc = (orig && orig->origMaterialClone) ? orig->origMaterialClone : ep->material;
 					if (auto* sample = static_cast<RE::BSEffectShaderMaterial*>(CloneUncachedMaterial(rawSrc)); sample) {
 						if (ov->overrideEmissive) {
@@ -781,6 +887,9 @@ namespace Krypton::Runtime
 							sample->baseColor.alpha = std::clamp(ov->alpha, 0.0f, 1.0f);
 							ep->alpha = std::clamp(ov->alpha, 0.0f, 1.0f);
 						}
+						if (ov->overrideUV) {
+							ApplyUV(sample, *ov);
+						}
 						ep->SetMaterial(sample, true);
 						if (ep->material != sample) {
 							delete sample;
@@ -792,6 +901,9 @@ namespace Krypton::Runtime
 			}
 
 			RebuildShader(geo, sp);
+			if (ov->overrideUV && (ov->uvScrollU != 0.0f || ov->uvScrollV != 0.0f)) {
+				scrolls_.push_back({ refID, RE::NiPointer<RE::BSGeometry>(geo), ov->uvOffsetU, ov->uvOffsetV, ov->uvScrollU, ov->uvScrollV });
+			}
 			{
 				const auto* lpD = netimmerse_cast<RE::BSLightingShaderProperty*>(sp);
 				diag += std::format(" | #{} '{}' {} culled={} flags {:X}->{:X} alpha={:.2f}",
@@ -806,6 +918,14 @@ namespace Krypton::Runtime
 				}
 			}
 		}
+
+		hasScrolling_.store(!scrolls_.empty(), std::memory_order_relaxed);
+		if (anyConditioned) {
+			condState_[refID] = condMask;
+		} else {
+			condState_.erase(refID);
+		}
+		hasConditioned_.store(!condState_.empty(), std::memory_order_relaxed);
 
 		static std::chrono::steady_clock::time_point s_lastDiag{};
 		const auto now = std::chrono::steady_clock::now();

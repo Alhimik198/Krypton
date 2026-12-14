@@ -48,6 +48,7 @@ namespace Krypton::UI::ObjectOverview
 			if (a_p.disableSnow) add(Tr("no snow"));
 			if (a_p.forceTwoSided) add(Tr("two-sided"));
 			if (a_p.HasTextures()) add(Widgets::SummarizeTextures(a_p.textures));
+			if (a_p.overrideUV) add((a_p.uvScrollU != 0.0f || a_p.uvScrollV != 0.0f) ? Tr("UV scroll") : Tr("UV"));
 			return s.empty() ? std::string(Tr("unchanged")) : s;
 		}
 

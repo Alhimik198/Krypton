@@ -250,6 +250,23 @@ namespace Krypton::UI::EffectsTabs
 					changed = true;
 				}
 				Widgets::Tooltip(Tr("Draw the back side too (fixes leaves or cloth that vanish when seen from behind)."));
+				bool uvOn = view.overrideUV;
+				if (ImGui::Checkbox(Tr("Texture position (UV)##mtP"), &uvOn)) {
+					createPartForInfo(info).overrideUV = uvOn;
+					changed = true;
+				}
+				Widgets::Tooltip(Tr("Shift, stretch or scroll the textures on this part (moving water, lava, conveyor belts, banners)."));
+				{
+					Runtime::EffectCondition cond = view.condition;
+					ImGui::SameLine(0.0f, 14.0f);
+					ImGui::TextColored(kMuted, "%s", Tr("Active:"));
+					ImGui::SameLine();
+					if (DrawConditionSelector("mtCond", cond, 130.0f)) {
+						createPartForInfo(info).condition = cond;
+						changed = true;
+					}
+					Widgets::Tooltip(Tr("When this part's changes are shown. Outside that time / place the part looks as in the model."));
+				}
 
 				if (curOv = findPartByShape(info.index); curOv) {
 					if (curOv->overrideEmissive) {
@@ -279,6 +296,28 @@ namespace Krypton::UI::EffectsTabs
 					}
 					if (curOv->overrideAlpha) {
 						changed |= ImGui::SliderFloat(Tr("Opacity##matAl"), &curOv->alpha, 0.05f, 1.0f, "%.2f");
+					}
+					if (curOv->overrideUV) {
+						float off[2]{ curOv->uvOffsetU, curOv->uvOffsetV };
+						float scl[2]{ curOv->uvScaleU, curOv->uvScaleV };
+						float scr[2]{ curOv->uvScrollU, curOv->uvScrollV };
+						if (ImGui::DragFloat2(Tr("Shift (U, V)##matUvO"), off, 0.005f, -4.0f, 4.0f, "%.3f")) {
+							curOv->uvOffsetU = off[0];
+							curOv->uvOffsetV = off[1];
+							changed = true;
+						}
+						if (ImGui::DragFloat2(Tr("Repeat (U, V)##matUvS"), scl, 0.01f, 0.05f, 32.0f, "%.2f")) {
+							curOv->uvScaleU = scl[0];
+							curOv->uvScaleV = scl[1];
+							changed = true;
+						}
+						Widgets::Tooltip(Tr("How many times the texture fits on the part: 2 = twice as small, 0.5 = twice as big."));
+						if (ImGui::DragFloat2(Tr("Scroll per second (U, V)##matUvR"), scr, 0.005f, -4.0f, 4.0f, "%.3f")) {
+							curOv->uvScrollU = scr[0];
+							curOv->uvScrollV = scr[1];
+							changed = true;
+						}
+						Widgets::Tooltip(Tr("Moves the texture continuously (0 = still). Small values like 0.05 look like flowing water."));
 					}
 
 					ImGui::Spacing();

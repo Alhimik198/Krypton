@@ -63,6 +63,16 @@ namespace Krypton::Runtime
 		// Switch the shader to use newly filled slots (glow map, height/parallax, environment map)
 		// when the model's material is a plain one. Off: only the image changes.
 		bool         linkShader{ true };
+		// Texture coordinates: offset / scale, and a scroll speed (units per second, 0 = still).
+		bool         overrideUV{ false };
+		float        uvOffsetU{ 0.0f };
+		float        uvOffsetV{ 0.0f };
+		float        uvScaleU{ 1.0f };
+		float        uvScaleV{ 1.0f };
+		float        uvScrollU{ 0.0f };
+		float        uvScrollV{ 0.0f };
+		// When the part's edits are active (otherwise the part looks as in the model).
+		EffectCondition condition{};
 		bool         enabled{ true };
 
 		bool HasTextures() const
@@ -102,6 +112,14 @@ namespace Krypton::Runtime
 		void FlashSubMesh(RE::FormID a_refID, std::uint32_t a_index);
 		void TickFlash();
 		bool IsFlashing() const { return flashActive_.load(std::memory_order_relaxed); }
+
+		// UV scrolling: advanced every frame while some applied part scrolls. Main thread.
+		bool HasScrolling() const { return hasScrolling_.load(std::memory_order_relaxed); }
+		void OnScrollTick(float a_elapsedSeconds);
+
+		// Parts with a day / night / interior condition: re-applied when the condition flips. Main thread.
+		bool HasConditionedRules() const { return hasConditioned_.load(std::memory_order_relaxed); }
+		void OnConditionTick();
 
 		void RefreshAllLoaded();
 		void RefreshMatchingLoaded(EffectScope a_scope, std::string_view a_key, RE::FormID a_formID);
@@ -164,6 +182,19 @@ namespace Krypton::Runtime
 		};
 		FlashState        flash_;
 		std::atomic<bool> flashActive_{ false };
+
+		struct ScrollEntry
+		{
+			RE::FormID                    refID{ 0 };
+			RE::NiPointer<RE::BSGeometry> geo;
+			float                         baseU{ 0.0f }, baseV{ 0.0f };
+			float                         speedU{ 0.0f }, speedV{ 0.0f };
+		};
+		std::vector<ScrollEntry> scrolls_;  // main thread only
+		std::atomic<bool>        hasScrolling_{ false };
+
+		std::unordered_map<RE::FormID, std::uint64_t> condState_;  // ref -> bitmask of parts whose condition held; main thread
+		std::atomic<bool>                             hasConditioned_{ false };
 
 		mutable std::shared_mutex                                mutex_;
 		std::atomic<bool>                                        hasAny_{ false };

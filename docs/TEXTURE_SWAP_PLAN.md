@@ -1,23 +1,16 @@
 # План: подмена текстур в Krypton
 
-Статус (2026-12-14): **этапы 1–2 сделаны, кроме превью DDS и флагов шейдера.**
+Статус (2026-12-14): **этапы 1–4 сделаны.**
 
-Что сделано:
-- `SubMeshOverride::textures` — 8 слотов (`TextureSlots`, "" = не трогать), JSON-поле `textures`
-  в `Krypton_Materials.json` (пишется только когда что-то заменено; старые файлы читаются как есть).
-- `MaterialOverrideEngine`: клон материала → новый `BSShaderTextureSet` (пути модели + замены) →
-  `ClearTextures` + `OnLoadTextureSet` → `SetMaterial(clone, true)` → `SetupGeometry`/`FinishSetupGeometry`.
-  Откат — `SetMaterial(origMaterialClone)` + та же пересборка геометрии (`OriginalGeoState::texSwapped`).
-  Пути принимаются с префиксом `textures\` и без него.
-- `SubMeshInfo::textures` — текущие пути набора, показываются в UI.
-- `BsaIndex::ListArchiveFiles(root, ext)` — перечитывает таблицы имён архивов по запросу (в памяти не держит).
-- `AssetBrowser::DrawBrowser(Kind::Textures, ...)` — тот же браузер для `textures\*.dds`, колонка «Вид» по суффиксу.
-- Вкладка «Материал» → блок «Текстуры»: 8 слотов, «Выбрать...» (браузер + ручной путь), сброс,
-  «Набор текстур из игры...» (все TXST из плагинов, поиск). Сводки в «Изменённые части» / «Обзор».
-- Отмена/повтор, сохранение, области (объект / все копии / модель) — через общий `MaterialAxis`.
-
-Не сделано: превью DDS в подсказке, включение флагов шейдера под новые слоты (glow/parallax/env),
-предупреждение для Complex Material / PBR, UV (этап 3), условия (этап 4).
+- Этапы 1–2: 8 слотов (`SubMeshOverride::textures`), браузер `textures\*.dds` с превью DDS в подсказке
+  (`Widgets::TexturePreviewTooltip` → `BSShaderManager::GetTexture`, асинхронно, кеш 48), TXST из плагинов,
+  отдельный раздел «Текстуры» (общее правило с «Материалом»).
+- Флаги шейдера: `linkShader` («Подстроить шейдер», по умолчанию вкл.) — текстура в пустом слоте
+  Glow / Height / Environment переводит обычный материал в glowmap (+own emit) / parallax / envmap
+  (`CreateMaterial(feature)` + `CopyBaseMembers`). Особые материалы не трогаются.
+- Риски: PBR (`textures\pbr\`) — только чтение; envmap + маска — предупреждение про ENB Complex Material.
+- Этап 3: UV — сдвиг / повтор / прокрутка (`overrideUV`, `uv` в JSON), прокрутка каждый кадр (`OnScrollTick`).
+- Этап 4: условие на часть (`condition`, общий `EffectCondition`), пересчёт раз в секунду (`OnConditionTick`).
 
 ## Цель
 
