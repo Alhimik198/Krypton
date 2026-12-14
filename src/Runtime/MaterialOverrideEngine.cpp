@@ -408,6 +408,10 @@ namespace Krypton::Runtime
 			hasOrig = originalsByRef_.contains(refID);
 		}
 		if ((!effective || !effective->enabled || effective->parts.empty()) && !hasOrig) {
+			if (effective) {
+				logger::info("[MaterialOverrideEngine] Apply ref={:08X}: nothing to do (enabled={} parts={})",
+					refID, effective->enabled, effective->parts.size());
+			}
 			return false;
 		}
 
@@ -498,6 +502,9 @@ namespace Krypton::Runtime
 			snapPtr = &it->second;
 		}
 
+		// Diagnostics: one line per apply (rate-limited) with what was changed on which part.
+		std::string diag;
+		int         matched = 0;
 		for (std::uint32_t i = 0; i < geos.size(); ++i) {
 			auto*                  geo = geos[i];
 			const std::string_view shapeName = geo->name.c_str() ? geo->name.c_str() : "";
@@ -540,12 +547,15 @@ namespace Krypton::Runtime
 			}
 
 			geo->SetAppCulled(ov->hidden);
+			++matched;
 
 			auto* effObj = geo->GetGeometryRuntimeData().shaderProperty.get();
 			auto* sp = effObj ? skyrim_cast<RE::BSShaderProperty*>(effObj) : nullptr;
 			if (!sp) {
+				diag += std::format(" | #{} '{}' culled={} NO-SHADER(prop={})", i, shapeName, geo->GetAppCulled(), effObj != nullptr);
 				continue;
 			}
+			const auto flagsBefore = sp->flags.underlying();
 
 			// Start clean from original flags before toggling flags
 			if (orig) {
@@ -628,6 +638,28 @@ namespace Krypton::Runtime
 			}
 
 			RebuildShader(geo, sp);
+			{
+				const auto* lpD = skyrim_cast<RE::BSLightingShaderProperty*>(sp);
+				diag += std::format(" | #{} '{}' {} culled={} flags {:X}->{:X} alpha={:.2f}",
+					i, shapeName, lpD ? "Lighting" : (skyrim_cast<RE::BSEffectShaderProperty*>(sp) ? "Effect" : "Other"),
+					geo->GetAppCulled(), flagsBefore, sp->flags.underlying(), sp->alpha);
+				if (lpD) {
+					diag += std::format(" emit={}({:.2f},{:.2f},{:.2f})x{:.2f} mat={}",
+						lpD->emissiveColor != nullptr,
+						lpD->emissiveColor ? lpD->emissiveColor->red : 0.0f, lpD->emissiveColor ? lpD->emissiveColor->green : 0.0f,
+						lpD->emissiveColor ? lpD->emissiveColor->blue : 0.0f, lpD->emissiveMult,
+						lpD->material ? static_cast<int>(lpD->material->GetFeature()) : -1);
+				}
+			}
+		}
+
+		static std::chrono::steady_clock::time_point s_lastDiag{};
+		const auto now = std::chrono::steady_clock::now();
+		if (now - s_lastDiag > std::chrono::milliseconds(400)) {
+			s_lastDiag = now;
+			logger::info("[MaterialOverrideEngine] Apply ref={:08X}: rule={} enabled={} parts={} geos={} matched={}{}",
+				refID, effective.has_value(), effective && effective->enabled, effective ? effective->parts.size() : 0,
+				geos.size(), matched, diag);
 		}
 		return true;
 	}
