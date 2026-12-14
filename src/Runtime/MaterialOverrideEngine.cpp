@@ -84,6 +84,16 @@ namespace Krypton::Runtime
 			return wildcard;
 		}
 
+		// No skyrim_cast on AE 1.6.1170: RTTI casts of shader classes return null there (every part
+		// showed "no shader" and only Hide worked). NiObjects use netimmerse_cast (NiRTTI); materials
+		// are not NiObjects, so check their type instead.
+		RE::BSLightingShaderMaterialBase* LightingMaterialOf(RE::BSShaderMaterial* a_mat)
+		{
+			return a_mat && a_mat->GetType() == RE::BSShaderMaterial::Type::kLighting ?
+			           static_cast<RE::BSLightingShaderMaterialBase*>(a_mat) :
+			           nullptr;
+		}
+
 		RE::BSShaderMaterial* CloneUncachedMaterial(RE::BSShaderMaterial* a_src)
 		{
 			if (!a_src) {
@@ -120,7 +130,7 @@ namespace Krypton::Runtime
 			const SubMeshOverride&        a_ov)
 		{
 			RE::BSShaderMaterial* rawSrc = a_baseSrc ? a_baseSrc : a_lp->material;
-			auto*                 curBase = rawSrc ? skyrim_cast<RE::BSLightingShaderMaterialBase*>(rawSrc) : nullptr;
+			auto*                 curBase = rawSrc ? LightingMaterialOf(rawSrc) : nullptr;
 			if (!curBase) {
 				if (a_ov.overrideAlpha) {
 					a_lp->SetMaterialAlpha(std::clamp(a_ov.alpha, 0.0f, 1.0f));
@@ -327,7 +337,7 @@ namespace Krypton::Runtime
 			info.isCulled = geo->GetAppCulled();
 
 			auto* effObj = geo->GetGeometryRuntimeData().shaderProperty.get();
-			if (auto* lp = effObj ? skyrim_cast<RE::BSLightingShaderProperty*>(effObj) : nullptr; lp) {
+			if (auto* lp = effObj ? netimmerse_cast<RE::BSLightingShaderProperty*>(effObj) : nullptr; lp) {
 				info.shaderKind = "Lighting";
 				info.alpha = lp->alpha;
 				info.snowFlag = lp->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kSnow,
@@ -342,7 +352,7 @@ namespace Krypton::Runtime
 				if (auto* baseTex = lp->GetBaseTexture(); baseTex && baseTex->name.c_str()) {
 					info.diffuseTex = baseTex->name.c_str();
 				}
-				if (auto* mat = lp->material ? skyrim_cast<RE::BSLightingShaderMaterialBase*>(lp->material) : nullptr; mat) {
+				if (auto* mat = lp->material ? LightingMaterialOf(lp->material) : nullptr; mat) {
 					info.specularR = mat->specularColor.red;
 					info.specularG = mat->specularColor.green;
 					info.specularB = mat->specularColor.blue;
@@ -357,7 +367,7 @@ namespace Krypton::Runtime
 						info.envMapScale = static_cast<RE::BSLightingShaderMaterialMultiLayerParallax*>(mat)->envmapScale;
 					}
 				}
-			} else if (auto* ep = effObj ? skyrim_cast<RE::BSEffectShaderProperty*>(effObj) : nullptr; ep) {
+			} else if (auto* ep = effObj ? netimmerse_cast<RE::BSEffectShaderProperty*>(effObj) : nullptr; ep) {
 				info.shaderKind = "Effect";
 				info.alpha = ep->alpha;
 				info.twoSided = ep->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kTwoSided);
@@ -440,13 +450,13 @@ namespace Krypton::Runtime
 					auto* geo = geos[gs.index];
 					geo->SetAppCulled(gs.wasCulled);
 					auto* effObj = geo->GetGeometryRuntimeData().shaderProperty.get();
-					if (auto* sp = effObj ? skyrim_cast<RE::BSShaderProperty*>(effObj) : nullptr; sp) {
+					if (auto* sp = effObj; sp) {
 						sp->flags = static_cast<RE::BSShaderProperty::EShaderPropertyFlag>(gs.origFlags);
 						sp->alpha = gs.origPropAlpha;
 						if (gs.origMaterialClone) {
 							sp->SetMaterial(gs.origMaterialClone, true);
 						}
-						if (auto* lp = skyrim_cast<RE::BSLightingShaderProperty*>(sp); lp) {
+						if (auto* lp = netimmerse_cast<RE::BSLightingShaderProperty*>(sp); lp) {
 							lp->emissiveMult = gs.origEmissiveMult;
 							if (gs.hadEmissiveColor) {
 								if (!lp->emissiveColor) {
@@ -483,11 +493,11 @@ namespace Krypton::Runtime
 					gs.wasCulled = geo->GetAppCulled();
 					gs.hadAlphaProp = geo->GetGeometryRuntimeData().alphaProperty.get() != nullptr;
 					auto* effObj = geo->GetGeometryRuntimeData().shaderProperty.get();
-					if (auto* sp = effObj ? skyrim_cast<RE::BSShaderProperty*>(effObj) : nullptr; sp) {
+					if (auto* sp = effObj; sp) {
 						gs.origFlags = sp->flags.underlying();
 						gs.origPropAlpha = sp->alpha;
 						gs.origMaterialClone = CloneUncachedMaterial(sp->material);
-						if (auto* lp = skyrim_cast<RE::BSLightingShaderProperty*>(sp); lp) {
+						if (auto* lp = netimmerse_cast<RE::BSLightingShaderProperty*>(sp); lp) {
 							gs.origEmissiveMult = lp->emissiveMult;
 							if (lp->emissiveColor) {
 								gs.hadEmissiveColor = true;
@@ -521,13 +531,13 @@ namespace Krypton::Runtime
 				if (orig) {
 					geo->SetAppCulled(orig->wasCulled);
 					auto* effObj = geo->GetGeometryRuntimeData().shaderProperty.get();
-					if (auto* sp = effObj ? skyrim_cast<RE::BSShaderProperty*>(effObj) : nullptr; sp) {
+					if (auto* sp = effObj; sp) {
 						sp->flags = static_cast<RE::BSShaderProperty::EShaderPropertyFlag>(orig->origFlags);
 						sp->alpha = orig->origPropAlpha;
 						if (orig->origMaterialClone) {
 							sp->SetMaterial(orig->origMaterialClone, true);
 						}
-						if (auto* lp = skyrim_cast<RE::BSLightingShaderProperty*>(sp); lp) {
+						if (auto* lp = netimmerse_cast<RE::BSLightingShaderProperty*>(sp); lp) {
 							lp->emissiveMult = orig->origEmissiveMult;
 							if (orig->hadEmissiveColor && lp->emissiveColor) {
 								*lp->emissiveColor = orig->origEmissive;
@@ -550,7 +560,7 @@ namespace Krypton::Runtime
 			++matched;
 
 			auto* effObj = geo->GetGeometryRuntimeData().shaderProperty.get();
-			auto* sp = effObj ? skyrim_cast<RE::BSShaderProperty*>(effObj) : nullptr;
+			auto* sp = effObj;
 			if (!sp) {
 				diag += std::format(" | #{} '{}' culled={} NO-SHADER(prop={})", i, shapeName, geo->GetAppCulled(), effObj != nullptr);
 				continue;
@@ -571,7 +581,7 @@ namespace Krypton::Runtime
 				sp->SetFlags(RE::BSShaderProperty::EShaderPropertyFlag8::kTwoSided, true);
 			}
 
-			if (auto* lp = skyrim_cast<RE::BSLightingShaderProperty*>(sp); lp) {
+			if (auto* lp = netimmerse_cast<RE::BSLightingShaderProperty*>(sp); lp) {
 				if (ov->overrideEmissive) {
 					if (!lp->emissiveColor) {
 						lp->emissiveColor = RE::calloc<RE::NiColor>(1);
@@ -612,7 +622,7 @@ namespace Krypton::Runtime
 				} else if (orig && !orig->hadAlphaProp) {
 					geo->GetGeometryRuntimeData().alphaProperty.reset();
 				}
-			} else if (auto* ep = skyrim_cast<RE::BSEffectShaderProperty*>(sp); ep && ep->material &&
+			} else if (auto* ep = netimmerse_cast<RE::BSEffectShaderProperty*>(sp); ep && ep->material &&
 					   ep->material->GetType() == RE::BSShaderMaterial::Type::kEffect) {
 				if (ov->overrideEmissive || ov->overrideAlpha) {
 					RE::BSShaderMaterial* rawSrc = (orig && orig->origMaterialClone) ? orig->origMaterialClone : ep->material;
@@ -639,9 +649,9 @@ namespace Krypton::Runtime
 
 			RebuildShader(geo, sp);
 			{
-				const auto* lpD = skyrim_cast<RE::BSLightingShaderProperty*>(sp);
+				const auto* lpD = netimmerse_cast<RE::BSLightingShaderProperty*>(sp);
 				diag += std::format(" | #{} '{}' {} culled={} flags {:X}->{:X} alpha={:.2f}",
-					i, shapeName, lpD ? "Lighting" : (skyrim_cast<RE::BSEffectShaderProperty*>(sp) ? "Effect" : "Other"),
+					i, shapeName, lpD ? "Lighting" : (netimmerse_cast<RE::BSEffectShaderProperty*>(sp) ? "Effect" : "Other"),
 					geo->GetAppCulled(), flagsBefore, sp->flags.underlying(), sp->alpha);
 				if (lpD) {
 					diag += std::format(" emit={}({:.2f},{:.2f},{:.2f})x{:.2f} mat={}",

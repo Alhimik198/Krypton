@@ -418,6 +418,7 @@ namespace Krypton::Runtime
 			const auto colDisabledList = TransformOverrideEngine::GetSingleton()->GetCollisionDisabledRefIDs();
 			const std::unordered_set<RE::FormID> colDisabled(colDisabledList.begin(), colDisabledList.end());
 			bool                                 addedFallback = false;
+			std::vector<ScreenPickHit>           fxHits;
 
 			const auto tryAdd = [&](RE::TESObjectREFR* a_ref) {
 				if (!a_ref || a_ref->IsPlayerRef() || a_ref->IsDisabled() || a_ref->IsDeleted() || !a_ref->GetBaseObject()) {
@@ -458,13 +459,43 @@ namespace Krypton::Runtime
 						return;
 					}
 				}
-				const float   hitDist = std::max(0.0f, proj - std::sqrt(radius * radius - distSq));
+				// The root sphere above is only a quick reject: it is far too loose for big volumes
+				// (dust beams, light shafts, fog) whose sphere holds the camera and won every click at
+				// distance 0. Test each part's own sphere, and note whether a solid part was hit.
+				float bestDist = std::numeric_limits<float>::max();
+				bool  solid = false;
+				RE::BSVisit::TraverseScenegraphGeometries(node, [&](RE::BSGeometry* a_geo) -> RE::BSVisit::BSVisitControl {
+					if (!a_geo || a_geo->GetAppCulled()) {
+						return RE::BSVisit::BSVisitControl::kContinue;
+					}
+					const float        r = std::max(a_geo->worldBound.radius, 4.0f);
+					const RE::NiPoint3 goc = a_geo->worldBound.center - rayStart;
+					const float        gproj = goc.Dot(result.rayDir);
+					const float        gDistSq = goc.SqrLength() - gproj * gproj;
+					if (gproj <= 0.0f || gDistSq > r * r) {
+						return RE::BSVisit::BSVisitControl::kContinue;
+					}
+					// Camera inside the part's sphere: use the centre distance, not 0.
+					const bool  inside = goc.SqrLength() < r * r;
+					const float d = inside ? gproj : gproj - std::sqrt(r * r - gDistSq);
+					bestDist = std::min(bestDist, d);
+					auto*      prop = a_geo->GetGeometryRuntimeData().shaderProperty.get();
+					const bool fx = a_geo->AsParticlesGeom() != nullptr || !prop ||
+					                netimmerse_cast<RE::BSEffectShaderProperty*>(prop) != nullptr;
+					solid |= !fx;
+					return RE::BSVisit::BSVisitControl::kContinue;
+				});
+				if (bestDist == std::numeric_limits<float>::max()) {
+					return;
+				}
 				ScreenPickHit pickHit;
 				pickHit.handle = a_ref->GetHandle();
 				pickHit.formID = refID;
-				pickHit.hitPos = rayStart + result.rayDir * hitDist;
-				pickHit.distance = hitDist;
-				result.hits.push_back(std::move(pickHit));
+				pickHit.hitPos = rayStart + result.rayDir * bestDist;
+				pickHit.distance = bestDist;
+				// Effect-only objects (dust, beams, particles) go after everything else; the mouse
+				// wheel still reaches them.
+				(solid ? result.hits : fxHits).push_back(std::move(pickHit));
 				seenRefs.insert(refID);
 				addedFallback = true;
 			};
@@ -475,10 +506,13 @@ namespace Krypton::Runtime
 					return RE::BSContainer::ForEachResult::kContinue;
 				});
 			}
+			const auto byDist = [](const ScreenPickHit& a, const ScreenPickHit& b) { return a.distance < b.distance; };
 			if (addedFallback) {
-				std::ranges::sort(result.hits, [](const ScreenPickHit& a, const ScreenPickHit& b) {
-					return a.distance < b.distance;
-				});
+				std::ranges::sort(result.hits, byDist);
+			}
+			std::ranges::sort(fxHits, byDist);
+			for (auto& h : fxHits) {
+				result.hits.push_back(std::move(h));
 			}
 		}
 

@@ -245,7 +245,7 @@ namespace Krypton::Runtime
 
 			RE::BSVisit::TraverseScenegraphGeometries(a_emitterNode, [&](RE::BSGeometry* a_geo) -> RE::BSVisit::BSVisitControl {
 				auto* effect = a_geo->GetGeometryRuntimeData().shaderProperty.get();
-				auto* effProp = effect ? skyrim_cast<RE::BSEffectShaderProperty*>(effect) : nullptr;
+				auto* effProp = effect ? netimmerse_cast<RE::BSEffectShaderProperty*>(effect) : nullptr;
 				if (!effProp || !effProp->material) {
 					return RE::BSVisit::BSVisitControl::kContinue;
 				}
@@ -672,7 +672,7 @@ namespace Krypton::Runtime
 		}
 		RE::BSVisit::TraverseScenegraphGeometries(clonedTree.get(), [&](RE::BSGeometry* a_geo) -> RE::BSVisit::BSVisitControl {
 			auto* alphaObj = a_geo->GetGeometryRuntimeData().alphaProperty.get();
-			auto* clonedAlpha = alphaObj ? skyrim_cast<RE::NiAlphaProperty*>(alphaObj) : nullptr;
+			auto* clonedAlpha = alphaObj;
 			if (!clonedAlpha) {
 				return RE::BSVisit::BSVisitControl::kContinue;
 			}

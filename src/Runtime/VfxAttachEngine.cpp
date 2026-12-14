@@ -117,7 +117,7 @@ namespace Krypton::Runtime
 				if (!sp) {
 					return RE::BSVisit::BSVisitControl::kContinue;
 				}
-				if (auto* ep = skyrim_cast<RE::BSEffectShaderProperty*>(sp); ep && ep->material &&
+				if (auto* ep = netimmerse_cast<RE::BSEffectShaderProperty*>(sp); ep && ep->material &&
 					ep->material->GetType() == RE::BSShaderMaterial::Type::kEffect) {
 					auto* cur = static_cast<RE::BSEffectShaderMaterial*>(ep->material);
 					if (auto* copy = static_cast<RE::BSEffectShaderMaterial*>(cur->Create()); copy) {
@@ -135,7 +135,7 @@ namespace Krypton::Runtime
 						}
 					}
 					ep->alpha *= al;
-				} else if (auto* lp = skyrim_cast<RE::BSLightingShaderProperty*>(sp); lp) {
+				} else if (auto* lp = netimmerse_cast<RE::BSLightingShaderProperty*>(sp); lp) {
 					if (lp->emissiveColor) {
 						lp->emissiveColor->red = std::min(lp->emissiveColor->red * tr, 1.0f);
 						lp->emissiveColor->green = std::min(lp->emissiveColor->green * tg, 1.0f);
