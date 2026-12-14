@@ -6,6 +6,10 @@
 
 namespace Krypton::Runtime
 {
+	// Texture slots of a lighting material (BSTextureSet order).
+	inline constexpr std::size_t kTextureSlots = 8;
+	using TextureSlots = std::array<std::string, kTextureSlots>;  // "" = keep the model's texture
+
 	struct SubMeshInfo
 	{
 		std::uint32_t index{ 0 };
@@ -27,6 +31,7 @@ namespace Krypton::Runtime
 		float         alpha{ 1.0f };
 		bool          snowFlag{ false };
 		bool          twoSided{ false };
+		TextureSlots  textures;  // current texture set paths (Lighting only), "textures\\...\\x.dds"
 	};
 
 	struct SubMeshOverride
@@ -51,7 +56,13 @@ namespace Krypton::Runtime
 		float        alpha{ 1.0f };
 		bool         disableSnow{ false };
 		bool         forceTwoSided{ false };
+		TextureSlots textures;  // replaced texture paths ("" = keep); Lighting shader only
 		bool         enabled{ true };
+
+		bool HasTextures() const
+		{
+			return std::ranges::any_of(textures, [](const std::string& a_t) { return !a_t.empty(); });
+		}
 	};
 
 	struct MaterialRule
@@ -124,6 +135,7 @@ namespace Krypton::Runtime
 			RE::NiColor                      origEmissive{};
 			float                            origEmissiveMult{ 1.0f };
 			bool                             hadAlphaProp{ false };
+			bool                             texSwapped{ false };  // a texture set was replaced: restore needs SetupGeometry
 			// Private uncached clone (hashKey = -1, never registered in Skyrim's global shader material hash table).
 			RE::BSShaderMaterial*            origMaterialClone{ nullptr };
 		};

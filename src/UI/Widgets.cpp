@@ -436,4 +436,25 @@ namespace Krypton::UI::Widgets
 		score -= static_cast<int>(std::min<std::size_t>(a_hay.size(), 60) / 12);
 		return score;
 	}
+
+	const char* TextureSlotName(std::size_t a_slot)
+	{
+		static constexpr const char* kNames[] = {
+			TrN("Color"), TrN("Normal"), TrN("Reflection mask"), TrN("Glow"),
+			TrN("Height"), TrN("Reflection"), TrN("Layer"), TrN("Backlight / shine")
+		};
+		return a_slot < std::size(kNames) ? Tr(kNames[a_slot]) : "?";
+	}
+
+	std::string SummarizeTextures(const std::array<std::string, 8>& a_slots)
+	{
+		std::string list;
+		for (std::size_t i = 0; i < a_slots.size(); ++i) {
+			if (!a_slots[i].empty()) {
+				if (!list.empty()) list += ", ";
+				list += TextureSlotName(i);
+			}
+		}
+		return list.empty() ? std::string{} : TrF("textures: {}", list);
+	}
 }

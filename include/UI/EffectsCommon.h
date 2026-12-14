@@ -168,7 +168,7 @@ namespace Krypton::UI::EffectsTabs::Detail
 		inline bool HasAnyMaterialFlag(const Runtime::SubMeshOverride& a_p)
 		{
 			return a_p.hidden || a_p.overrideEmissive || a_p.overrideSpecular || a_p.overrideEnvMap || a_p.overrideAlpha ||
-			       a_p.disableSnow || a_p.forceTwoSided;
+			       a_p.disableSnow || a_p.forceTwoSided || a_p.HasTextures();
 		}
 
 		inline void PruneEmptyMaterialParts(Runtime::MaterialRule& a_rule)
@@ -190,6 +190,7 @@ namespace Krypton::UI::EffectsTabs::Detail
 			if (a_p.overrideAlpha) add(TrF("opacity {:.2f}", a_p.alpha));
 			if (a_p.disableSnow) add(Tr("no snow"));
 			if (a_p.forceTwoSided) add(Tr("two-sided"));
+			if (a_p.HasTextures()) add(Widgets::SummarizeTextures(a_p.textures));
 			return out.empty() ? std::string(Tr("unchanged")) : out;
 		}
 

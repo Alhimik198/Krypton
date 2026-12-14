@@ -57,4 +57,10 @@ namespace Krypton::UI::Widgets
 	// Returns -1 when the lower-case haystack does not match, otherwise a relevance score
 	// (higher = better: whole-word and prefix hits rank first).
 	int MatchScore(std::string_view a_hayLower, const Query& a_q);
+
+	// ---- Textures --------------------------------------------------------------------------------
+	// Human name of a lighting texture slot (BSTextureSet order 0..7), translated.
+	const char* TextureSlotName(std::size_t a_slot);
+	// "textures: color, normal" for the replaced slots ("" when none), translated.
+	std::string SummarizeTextures(const std::array<std::string, 8>& a_slots);
 }

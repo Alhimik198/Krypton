@@ -200,6 +200,153 @@ namespace Krypton::UI::EffectsTabs
 				}
 				Widgets::Tooltip(Tr("Draw the back side too (fixes leaves or cloth that vanish when seen from behind)."));
 
+				// ---- Textures (Lighting shader only) ----
+				if (info.shaderKind == "Lighting") {
+					static int  s_texSlot = 0;
+					static char s_texManual[260]{};
+					bool        openPick = false;
+					bool        openTxst = false;
+					Widgets::SectionTitle(Tr("Textures"));
+					ImGui::TextColored(kMuted, "%s", Tr("Replace the images this part uses. Distant (LOD) models keep theirs."));
+					if (ImGui::BeginTable("##texSlots", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+						ImGui::TableSetupColumn("##slot", ImGuiTableColumnFlags_WidthFixed, 120.0f);
+						ImGui::TableSetupColumn("##file", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+						ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, 96.0f);
+						for (std::size_t t = 0; t < Runtime::kTextureSlots; ++t) {
+							const auto*        ovNow = findPartByShape(info.index);
+							const std::string& cur = info.textures[t];
+							const std::string  repl = ovNow ? ovNow->textures[t] : std::string{};
+							const bool         used = !cur.empty() || !repl.empty();
+							ImGui::PushID(static_cast<int>(t));
+							ImGui::TableNextRow();
+							ImGui::TableNextColumn();
+							ImGui::TextColored(used ? kAccent : kMuted, "%s", Widgets::TextureSlotName(t));
+							ImGui::TableNextColumn();
+							if (!repl.empty()) {
+								ImGui::TextColored(kGood, "%s", ExtractFileName(repl).c_str());
+								Widgets::Tooltip(TrF("Replaced: {}\nModel's own: {}", repl, cur.empty() ? std::string("-") : cur).c_str());
+							} else if (!cur.empty()) {
+								ImGui::TextColored(kMuted, "%s", ExtractFileName(cur).c_str());
+								Widgets::Tooltip(cur.c_str());
+							} else {
+								ImGui::TextColored(kMuted, "%s", Tr("not used by this part"));
+								Widgets::Tooltip(Tr("The model does not use this slot. A texture set here may have no effect, "
+													"because the part's shader was not made for it."));
+							}
+							ImGui::TableNextColumn();
+							if (ImGui::SmallButton(Tr("Choose...##tex"))) {
+								s_texSlot = static_cast<int>(t);
+								std::snprintf(s_texManual, sizeof(s_texManual), "%s", (!repl.empty() ? repl : cur).c_str());
+								openPick = true;
+							}
+							if (!repl.empty()) {
+								ImGui::SameLine(0.0f, 3.0f);
+								if (ImGui::SmallButton("x##texRst")) {
+									createPartForInfo(info).textures[t].clear();
+									changed = true;
+								}
+								Widgets::Tooltip(Tr("Use the model's own texture again."));
+							}
+							ImGui::PopID();
+						}
+						ImGui::EndTable();
+					}
+					if (ImGui::SmallButton(Tr("Texture set from the game...##txst"))) {
+						openTxst = true;
+					}
+					Widgets::Tooltip(Tr("Copy all images of a texture set (TXST) from Skyrim or a mod onto this part."));
+
+					// Texture browser for one slot.
+					if (openPick) {
+						ImGui::OpenPopup("##texPick");
+					}
+					ImGui::SetNextWindowSize(ImVec2(720.0f, 520.0f), ImGuiCond_Appearing);
+					if (ImGui::BeginPopup("##texPick")) {
+						ImGui::TextColored(kAccent, "%s", TrF("Texture for \"{}\": {}", info.name, Widgets::TextureSlotName(static_cast<std::size_t>(s_texSlot))).c_str());
+						ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 80.0f);
+						const bool enter = ImGui::InputTextWithHint("##texPath", Tr("textures\\path\\file.dds"), s_texManual, sizeof(s_texManual),
+							ImGuiInputTextFlags_EnterReturnsTrue);
+						ImGui::SameLine();
+						if ((ImGui::SmallButton(Tr("Use##texPath")) || enter) && s_texManual[0] != '\0') {
+							createPartForInfo(info).textures[s_texSlot] = FormUtils::Trim(s_texManual);
+							changed = true;
+							ImGui::CloseCurrentPopup();
+						}
+						AssetBrowser::Callbacks cb;
+						cb.preview = [&](const std::string& a_rel) {
+							createPartForInfo(info).textures[s_texSlot] = "textures\\" + a_rel;
+							changed = true;
+							ImGui::CloseCurrentPopup();
+						};
+						cb.isPreviewing = [&](const std::string& a_rel) {
+							const auto* p = findPartByShape(info.index);
+							return p && FormUtils::IEquals(p->textures[s_texSlot], "textures\\" + a_rel);
+						};
+						AssetBrowser::DrawBrowser(AssetBrowser::Kind::Textures, "texBrowser", ImGui::GetContentRegionAvail().y - 4.0f, cb);
+						ImGui::EndPopup();
+					}
+
+					// Texture sets (TXST) from the loaded plugins.
+					if (openTxst) {
+						ImGui::OpenPopup("##txstPick");
+					}
+					ImGui::SetNextWindowSize(ImVec2(680.0f, 480.0f), ImGuiCond_Appearing);
+					if (ImGui::BeginPopup("##txstPick")) {
+						struct TxstRow
+						{
+							RE::FormID  id;
+							std::string label;  // lower-case search text
+							std::string shown;
+						};
+						static std::vector<TxstRow> s_rows;
+						static char                 s_find[96]{};
+						if (s_rows.empty()) {
+							if (auto* dh = RE::TESDataHandler::GetSingleton(); dh) {
+								for (auto* ts : dh->GetFormArray<RE::BGSTextureSet>()) {
+									if (!ts) continue;
+									const char* diff = ts->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse);
+									TxstRow     row{ ts->GetFormID(), {}, {} };
+									row.shown = std::format("{}  |  {}", FormUtils::FormatBosFormSpec(ts), diff ? diff : "");
+									row.label = row.shown;
+									std::ranges::transform(row.label, row.label.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+									s_rows.push_back(std::move(row));
+								}
+							}
+						}
+						ImGui::TextColored(kAccent, "%s", TrF("Texture sets in your load order: {}", s_rows.size()).c_str());
+						Widgets::SearchBox("##txstFind", s_find, sizeof(s_find), Tr("Search by plugin or texture path (e.g. whiterun stone)"), ImGui::GetContentRegionAvail().x);
+						const auto        query = Widgets::ParseQuery(s_find);
+						std::vector<int>  hits;
+						for (int i = 0; i < static_cast<int>(s_rows.size()); ++i) {
+							if (query.Empty() || Widgets::MatchScore(s_rows[i].label, query) >= 0) hits.push_back(i);
+						}
+						if (ImGui::BeginChild("##txstList", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders)) {
+							ImGuiListClipper clip;
+							clip.Begin(static_cast<int>(hits.size()));
+							while (clip.Step()) {
+								for (int r = clip.DisplayStart; r < clip.DisplayEnd; ++r) {
+									const auto& row = s_rows[hits[r]];
+									ImGui::PushID(hits[r]);
+									if (ImGui::Selectable(row.shown.c_str())) {
+										if (auto* ts = RE::TESForm::LookupByID<RE::BGSTextureSet>(row.id); ts) {
+											auto& p = createPartForInfo(info);
+											for (std::size_t t = 0; t < Runtime::kTextureSlots; ++t) {
+												const char* path = ts->GetTexturePath(static_cast<RE::BSTextureSet::Texture>(t));
+												p.textures[t] = path ? path : "";
+											}
+											changed = true;
+										}
+										ImGui::CloseCurrentPopup();
+									}
+									ImGui::PopID();
+								}
+							}
+						}
+						ImGui::EndChild();
+						ImGui::EndPopup();
+					}
+				}
+
 				if (curOv = findPartByShape(info.index); curOv) {
 					if (curOv->overrideEmissive) {
 						float ec[3]{ curOv->emissiveR, curOv->emissiveG, curOv->emissiveB };

@@ -81,11 +81,6 @@ namespace Krypton::Assets
 			std::uint64_t offset{ 0 };
 		};
 
-		bool IsNifMeshFolder(std::string_view a_folder)
-		{
-			return a_folder == "meshes" || a_folder.starts_with("meshes\\");
-		}
-
 		bool IsValidNifHeader(const std::vector<std::uint8_t>& a_data)
 		{
 			if (a_data.size() < 24) {
@@ -415,6 +410,48 @@ namespace Krypton::Assets
 		BsaArchiveInfo&                                             a_info,
 		std::unordered_map<std::string, std::vector<CompactEntry>>& a_outMap)
 	{
+		a_info.indexedNifs = 0;
+		return ParseArchiveFiles(a_info, "meshes", ".nif", [&](std::string&& a_path, std::uint32_t a_size, std::uint32_t a_off) {
+			a_outMap[std::move(a_path)].push_back(CompactEntry{ a_archiveIndex, a_size, a_off });
+			++a_info.indexedNifs;
+		});
+	}
+
+	std::vector<std::pair<std::string, std::string>> BsaIndex::ListArchiveFiles(std::string_view a_root, std::string_view a_ext) const
+	{
+		std::vector<BsaArchiveInfo> archives;
+		{
+			std::shared_lock lock(mutex_);
+			if (!ready_) {
+				return {};
+			}
+			archives = archives_;
+		}
+		// archives_ is in mount order (lowest rank first): a later archive wins a shared path.
+		std::unordered_map<std::string, std::string> winner;
+		const std::size_t                            cut = a_root.size() + 1;
+		for (auto& arc : archives) {
+			const std::string label = arc.ownerMod.empty() ? arc.archiveName : arc.ownerMod;
+			ParseArchiveFiles(arc, a_root, a_ext, [&](std::string&& a_path, std::uint32_t, std::uint32_t) {
+				if (a_path.size() > cut) {
+					winner[a_path.substr(cut)] = label;
+				}
+			});
+		}
+		std::vector<std::pair<std::string, std::string>> out;
+		out.reserve(winner.size());
+		for (auto& [k, v] : winner) {
+			out.emplace_back(k, std::move(v));
+		}
+		return out;
+	}
+
+	bool BsaIndex::ParseArchiveFiles(
+		BsaArchiveInfo&                                                        a_info,
+		std::string_view                                                       a_root,
+		std::string_view                                                       a_ext,
+		const std::function<void(std::string&&, std::uint32_t, std::uint32_t)>& a_onEntry)
+	{
 		std::error_code   ec;
 		const auto        diskSize = std::filesystem::file_size(a_info.archivePath, ec);
 		if (ec || diskSize < sizeof(BsaHeader)) {
@@ -528,7 +565,8 @@ namespace Krypton::Assets
 			}
 
 			std::string normFolder = NormalizeAssetPath(rawName);
-			const bool  wanted = IsNifMeshFolder(normFolder);
+			const bool  wanted = normFolder == a_root ||
+			                    (normFolder.size() > a_root.size() && normFolder.starts_with(a_root) && normFolder[a_root.size()] == '\\');
 			folderNames[fi] = std::move(normFolder);
 			folderWanted[fi] = wanted;
 
@@ -579,7 +617,7 @@ namespace Krypton::Assets
 			}
 
 			std::string lowerFile = NormalizeAssetPath(fileView);
-			if (!lowerFile.ends_with(".nif")) {
+			if (!lowerFile.ends_with(a_ext)) {
 				continue;
 			}
 
@@ -587,11 +625,7 @@ namespace Krypton::Assets
 										lowerFile :
 										std::format("{}\\{}", folderNames[rec.folderIndex], lowerFile);
 
-			a_outMap[std::move(fullAsset)].push_back(CompactEntry{
-				a_archiveIndex,
-				rec.rawSize,
-				rec.offset });
-			++a_info.indexedNifs;
+			a_onEntry(std::move(fullAsset), rec.rawSize, rec.offset);
 		}
 
 		return true;

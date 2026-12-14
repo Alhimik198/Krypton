@@ -36,32 +36,47 @@ namespace Krypton::UI::AssetBrowser
 			double                 buildSeconds{ 0.0 };
 		};
 
-		std::mutex                   s_mutex;
-		std::shared_ptr<const Index> s_index;
-		std::atomic<bool>            s_building{ false };
-		std::atomic<std::size_t>     s_progress{ 0 };
-
-		void AddLoose(std::unordered_map<std::string, FileEntry>& a_map, const std::filesystem::path& a_root, const std::string& a_source)
+		// One browsable catalog per asset kind (Data\meshes *.nif, Data\textures *.dds).
+		struct Catalog
 		{
-			Utils::WalkFilesWin32(a_root / "meshes", "", [&](const std::string& a_rel, std::uint32_t) {
-				if (!a_rel.ends_with(".nif")) {
+			const char*                  root;
+			const char*                  ext;
+			std::mutex                   mutex;
+			std::shared_ptr<const Index> index;
+			std::atomic<bool>            building{ false };
+			std::atomic<std::size_t>     progress{ 0 };
+		};
+
+		Catalog& CatalogOf(Kind a_kind)
+		{
+			static Catalog s_meshes{ "meshes", ".nif" };
+			static Catalog s_textures{ "textures", ".dds" };
+			return a_kind == Kind::Textures ? s_textures : s_meshes;
+		}
+
+		void AddLoose(Catalog& a_cat, std::unordered_map<std::string, FileEntry>& a_map, const std::filesystem::path& a_root, const std::string& a_source)
+		{
+			Utils::WalkFilesWin32(a_root / a_cat.root, "", [&](const std::string& a_rel, std::uint32_t) {
+				if (!a_rel.ends_with(a_cat.ext)) {
 					return;
 				}
 				auto& e = a_map[a_rel];
 				e.rel = a_rel;
 				e.source = a_source;
 				e.loose = true;
-				s_progress.fetch_add(1, std::memory_order_relaxed);
+				a_cat.progress.fetch_add(1, std::memory_order_relaxed);
 			});
 		}
 
-		std::shared_ptr<const Index> BuildIndex(std::vector<MO2::ModEntry> a_mods, std::filesystem::path a_overwrite, std::filesystem::path a_game)
+		std::shared_ptr<const Index> BuildIndex(Catalog& a_cat, std::vector<MO2::ModEntry> a_mods, std::filesystem::path a_overwrite, std::filesystem::path a_game)
 		{
 			const auto t0 = std::chrono::steady_clock::now();
 			std::unordered_map<std::string, FileEntry> map;
 			map.reserve(120000);
 
-			for (auto& [rel, src] : Assets::BsaIndex::GetSingleton()->ListAllPaths()) {
+			const bool meshes = std::string_view(a_cat.root) == "meshes";
+			for (auto& [rel, src] : meshes ? Assets::BsaIndex::GetSingleton()->ListAllPaths() :
+			                                 Assets::BsaIndex::GetSingleton()->ListArchiveFiles(a_cat.root, a_cat.ext)) {
 				auto& e = map[rel];
 				e.rel = rel;
 				e.source = std::move(src);
@@ -71,19 +86,19 @@ namespace Krypton::UI::AssetBrowser
 			if (!a_game.empty()) {
 				std::error_code ec;
 				const auto      data = std::filesystem::is_directory(a_game / "Data", ec) ? a_game / "Data" : a_game;
-				AddLoose(map, data, "Data");
+				AddLoose(a_cat, map, data, "Data");
 			}
 			std::ranges::sort(a_mods, {}, &MO2::ModEntry::priority);
 			for (const auto& m : a_mods) {
 				if (m.enabled) {
-					AddLoose(map, m.path, m.name);
+					AddLoose(a_cat, map, m.path, m.name);
 				}
 			}
 			if (!a_overwrite.empty()) {
-				AddLoose(map, a_overwrite, "Overwrite");
+				AddLoose(a_cat, map, a_overwrite, "Overwrite");
 			}
 			if (a_mods.empty() && a_overwrite.empty()) {
-				AddLoose(map, std::filesystem::path("Data"), "Data");  // no MO2 layout: walk the (virtual) Data folder
+				AddLoose(a_cat, map, std::filesystem::path("Data"), "Data");  // no MO2 layout: walk the (virtual) Data folder
 			}
 
 			auto idx = std::make_shared<Index>();
@@ -96,7 +111,7 @@ namespace Krypton::UI::AssetBrowser
 			}
 			std::ranges::sort(idx->files, {}, &FileEntry::rel);
 
-			idx->folders.push_back(Folder{ "meshes", "", {}, {}, 0 });
+			idx->folders.push_back(Folder{ a_cat.root, "", {}, {}, 0 });
 			std::unordered_map<std::string, int> byPath;
 			byPath[""] = 0;
 			for (int fi = 0; fi < static_cast<int>(idx->files.size()); ++fi) {
@@ -130,39 +145,39 @@ namespace Krypton::UI::AssetBrowser
 				std::ranges::sort(f.children, [&](int a, int b) { return idx->folders[a].name < idx->folders[b].name; });
 			}
 			idx->buildSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-			logger::info("[AssetBrowser] Indexed {} NIFs ({} loose, {} in BSAs) in {:.1f} s.",
-				idx->files.size(), idx->looseCount, idx->bsaCount, idx->buildSeconds);
+			logger::info("[AssetBrowser] Indexed {} {} files ({} loose, {} in BSAs) in {:.1f} s.",
+				idx->files.size(), a_cat.ext, idx->looseCount, idx->bsaCount, idx->buildSeconds);
 			return idx;
 		}
 
-		void StartBuild()
+		void StartBuild(Catalog& a_cat)
 		{
-			if (s_building.exchange(true)) {
+			if (a_cat.building.exchange(true)) {
 				return;
 			}
-			s_progress.store(0);
+			a_cat.progress.store(0);
 			const auto* mo2 = MO2::ModIndex::GetSingleton();
 			std::vector<MO2::ModEntry> mods = mo2->GetMods();  // copied here: the worker never touches ModIndex
-			std::thread([mods = std::move(mods), ow = mo2->GetOverwriteDir(), game = mo2->GetGameDir()]() mutable {
+			std::thread([&a_cat, mods = std::move(mods), ow = mo2->GetOverwriteDir(), game = mo2->GetGameDir()]() mutable {
 				std::shared_ptr<const Index> idx;
 				try {
-					idx = BuildIndex(std::move(mods), std::move(ow), std::move(game));
+					idx = BuildIndex(a_cat, std::move(mods), std::move(ow), std::move(game));
 				} catch (const std::exception& e) {
 					logger::error("[AssetBrowser] Index build failed: {}", e.what());
 					idx = std::make_shared<Index>();
 				}
 				{
-					std::scoped_lock lk(s_mutex);
-					s_index = std::move(idx);
+					std::scoped_lock lk(a_cat.mutex);
+					a_cat.index = std::move(idx);
 				}
-				s_building.store(false);
+				a_cat.building.store(false);
 			}).detach();
 		}
 
-		std::shared_ptr<const Index> Current()
+		std::shared_ptr<const Index> Current(Catalog& a_cat)
 		{
-			std::scoped_lock lk(s_mutex);
-			return s_index;
+			std::scoped_lock lk(a_cat.mutex);
+			return a_cat.index;
 		}
 
 		struct BrowserState
@@ -205,23 +220,46 @@ namespace Krypton::UI::AssetBrowser
 
 	void Invalidate()
 	{
-		{
-			std::scoped_lock lk(s_mutex);
-			s_index.reset();
+		for (const auto k : { Kind::Meshes, Kind::Textures }) {
+			auto&            cat = CatalogOf(k);
+			std::scoped_lock lk(cat.mutex);
+			cat.index.reset();
 		}
 	}
 
 	void DrawMeshBrowser(const char* a_id, float a_height, const Callbacks& a_cb)
 	{
+		DrawBrowser(Kind::Meshes, a_id, a_height, a_cb);
+	}
+
+	const char* TextureSlotHint(std::string_view a_rel)
+	{
+		auto stem = a_rel;
+		if (const auto dot = stem.rfind('.'); dot != std::string_view::npos) stem = stem.substr(0, dot);
+		const auto ends = [&](std::string_view a_suf) { return stem.size() > a_suf.size() && stem.ends_with(a_suf); };
+		if (ends("_n") || ends("_msn")) return TrN("Normal");
+		if (ends("_g") || ends("_glow") || ends("_sk")) return TrN("Glow");
+		if (ends("_p") || ends("_h")) return TrN("Height");
+		if (ends("_e") || ends("_env")) return TrN("Reflection");
+		if (ends("_m") || ends("_em")) return TrN("Reflection mask");
+		if (ends("_s") || ends("_spec")) return TrN("Shine");
+		if (ends("_b") || ends("_bl")) return TrN("Backlight");
+		return TrN("Color");
+	}
+
+	void DrawBrowser(Kind a_kind, const char* a_id, float a_height, const Callbacks& a_cb)
+	{
+		auto&             cat = CatalogOf(a_kind);
+		const bool        textures = a_kind == Kind::Textures;
 		ImGui::PushID(a_id);
 		auto& st = StateFor(a_id);
-		const auto idx = Current();
+		const auto idx = Current(cat);
 		if (!idx) {
-			StartBuild();
+			StartBuild(cat);
 			ImGui::Spacing();
-			ImGui::TextColored(Theme::kAccent, "%s", Tr("Indexing the Data\\meshes folder of your load order..."));
+			ImGui::TextColored(Theme::kAccent, "%s", TrF("Indexing the Data\\{} folder of your load order...", cat.root).c_str());
 			ImGui::TextColored(Theme::kMuted, "%s", TrF("{} files found so far. This runs in the background, the game keeps going.",
-				s_progress.load()).c_str());
+				cat.progress.load()).c_str());
 			ImGui::Dummy(ImVec2(0.0f, std::max(0.0f, a_height - 60.0f)));
 			ImGui::PopID();
 			return;
@@ -230,7 +268,7 @@ namespace Krypton::UI::AssetBrowser
 		if (st.folder < 0 || st.folder >= static_cast<int>(idx->folders.size())) {
 			st.folder = 0;
 			for (const int c : idx->folders[0].children) {
-				if (idx->folders[c].name == "effects") {
+				if (idx->folders[c].name == (textures ? "architecture" : "effects")) {
 					st.folder = c;
 				}
 			}
@@ -238,7 +276,8 @@ namespace Krypton::UI::AssetBrowser
 
 		// Toolbar
 		Widgets::SearchBox("##abSearch", st.search, sizeof(st.search),
-			Tr("Search all meshes: words in any order, -word excludes (e.g. fire torch -small)"),
+			textures ? Tr("Search all textures: words in any order, -word excludes (e.g. stone wall -_n)") :
+			           Tr("Search all meshes: words in any order, -word excludes (e.g. fire torch -small)"),
 			ImGui::GetContentRegionAvail().x - 90.0f);
 		ImGui::SameLine();
 		if (ImGui::SmallButton(Tr("Rescan##ab"))) {
@@ -283,9 +322,9 @@ namespace Krypton::UI::AssetBrowser
 		if (searching) {
 			ImGui::TextColored(Theme::kMuted, "%s", TrF("{} matches{}", st.results.size(), st.results.size() >= 3000 ? "+" : "").c_str());
 		} else {
-			ImGui::TextColored(Theme::kMuted, "meshes\\%s", folder.path.c_str());
+			ImGui::TextColored(Theme::kMuted, "%s\\%s", cat.root, folder.path.c_str());
 			if (folder.files.empty()) {
-				ImGui::TextColored(Theme::kMuted, "%s", Tr("No .nif files directly here: open a sub-folder on the left, or search."));
+				ImGui::TextColored(Theme::kMuted, "%s", TrF("No {} files directly here: open a sub-folder on the left, or search.", cat.ext).c_str());
 			}
 		}
 
@@ -293,8 +332,8 @@ namespace Krypton::UI::AssetBrowser
 		if (!list.empty() && ImGui::BeginTable("##abTbl", 3, tflags)) {
 			ImGui::TableSetupScrollFreeze(0, 1);
 			ImGui::TableSetupColumn(Tr("File"), ImGuiTableColumnFlags_WidthStretch, 1.3f);
-			ImGui::TableSetupColumn(Tr("From"), ImGuiTableColumnFlags_WidthStretch, 0.7f);
-			ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, 96.0f);
+			ImGui::TableSetupColumn(textures ? Tr("Kind") : Tr("From"), ImGuiTableColumnFlags_WidthStretch, 0.7f);
+			ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, textures ? 1.0f : 96.0f);
 			ImGui::TableHeadersRow();
 			ImGuiListClipper clip;
 			clip.Begin(static_cast<int>(list.size()));
@@ -313,11 +352,15 @@ namespace Krypton::UI::AssetBrowser
 						if (a_cb.preview) a_cb.preview(e.rel);
 					}
 					if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
-						ImGui::SetTooltip("%s\nmeshes\\%s\n%s: %s%s", Tr("Click to preview on the object"), e.rel.c_str(),
-							Tr("From"), e.source.c_str(), e.loose ? "" : " (BSA)");
+						ImGui::SetTooltip("%s\n%s\\%s\n%s: %s%s", textures ? Tr("Click to use this texture") : Tr("Click to preview on the object"),
+							cat.root, e.rel.c_str(), Tr("From"), e.source.c_str(), e.loose ? "" : " (BSA)");
 					}
 					ImGui::TableNextColumn();
-					ImGui::TextColored(e.loose ? Theme::kTabTextIdle : Theme::kBsaTint, "%s", e.source.c_str());
+					if (textures) {
+						ImGui::TextColored(Theme::kMuted, "%s", Tr(TextureSlotHint(e.rel)));
+					} else {
+						ImGui::TextColored(e.loose ? Theme::kTabTextIdle : Theme::kBsaTint, "%s", e.source.c_str());
+					}
 					ImGui::TableNextColumn();
 					if (a_cb.attach && ImGui::SmallButton(Tr("Attach"))) {
 						a_cb.attach(e.rel, e.name);

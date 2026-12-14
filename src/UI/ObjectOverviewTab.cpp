@@ -47,6 +47,7 @@ namespace Krypton::UI::ObjectOverview
 			if (a_p.overrideAlpha) add(TrF("opacity {:.2f}", a_p.alpha));
 			if (a_p.disableSnow) add(Tr("no snow"));
 			if (a_p.forceTwoSided) add(Tr("two-sided"));
+			if (a_p.HasTextures()) add(Widgets::SummarizeTextures(a_p.textures));
 			return s.empty() ? std::string(Tr("unchanged")) : s;
 		}
 

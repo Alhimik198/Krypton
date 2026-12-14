@@ -124,6 +124,33 @@ namespace Krypton::Runtime
 			}
 		}
 
+		// After a material with another texture set is put on a live property, the geometry has to be
+		// set up again so the renderer binds the new textures (what SKSE SetNodeTextureSet and
+		// PapyrusExtender do).
+		void RefreshGeometry(RE::BSGeometry* a_geo, RE::BSLightingShaderProperty* a_lp)
+		{
+			a_lp->SetupGeometry(a_geo);
+			a_lp->FinishSetupGeometry(a_geo);
+		}
+
+		// Texture paths are stored relative to Data ("textures\\a\\b.dds"); accept them with or
+		// without the "textures\\" prefix and with forward slashes.
+		std::string NormalizeTexturePath(std::string a_path)
+		{
+			std::ranges::replace(a_path, '/', '\\');
+			while (!a_path.empty() && (a_path.front() == '\\' || a_path.front() == ' ')) a_path.erase(0, 1);
+			std::string lower = a_path;
+			std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+			if (lower.starts_with("data\\")) {
+				a_path.erase(0, 5);
+				lower.erase(0, 5);
+			}
+			if (!a_path.empty() && !lower.starts_with("textures\\")) {
+				a_path = "textures\\" + a_path;
+			}
+			return a_path;
+		}
+
 		void CloneLightingMaterialAndApply(
 			RE::BSLightingShaderProperty* a_lp,
 			RE::BSShaderMaterial*         a_baseSrc,
@@ -164,6 +191,22 @@ namespace Krypton::Runtime
 				}
 			}
 
+			if (a_ov.HasTextures()) {
+				// New texture set: the model's paths with the replaced slots swapped in. Loaded by the
+				// game's texture manager (from loose files or BSAs); a frame or two of the old texture is normal.
+				if (auto* newSet = RE::BSShaderTextureSet::Create(); newSet) {
+					RE::BSTextureSet* src = curBase->textureSet.get();
+					for (std::uint32_t t = 0; t < kTextureSlots; ++t) {
+						const auto        slot = static_cast<RE::BSTextureSet::Texture>(t);
+						const std::string repl = a_ov.textures[t].empty() ? std::string{} : NormalizeTexturePath(a_ov.textures[t]);
+						const char*       orig = src ? src->GetTexturePath(slot) : nullptr;
+						newSet->SetTexturePath(slot, !repl.empty() ? repl.c_str() : (orig ? orig : ""));
+					}
+					sample->ClearTextures();
+					sample->OnLoadTextureSet(0, newSet);
+				}
+			}
+
 			a_lp->SetMaterial(sample, true);
 			if (a_ov.overrideAlpha) {
 				a_lp->SetMaterialAlpha(std::clamp(a_ov.alpha, 0.0f, 1.0f));
@@ -200,13 +243,20 @@ namespace Krypton::Runtime
 			ov.alpha = a_j.value("alpha", 1.0f);
 			ov.disableSnow = a_j.value("disableSnow", false);
 			ov.forceTwoSided = a_j.value("forceTwoSided", false);
+			if (const auto t = a_j.find("textures"); t != a_j.end() && t->is_array()) {
+				for (std::size_t s = 0; s < kTextureSlots && s < t->size(); ++s) {
+					if ((*t)[s].is_string()) {
+						ov.textures[s] = (*t)[s].get<std::string>();
+					}
+				}
+			}
 			ov.enabled = a_j.value("enabled", true);
 			return ov;
 		}
 
 		nlohmann::json SerializePartJson(const SubMeshOverride& a_ov)
 		{
-			return nlohmann::json{
+			auto j = nlohmann::json{
 				{ "shapeIndex", a_ov.shapeIndex },
 				{ "shapeName", a_ov.shapeName },
 				{ "hidden", a_ov.hidden },
@@ -225,6 +275,10 @@ namespace Krypton::Runtime
 				{ "forceTwoSided", a_ov.forceTwoSided },
 				{ "enabled", a_ov.enabled }
 			};
+			if (a_ov.HasTextures()) {
+				j["textures"] = a_ov.textures;  // 8 slots, "" = keep
+			}
+			return j;
 		}
 	}
 
@@ -353,6 +407,12 @@ namespace Krypton::Runtime
 					info.diffuseTex = baseTex->name.c_str();
 				}
 				if (auto* mat = lp->material ? LightingMaterialOf(lp->material) : nullptr; mat) {
+					if (auto* set = mat->textureSet.get(); set) {
+						for (std::uint32_t t = 0; t < kTextureSlots; ++t) {
+							const char* path = set->GetTexturePath(static_cast<RE::BSTextureSet::Texture>(t));
+							info.textures[t] = path ? path : "";
+						}
+					}
 					info.specularR = mat->specularColor.red;
 					info.specularG = mat->specularColor.green;
 					info.specularB = mat->specularColor.blue;
@@ -457,6 +517,10 @@ namespace Krypton::Runtime
 							sp->SetMaterial(gs.origMaterialClone, true);
 						}
 						if (auto* lp = netimmerse_cast<RE::BSLightingShaderProperty*>(sp); lp) {
+							if (gs.texSwapped) {
+								RefreshGeometry(geo, lp);
+								gs.texSwapped = false;
+							}
 							lp->emissiveMult = gs.origEmissiveMult;
 							if (gs.hadEmissiveColor) {
 								if (!lp->emissiveColor) {
@@ -538,6 +602,10 @@ namespace Krypton::Runtime
 							sp->SetMaterial(orig->origMaterialClone, true);
 						}
 						if (auto* lp = netimmerse_cast<RE::BSLightingShaderProperty*>(sp); lp) {
+							if (orig->texSwapped) {
+								RefreshGeometry(geo, lp);
+								orig->texSwapped = false;
+							}
 							lp->emissiveMult = orig->origEmissiveMult;
 							if (orig->hadEmissiveColor && lp->emissiveColor) {
 								*lp->emissiveColor = orig->origEmissive;
@@ -607,10 +675,17 @@ namespace Krypton::Runtime
 					}
 				}
 
-				if (ov->overrideSpecular || ov->overrideEnvMap || ov->overrideAlpha) {
+				const bool wantTex = ov->HasTextures();
+				if (ov->overrideSpecular || ov->overrideEnvMap || ov->overrideAlpha || wantTex) {
 					CloneLightingMaterialAndApply(lp, orig ? orig->origMaterialClone : nullptr, *ov);
 				} else if (orig && orig->origMaterialClone) {
 					lp->SetMaterial(orig->origMaterialClone, true);
+				}
+				if (wantTex || (orig && orig->texSwapped)) {
+					RefreshGeometry(geo, lp);
+				}
+				if (orig) {
+					orig->texSwapped = wantTex;
 				}
 
 				if (ov->overrideAlpha && ov->alpha < 0.999f) {

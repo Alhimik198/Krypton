@@ -60,6 +60,11 @@ namespace Krypton::Assets
 			std::string_view a_filter,
 			std::size_t      a_maxResults = 200) const;
 
+		// Every file under a_root (e.g. "textures") with extension a_ext (e.g. ".dds") in the mounted
+		// archives, as (pathWithoutRootPrefix, winning archive label). Reads the archives' name tables
+		// again (not kept in memory): call from a worker thread.
+		std::vector<std::pair<std::string, std::string>> ListArchiveFiles(std::string_view a_root, std::string_view a_ext) const;
+
 		// Every indexed NIF as (pathWithoutMeshesPrefix, winning archive label). Any thread.
 		std::vector<std::pair<std::string, std::string>> ListAllPaths() const;
 
@@ -92,6 +97,14 @@ namespace Krypton::Assets
 			std::uint32_t                                                    a_archiveIndex,
 			BsaArchiveInfo&                                                  a_info,
 			std::unordered_map<std::string, std::vector<CompactEntry>>&      a_outMap);
+
+		// Reads the name tables of one archive; a_onEntry(fullPath, rawSize, offset) for every file
+		// under a_root with extension a_ext.
+		static bool ParseArchiveFiles(
+			BsaArchiveInfo&                                                        a_info,
+			std::string_view                                                       a_root,
+			std::string_view                                                       a_ext,
+			const std::function<void(std::string&&, std::uint32_t, std::uint32_t)>& a_onEntry);
 
 		mutable std::shared_mutex                                   mutex_;
 		bool                                                        ready_{ false };
