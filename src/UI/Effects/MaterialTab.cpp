@@ -660,6 +660,16 @@ namespace Krypton::UI::EffectsTabs
 								}
 								s_txstOpen = false;
 							}
+							if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+								if (auto* ts = RE::TESForm::LookupByID<RE::BGSTextureSet>(row.id); ts) {
+									std::array<std::string, 8> slots;
+									for (std::size_t t = 0; t < slots.size(); ++t) {
+										const char* path = ts->GetTexturePath(static_cast<RE::BSTextureSet::Texture>(t));
+										slots[t] = path ? path : "";
+									}
+									Widgets::TextureSetPreviewTooltip(slots, FormUtils::FormatBosFormSpec(ts));
+								}
+							}
 							ImGui::PopID();
 						}
 					}

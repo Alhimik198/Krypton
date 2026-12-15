@@ -706,20 +706,13 @@ namespace Krypton::UI::Widgets
 		}
 	}
 
-	void TexturePreviewTooltip(const std::string& a_path, const std::string& a_text, bool a_cubeMap)
+	namespace
 	{
-		if (!ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
-			return;
-		}
-		static std::unordered_map<std::string, PreviewEntry> s_cache;
-		static std::uint64_t                                 s_tick = 0;
-		++s_tick;
+		std::uint64_t g_previewTick = 0;  // advanced once per tooltip
 
-		ImGui::BeginTooltip();
-		if (!a_text.empty()) {
-			ImGui::TextUnformatted(a_text.c_str());
-		}
-		if (!a_path.empty() && !a_cubeMap) {
+		PreviewEntry& CachedPreview(const std::string& a_path)
+		{
+			static std::unordered_map<std::string, PreviewEntry> s_cache;
 			const std::string key = PreviewKey(a_path);
 			auto              it = s_cache.find(key);
 			if (it == s_cache.end()) {
@@ -732,10 +725,17 @@ namespace Krypton::UI::Widgets
 				}
 				it = s_cache.emplace(key, LoadPreview(key)).first;
 			}
-			auto& e = it->second;
-			e.lastUse = s_tick;
+			it->second.lastUse = g_previewTick;
+			return it->second;
+		}
+
+		// Picture of a_path fitted into a_side x a_side, with its size (or why there is none) below.
+		void DrawPreview(const std::string& a_path, float a_side)
+		{
+			auto& e = CachedPreview(a_path);
+			ImGui::BeginGroup();
 			if (e.srv) {
-				const float scale = 160.0f / static_cast<float>(std::max(e.width, e.height));
+				const float scale = a_side / static_cast<float>(std::max(e.width, e.height));
 				// Drawn without alpha blending: Skyrim keeps transparency, gloss or parallax in the alpha
 				// channel, which would make many pictures look empty.
 				auto* dl = ImGui::GetWindowDrawList();
@@ -750,7 +750,61 @@ namespace Krypton::UI::Widgets
 				dl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
 				ImGui::TextColored(Theme::kMuted, "%u x %u", e.width, e.height);
 			} else if (!e.error.empty()) {
+				ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + a_side);
 				ImGui::TextColored(Theme::kMuted, "%s", e.error.c_str());
+				ImGui::PopTextWrapPos();
+			}
+			ImGui::EndGroup();
+		}
+	}
+
+	void TexturePreviewTooltip(const std::string& a_path, const std::string& a_text, bool a_cubeMap)
+	{
+		if (!ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+			return;
+		}
+		++g_previewTick;
+		ImGui::BeginTooltip();
+		if (!a_text.empty()) {
+			ImGui::TextUnformatted(a_text.c_str());
+		}
+		if (!a_path.empty() && !a_cubeMap) {
+			DrawPreview(a_path, 160.0f);
+		}
+		ImGui::EndTooltip();
+	}
+
+	void TextureSetPreviewTooltip(const std::array<std::string, 8>& a_slots, const std::string& a_text)
+	{
+		if (!ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+			return;
+		}
+		++g_previewTick;
+		ImGui::BeginTooltip();
+		if (!a_text.empty()) {
+			ImGui::TextUnformatted(a_text.c_str());
+		}
+		// Pictures of the color, normal and glow maps side by side.
+		bool first = true;
+		for (const std::size_t slot : { std::size_t{ 0 }, std::size_t{ 1 }, std::size_t{ 3 } }) {
+			if (a_slots[slot].empty()) {
+				continue;
+			}
+			if (!first) {
+				ImGui::SameLine(0.0f, 12.0f);
+			}
+			first = false;
+			ImGui::BeginGroup();
+			ImGui::TextColored(Theme::kMuted, "%s", TextureSlotName(slot));
+			DrawPreview(a_slots[slot], 128.0f);
+			ImGui::EndGroup();
+		}
+		ImGui::Separator();
+		for (std::size_t i = 0; i < a_slots.size(); ++i) {
+			if (!a_slots[i].empty()) {
+				ImGui::TextColored(Theme::kMuted, "%s:", TextureSlotName(i));
+				ImGui::SameLine();
+				ImGui::TextUnformatted(a_slots[i].c_str());
 			}
 		}
 		ImGui::EndTooltip();
