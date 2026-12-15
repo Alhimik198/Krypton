@@ -552,12 +552,31 @@ namespace Krypton::UI::EffectsTabs
 			}
 			ImGui::EndDisabled();
 
+			// Pickers are ordinary windows (popups always auto-size to their content: the browser
+			// stretched them off screen). Movable, resizable, kept inside the screen.
+			static bool s_pickOpen = false;
+			static bool s_txstOpen = false;
+			const auto  preparePicker = [](bool a_justOpened) {
+				const ImGuiViewport* vp = ImGui::GetMainViewport();
+				ImGui::SetNextWindowSize(ImVec2(std::min(860.0f, vp->WorkSize.x * 0.6f), std::min(620.0f, vp->WorkSize.y * 0.7f)), ImGuiCond_FirstUseEver);
+				ImGui::SetNextWindowSizeConstraints(ImVec2(460.0f, 320.0f), ImVec2(vp->WorkSize.x - 40.0f, vp->WorkSize.y - 40.0f));
+				if (a_justOpened) {
+					ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+					ImGui::SetNextWindowFocus();
+				}
+			};
+
 			// Texture browser for one slot.
 			if (openPick) {
-				ImGui::OpenPopup("##texPick");
+				s_pickOpen = true;
 			}
-			ImGui::SetNextWindowSize(ImVec2(720.0f, 520.0f), ImGuiCond_Appearing);
-			if (ImGui::BeginPopup("##texPick")) {
+			bool       pickVisible = false;
+			const bool pickBegun = s_pickOpen;
+			if (pickBegun) {
+				preparePicker(openPick);
+				pickVisible = ImGui::Begin(TrF("Choose a texture###texPickWin").c_str(), &s_pickOpen, ImGuiWindowFlags_NoCollapse);
+			}
+			if (pickBegun && pickVisible) {
 				ImGui::TextColored(kAccent, "%s", TrF("Texture for \"{}\": {}", info.name, Widgets::TextureSlotName(static_cast<std::size_t>(s_texSlot))).c_str());
 				ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 80.0f);
 				const bool enter = ImGui::InputTextWithHint("##texPath", Tr("textures\\path\\file.dds"), s_texManual, sizeof(s_texManual),
@@ -566,28 +585,35 @@ namespace Krypton::UI::EffectsTabs
 				if ((ImGui::SmallButton(Tr("Use##texPath")) || enter) && s_texManual[0] != '\0') {
 					createPartForInfo(info).textures[s_texSlot] = FormUtils::Trim(s_texManual);
 					changed = true;
-					ImGui::CloseCurrentPopup();
+					s_pickOpen = false;
 				}
 				AssetBrowser::Callbacks cb;
 				cb.preview = [&](const std::string& a_rel) {
 					createPartForInfo(info).textures[s_texSlot] = "textures\\" + a_rel;
 					changed = true;
-					ImGui::CloseCurrentPopup();
+					s_pickOpen = false;
 				};
 				cb.isPreviewing = [&](const std::string& a_rel) {
 					const auto* p = findPartByShape(info.index);
 					return p && FormUtils::IEquals(p->textures[s_texSlot], "textures\\" + a_rel);
 				};
 				AssetBrowser::DrawBrowser(AssetBrowser::Kind::Textures, "texBrowser", ImGui::GetContentRegionAvail().y - 4.0f, cb);
-				ImGui::EndPopup();
+			}
+			if (pickBegun) {
+				ImGui::End();
 			}
 
 			// Texture sets (TXST) from the loaded plugins.
 			if (openTxst) {
-				ImGui::OpenPopup("##txstPick");
+				s_txstOpen = true;
 			}
-			ImGui::SetNextWindowSize(ImVec2(680.0f, 480.0f), ImGuiCond_Appearing);
-			if (ImGui::BeginPopup("##txstPick")) {
+			bool       txstVisible = false;
+			const bool txstBegun = s_txstOpen;
+			if (txstBegun) {
+				preparePicker(openTxst);
+				txstVisible = ImGui::Begin(TrF("Texture sets from the game###txstPickWin").c_str(), &s_txstOpen, ImGuiWindowFlags_NoCollapse);
+			}
+			if (txstBegun && txstVisible) {
 				struct TxstRow
 				{
 					RE::FormID  id;
@@ -632,14 +658,16 @@ namespace Krypton::UI::EffectsTabs
 									}
 									changed = true;
 								}
-								ImGui::CloseCurrentPopup();
+								s_txstOpen = false;
 							}
 							ImGui::PopID();
 						}
 					}
 				}
 				ImGui::EndChild();
-				ImGui::EndPopup();
+			}
+			if (txstBegun) {
+				ImGui::End();
 			}
 		}
 

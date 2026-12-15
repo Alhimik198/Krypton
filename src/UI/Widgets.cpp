@@ -1,5 +1,6 @@
 #include "UI/Widgets.h"
 #include "UI/Settings.h"
+#include "UI/OverlayRenderer.h"
 #include "UI/Theme.h"
 #include "Utils/FormUtils.h"
 
@@ -499,7 +500,10 @@ namespace Krypton::UI::Widgets
 					s_cache.erase(oldest);
 				}
 				PreviewEntry e;
-				RE::BSShaderManager::GetTexture(key.c_str(), false, e.tex, false);  // queued, not blocking
+				// Loaded now: a queued (non-demand) request returns the engine's placeholder (flat
+				// blue) until the scene needs the texture, which for a preview is never. Only the
+				// first hover of a file loads; later hovers use the cache.
+				RE::BSShaderManager::GetTexture(key.c_str(), true, e.tex, false);
 				it = s_cache.emplace(key, std::move(e)).first;
 			}
 			it->second.lastUse = s_tick;
@@ -507,8 +511,18 @@ namespace Krypton::UI::Widgets
 			const auto* rt = src ? src->rendererTexture : nullptr;
 			if (rt && rt->resourceView && rt->width > 0 && rt->height > 0) {
 				const float scale = 160.0f / static_cast<float>(std::max(rt->width, rt->height));
+				// Drawn without alpha blending: Skyrim keeps transparency, gloss or parallax in the alpha
+				// channel, which would make many pictures look empty.
+				auto* dl = ImGui::GetWindowDrawList();
+				dl->AddCallback([](const ImDrawList*, const ImDrawCmd*) {
+					if (auto* ctx = OverlayRenderer::GetSingleton()->GetContext(); ctx) {
+						const float blend[4]{ 0.0f, 0.0f, 0.0f, 0.0f };
+						ctx->OMSetBlendState(nullptr, blend, 0xFFFFFFFFu);
+					}
+				}, nullptr);
 				ImGui::Image((ImTextureID)(std::uintptr_t)rt->resourceView,
 					ImVec2(static_cast<float>(rt->width) * scale, static_cast<float>(rt->height) * scale));
+				dl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
 				ImGui::TextColored(Theme::kMuted, "%u x %u", rt->width, rt->height);
 			} else {
 				ImGui::TextColored(Theme::kMuted, "%s", Tr("Loading preview..."));
