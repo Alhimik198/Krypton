@@ -461,10 +461,17 @@ namespace Krypton::UI::Widgets
 
 	namespace
 	{
+		// Previews are decoded here, not through BSShaderManager::GetTexture: a background request
+		// returns the engine's flat placeholder, and a demand request for a texture the scene does not
+		// use never finishes. The DDS is read through the game's file system (loose files and BSA),
+		// and one mip level of about 256 px is uploaded as its own D3D11 texture.
 		struct PreviewEntry
 		{
-			RE::NiPointer<RE::NiTexture> tex;
-			std::uint64_t                lastUse{ 0 };
+			ID3D11ShaderResourceView* srv{ nullptr };
+			std::uint32_t             width{ 0 };   // of the full texture
+			std::uint32_t             height{ 0 };
+			std::string               error;        // why there is no picture
+			std::uint64_t             lastUse{ 0 };
 		};
 
 		std::string PreviewKey(std::string a_path)
@@ -475,6 +482,227 @@ namespace Krypton::UI::Widgets
 				a_path = "textures\\" + a_path;
 			}
 			return a_path;
+		}
+
+		constexpr std::uint32_t FourCC(char a, char b, char c, char d)
+		{
+			return static_cast<std::uint32_t>(static_cast<std::uint8_t>(a)) | (static_cast<std::uint32_t>(static_cast<std::uint8_t>(b)) << 8) |
+			       (static_cast<std::uint32_t>(static_cast<std::uint8_t>(c)) << 16) | (static_cast<std::uint32_t>(static_cast<std::uint8_t>(d)) << 24);
+		}
+
+#pragma pack(push, 1)
+		struct DdsPixelFormat
+		{
+			std::uint32_t size, flags, fourCC, rgbBits, rMask, gMask, bMask, aMask;
+		};
+		struct DdsHeader
+		{
+			std::uint32_t  size, flags, height, width, pitch, depth, mipCount, reserved[11];
+			DdsPixelFormat pf;
+			std::uint32_t  caps, caps2, caps3, caps4, reserved2;
+		};
+		struct DdsHeader10
+		{
+			std::uint32_t format, dimension, miscFlag, arraySize, miscFlags2;
+		};
+#pragma pack(pop)
+		static_assert(sizeof(DdsHeader) == 124 && sizeof(DdsHeader10) == 20);
+
+		// Bytes per 4x4 block for block-compressed formats, else 0.
+		std::uint32_t BlockBytes(DXGI_FORMAT f)
+		{
+			switch (f) {
+			case DXGI_FORMAT_BC1_UNORM:
+			case DXGI_FORMAT_BC1_UNORM_SRGB:
+			case DXGI_FORMAT_BC4_UNORM:
+			case DXGI_FORMAT_BC4_SNORM:
+				return 8;
+			case DXGI_FORMAT_BC2_UNORM:
+			case DXGI_FORMAT_BC2_UNORM_SRGB:
+			case DXGI_FORMAT_BC3_UNORM:
+			case DXGI_FORMAT_BC3_UNORM_SRGB:
+			case DXGI_FORMAT_BC5_UNORM:
+			case DXGI_FORMAT_BC5_SNORM:
+			case DXGI_FORMAT_BC6H_UF16:
+			case DXGI_FORMAT_BC6H_SF16:
+			case DXGI_FORMAT_BC7_UNORM:
+			case DXGI_FORMAT_BC7_UNORM_SRGB:
+				return 16;
+			default:
+				return 0;
+			}
+		}
+
+		// Bits per pixel for the uncompressed formats we show, else 0.
+		std::uint32_t PixelBits(DXGI_FORMAT f)
+		{
+			switch (f) {
+			case DXGI_FORMAT_R8G8B8A8_UNORM:
+			case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+			case DXGI_FORMAT_B8G8R8A8_UNORM:
+			case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+			case DXGI_FORMAT_B8G8R8X8_UNORM:
+				return 32;
+			case DXGI_FORMAT_R8G8_UNORM:
+			case DXGI_FORMAT_B5G6R5_UNORM:
+			case DXGI_FORMAT_B5G5R5A1_UNORM:
+				return 16;
+			case DXGI_FORMAT_R8_UNORM:
+			case DXGI_FORMAT_A8_UNORM:
+				return 8;
+			default:
+				return 0;
+			}
+		}
+
+		DXGI_FORMAT LegacyFormat(const DdsPixelFormat& pf)
+		{
+			if (pf.flags & 0x4) {  // DDPF_FOURCC
+				switch (pf.fourCC) {
+				case FourCC('D', 'X', 'T', '1'): return DXGI_FORMAT_BC1_UNORM;
+				case FourCC('D', 'X', 'T', '2'):
+				case FourCC('D', 'X', 'T', '3'): return DXGI_FORMAT_BC2_UNORM;
+				case FourCC('D', 'X', 'T', '4'):
+				case FourCC('D', 'X', 'T', '5'): return DXGI_FORMAT_BC3_UNORM;
+				case FourCC('A', 'T', 'I', '1'):
+				case FourCC('B', 'C', '4', 'U'): return DXGI_FORMAT_BC4_UNORM;
+				case FourCC('B', 'C', '4', 'S'): return DXGI_FORMAT_BC4_SNORM;
+				case FourCC('A', 'T', 'I', '2'):
+				case FourCC('B', 'C', '5', 'U'): return DXGI_FORMAT_BC5_UNORM;
+				case FourCC('B', 'C', '5', 'S'): return DXGI_FORMAT_BC5_SNORM;
+				default: return DXGI_FORMAT_UNKNOWN;
+				}
+			}
+			if (pf.rgbBits == 32) {
+				if (pf.rMask == 0x00FF0000 && pf.gMask == 0x0000FF00 && pf.bMask == 0x000000FF) {
+					return pf.aMask ? DXGI_FORMAT_B8G8R8A8_UNORM : DXGI_FORMAT_B8G8R8X8_UNORM;
+				}
+				if (pf.rMask == 0x000000FF && pf.gMask == 0x0000FF00 && pf.bMask == 0x00FF0000) {
+					return DXGI_FORMAT_R8G8B8A8_UNORM;
+				}
+			} else if (pf.rgbBits == 16) {
+				if (pf.rMask == 0xF800 && pf.gMask == 0x07E0 && pf.bMask == 0x001F) return DXGI_FORMAT_B5G6R5_UNORM;
+				if (pf.rMask == 0x7C00 && pf.gMask == 0x03E0 && pf.bMask == 0x001F) return DXGI_FORMAT_B5G5R5A1_UNORM;
+				if (pf.rMask == 0x00FF && pf.gMask == 0xFF00) return DXGI_FORMAT_R8G8_UNORM;
+			} else if (pf.rgbBits == 8) {
+				return pf.rMask ? DXGI_FORMAT_R8_UNORM : DXGI_FORMAT_A8_UNORM;
+			}
+			return DXGI_FORMAT_UNKNOWN;
+		}
+
+		std::uint64_t MipBytes(DXGI_FORMAT f, std::uint32_t w, std::uint32_t h, std::uint32_t* a_rowPitch)
+		{
+			if (const auto bb = BlockBytes(f); bb) {
+				const std::uint32_t bw = std::max(1u, (w + 3) / 4), bh = std::max(1u, (h + 3) / 4);
+				*a_rowPitch = bw * bb;
+				return static_cast<std::uint64_t>(bw) * bb * bh;
+			}
+			*a_rowPitch = w * PixelBits(f) / 8;
+			return static_cast<std::uint64_t>(*a_rowPitch) * h;
+		}
+
+		bool ReadExact(RE::BSResourceNiBinaryStream& a_s, void* a_dst, std::uint32_t a_bytes)
+		{
+			return a_s.read(static_cast<std::uint8_t*>(a_dst), a_bytes);
+		}
+
+		PreviewEntry LoadPreview(const std::string& a_key)
+		{
+			PreviewEntry e;
+			auto*        device = OverlayRenderer::GetSingleton()->GetDevice();
+			if (!device) {
+				e.error = Tr("No preview: the renderer is not ready");
+				return e;
+			}
+			RE::BSResourceNiBinaryStream s(a_key);
+			if (!s.good()) {
+				e.error = Tr("File not found");
+				return e;
+			}
+			std::uint32_t magic = 0;
+			DdsHeader     hdr{};
+			if (!ReadExact(s, &magic, 4) || magic != FourCC('D', 'D', 'S', ' ') || !ReadExact(s, &hdr, sizeof(hdr)) || hdr.size != 124) {
+				e.error = Tr("Not a DDS file");
+				return e;
+			}
+			e.width = hdr.width;
+			e.height = hdr.height;
+			DXGI_FORMAT fmt = DXGI_FORMAT_UNKNOWN;
+			bool        array = false;
+			if ((hdr.pf.flags & 0x4) && hdr.pf.fourCC == FourCC('D', 'X', '1', '0')) {
+				DdsHeader10 h10{};
+				if (!ReadExact(s, &h10, sizeof(h10))) {
+					e.error = Tr("Not a DDS file");
+					return e;
+				}
+				fmt = static_cast<DXGI_FORMAT>(h10.format);
+				array = h10.arraySize > 1 || (h10.miscFlag & 0x4) || h10.dimension != 3;  // cube / array / not 2D
+			} else {
+				fmt = LegacyFormat(hdr.pf);
+			}
+			if ((hdr.caps2 & 0x200) || array || (hdr.caps2 & 0x200000)) {  // cubemap, volume
+				e.error = Tr("No preview for cube maps");
+				return e;
+			}
+			if (fmt == DXGI_FORMAT_UNKNOWN || (!BlockBytes(fmt) && !PixelBits(fmt)) || !hdr.width || !hdr.height) {
+				e.error = Tr("No preview for this texture format");
+				return e;
+			}
+
+			// Skip to the first mip level no larger than 256 px (block formats need sides of 4 or more).
+			const std::uint32_t mips = std::max(1u, hdr.mipCount);
+			const bool          bc = BlockBytes(fmt) != 0;
+			std::uint32_t       w = hdr.width, h = hdr.height, level = 0;
+			std::uint64_t       skip = 0;
+			while (level + 1 < mips && std::max(w, h) > 256) {
+				const std::uint32_t nw = std::max(1u, w / 2), nh = std::max(1u, h / 2);
+				if (bc && (nw < 4 || nh < 4 || nw % 4 || nh % 4)) {
+					break;
+				}
+				std::uint32_t pitch = 0;
+				skip += MipBytes(fmt, w, h, &pitch);
+				w = nw;
+				h = nh;
+				++level;
+			}
+			std::uint32_t       pitch = 0;
+			const std::uint64_t bytes = MipBytes(fmt, w, h, &pitch);
+			if (bytes > (64ull << 20) || (bc && (w % 4 || h % 4))) {
+				e.error = Tr("No preview for this texture format");
+				return e;
+			}
+			std::vector<std::uint8_t> pixels(static_cast<std::size_t>(bytes));
+			while (skip > 0) {  // seek() takes a signed 32-bit step
+				const auto step = static_cast<std::int32_t>(std::min<std::uint64_t>(skip, 0x40000000ull));
+				s.seek(step);
+				skip -= static_cast<std::uint64_t>(step);
+			}
+			if (!ReadExact(s, pixels.data(), static_cast<std::uint32_t>(bytes))) {
+				e.error = Tr("The file is cut short");
+				return e;
+			}
+
+			D3D11_TEXTURE2D_DESC desc{};
+			desc.Width = w;
+			desc.Height = h;
+			desc.MipLevels = 1;
+			desc.ArraySize = 1;
+			desc.Format = fmt;
+			desc.SampleDesc.Count = 1;
+			desc.Usage = D3D11_USAGE_IMMUTABLE;
+			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+			D3D11_SUBRESOURCE_DATA init{ pixels.data(), pitch, 0 };
+			ID3D11Texture2D* tex = nullptr;
+			if (FAILED(device->CreateTexture2D(&desc, &init, &tex)) || !tex) {
+				e.error = Tr("No preview for this texture format");
+				return e;
+			}
+			if (FAILED(device->CreateShaderResourceView(tex, nullptr, &e.srv))) {
+				e.srv = nullptr;
+				e.error = Tr("No preview for this texture format");
+			}
+			tex->Release();
+			return e;
 		}
 	}
 
@@ -497,20 +725,17 @@ namespace Krypton::UI::Widgets
 			if (it == s_cache.end()) {
 				if (s_cache.size() >= 48) {  // drop the least recently shown
 					auto oldest = std::ranges::min_element(s_cache, {}, [](const auto& kv) { return kv.second.lastUse; });
+					if (oldest->second.srv) {
+						oldest->second.srv->Release();
+					}
 					s_cache.erase(oldest);
 				}
-				PreviewEntry e;
-				// Loaded now: a queued (non-demand) request returns the engine's placeholder (flat
-				// blue) until the scene needs the texture, which for a preview is never. Only the
-				// first hover of a file loads; later hovers use the cache.
-				RE::BSShaderManager::GetTexture(key.c_str(), true, e.tex, false);
-				it = s_cache.emplace(key, std::move(e)).first;
+				it = s_cache.emplace(key, LoadPreview(key)).first;
 			}
-			it->second.lastUse = s_tick;
-			auto*       src = it->second.tex ? netimmerse_cast<RE::NiSourceTexture*>(it->second.tex.get()) : nullptr;
-			const auto* rt = src ? src->rendererTexture : nullptr;
-			if (rt && rt->resourceView && rt->width > 0 && rt->height > 0) {
-				const float scale = 160.0f / static_cast<float>(std::max(rt->width, rt->height));
+			auto& e = it->second;
+			e.lastUse = s_tick;
+			if (e.srv) {
+				const float scale = 160.0f / static_cast<float>(std::max(e.width, e.height));
 				// Drawn without alpha blending: Skyrim keeps transparency, gloss or parallax in the alpha
 				// channel, which would make many pictures look empty.
 				auto* dl = ImGui::GetWindowDrawList();
@@ -520,12 +745,12 @@ namespace Krypton::UI::Widgets
 						ctx->OMSetBlendState(nullptr, blend, 0xFFFFFFFFu);
 					}
 				}, nullptr);
-				ImGui::Image((ImTextureID)(std::uintptr_t)rt->resourceView,
-					ImVec2(static_cast<float>(rt->width) * scale, static_cast<float>(rt->height) * scale));
+				ImGui::Image((ImTextureID)(std::uintptr_t)e.srv,
+					ImVec2(static_cast<float>(e.width) * scale, static_cast<float>(e.height) * scale));
 				dl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
-				ImGui::TextColored(Theme::kMuted, "%u x %u", rt->width, rt->height);
-			} else {
-				ImGui::TextColored(Theme::kMuted, "%s", Tr("Loading preview..."));
+				ImGui::TextColored(Theme::kMuted, "%u x %u", e.width, e.height);
+			} else if (!e.error.empty()) {
+				ImGui::TextColored(Theme::kMuted, "%s", e.error.c_str());
 			}
 		}
 		ImGui::EndTooltip();

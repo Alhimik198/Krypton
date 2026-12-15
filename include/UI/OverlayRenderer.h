@@ -17,6 +17,7 @@ namespace Krypton::UI
 		void Install();
 		void Activate() { active_.store(true, std::memory_order_release); }
 		ID3D11DeviceContext* GetContext() const { return context_; }  // render thread (ImGui draw callbacks)
+		ID3D11Device*        GetDevice() const { return device_; }
 		bool IsInstalled() const { return hookInstalled_; }
 
 		void SetVisible(bool a_visible);

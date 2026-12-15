@@ -583,6 +583,11 @@
   "Layer": "",
   "Backlight / shine": "",
   "textures: {}": "",
-  "Loading preview...": ""
+  "No preview: the renderer is not ready": "",
+  "File not found": "",
+  "Not a DDS file": "",
+  "No preview for cube maps": "",
+  "No preview for this texture format": "",
+  "The file is cut short": ""
  }
 }
