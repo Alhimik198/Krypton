@@ -504,7 +504,7 @@ namespace Krypton::UI::EffectsTabs
 					ImGui::TableNextColumn();
 					ImGui::TextColored(used ? kAccent : kMuted, "%s", Widgets::TextureSlotName(t));
 					ImGui::TableNextColumn();
-					const bool cube = t == RE::BSTextureSet::Texture::kEnvironment;
+					const bool cube = t == Runtime::TexSlot::kCube;
 					if (!repl.empty()) {
 						ImGui::TextColored(kGood, "%s", ExtractFileName(repl).c_str());
 						Widgets::TexturePreviewTooltip(repl, TrF("Replaced: {}\nModel's own: {}", repl, cur.empty() ? std::string("-") : cur), cube);

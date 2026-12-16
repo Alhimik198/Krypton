@@ -3,11 +3,10 @@
 #include "Runtime/ScopedRuleStore.h"
 
 #include "Runtime/EffectCommon.h"
+#include "Runtime/TextureSlots.h"
 
 namespace Krypton::Runtime
 {
-	// Texture slots of a lighting material (BSTextureSet order).
-	inline constexpr std::size_t kTextureSlots = 8;
 	using TextureSlots = std::array<std::string, kTextureSlots>;  // "" = keep the model's texture
 
 	struct SubMeshInfo
@@ -35,6 +34,7 @@ namespace Krypton::Runtime
 		bool          pbr{ false };            // Community Shaders PBR (textures\pbr\...): other slot layout
 		bool          maybeComplex{ false };   // environment map + mask: may be ENB Complex Material
 		int           feature{ 0 };            // BSShaderMaterial::Feature of the lighting material
+		std::string   effectTexture;           // Effect shader: its source texture
 	};
 
 	struct SubMeshOverride

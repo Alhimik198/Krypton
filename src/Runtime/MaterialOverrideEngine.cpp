@@ -168,9 +168,9 @@ namespace Krypton::Runtime
 			if (!a_ov.linkShader || !a_ov.HasTextures() || cur != F::kDefault) {
 				return cur;
 			}
-			if (!a_ov.textures[RE::BSTextureSet::Texture::kGlowMap].empty()) return F::kGlowMap;
-			if (!a_ov.textures[RE::BSTextureSet::Texture::kHeight].empty()) return F::kParallax;
-			if (!a_ov.textures[RE::BSTextureSet::Texture::kEnvironment].empty()) return F::kEnvironmentMap;
+			if (!a_ov.textures[TexSlot::kGlow].empty()) return F::kGlowMap;
+			if (!a_ov.textures[TexSlot::kHeight].empty()) return F::kParallax;
+			if (!a_ov.textures[TexSlot::kCube].empty()) return F::kEnvironmentMap;
 			return cur;
 		}
 
@@ -553,7 +553,7 @@ namespace Krypton::Runtime
 					}
 					info.feature = static_cast<int>(mat->GetFeature());
 					info.maybeComplex = mat->GetFeature() == RE::BSShaderMaterial::Feature::kEnvironmentMap &&
-					                    !info.textures[RE::BSTextureSet::Texture::kEnvironmentMask].empty();
+					                    !info.textures[TexSlot::kCubeMask].empty();
 					info.specularR = mat->specularColor.red;
 					info.specularG = mat->specularColor.green;
 					info.specularB = mat->specularColor.blue;
@@ -578,6 +578,9 @@ namespace Krypton::Runtime
 					info.emissiveG = em->baseColor.green;
 					info.emissiveB = em->baseColor.blue;
 					info.emissiveMult = em->baseColorScale;
+					if (const char* src = em->sourceTexturePath.c_str(); src && src[0] != '\0') {
+						info.effectTexture = src;
+					}
 				}
 			} else {
 				info.shaderKind = "None";

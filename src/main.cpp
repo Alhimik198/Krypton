@@ -9,6 +9,7 @@
 #include "Assets/MeshVariantResolver.h"
 #include "BOS/BOSConfigParser.h"
 #include "BOS/BOSRuntimeTracker.h"
+#include "Frameworks/FrameworkRules.h"
 #include "MO2/ModIndex.h"
 #include "Preview/PreviewSession.h"
 #include "Runtime/BookmarkManager.h"
@@ -100,6 +101,7 @@ namespace
 				Krypton::Runtime::SoundAttachEngine::GetSingleton()->Initialize();
 				Krypton::Runtime::TransformOverrideEngine::GetSingleton()->Initialize();
 				Krypton::Runtime::BookmarkManager::GetSingleton()->Initialize();
+				Krypton::Frameworks::FrameworkRules::GetSingleton()->LoadAsync();  // SPID / KID / SkyPatcher... configs, worker thread
 				Krypton::UI::Settings::GetSingleton()->ApplyLanguage();
 				logger::info("[Lifecycle] Step 5/6: Activating the overlay (hook installed at plugin load)...");
 				Krypton::UI::OverlayRenderer::GetSingleton()->Install();  // no-op if already hooked

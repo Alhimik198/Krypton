@@ -1,4 +1,5 @@
 #include "UI/Widgets.h"
+#include "Runtime/TextureSlots.h"
 #include "UI/Settings.h"
 #include "UI/OverlayRenderer.h"
 #include "UI/Theme.h"
@@ -440,11 +441,7 @@ namespace Krypton::UI::Widgets
 
 	const char* TextureSlotName(std::size_t a_slot)
 	{
-		static constexpr const char* kNames[] = {
-			TrN("Color"), TrN("Normal"), TrN("Reflection mask"), TrN("Glow"),
-			TrN("Height"), TrN("Reflection"), TrN("Layer"), TrN("Backlight / shine")
-		};
-		return a_slot < std::size(kNames) ? Tr(kNames[a_slot]) : "?";
+		return Tr(Runtime::TexSlot::Label(a_slot));
 	}
 
 	std::string SummarizeTextures(const std::array<std::string, 8>& a_slots)
@@ -786,7 +783,7 @@ namespace Krypton::UI::Widgets
 		}
 		// Pictures of the color, normal and glow maps side by side.
 		bool first = true;
-		for (const std::size_t slot : { std::size_t{ 0 }, std::size_t{ 1 }, std::size_t{ 3 } }) {
+		for (const std::size_t slot : { std::size_t{ 0 }, std::size_t{ 1 }, std::size_t{ 2 } }) {
 			if (a_slots[slot].empty()) {
 				continue;
 			}

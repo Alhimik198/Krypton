@@ -1,4 +1,5 @@
 #include "UI/InspectorUI.h"
+#include "UI/DiagnosticsUI.h"
 #include "Core/MainTask.h"
 #include "Assets/BsaIndex.h"
 #include "Assets/MeshVariantResolver.h"
@@ -1337,6 +1338,8 @@ namespace Krypton::UI
 				.order = 950,
 				.badge = [](const PanelContext&) { return s_frame.totalSaved; },
 				.draw = [](const PanelContext& c) { DrawChangesTab(c.snap); } });
+
+			Diagnostics::RegisterDiagnosticsPanels();  // Files, Mod rules, Cell check
 
 			// ---- Toolbar ----
 			reg->AddToolbar({ .id = "pick", .align = ToolbarAlign::Left, .order = 100,

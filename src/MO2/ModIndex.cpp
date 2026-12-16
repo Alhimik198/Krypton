@@ -1,5 +1,6 @@
 #include "MO2/ModIndex.h"
 #include "MO2/BridgeClient.h"
+#include "MO2/LooseIndex.h"
 #include "Utils/FormUtils.h"
 
 namespace Krypton::MO2
@@ -197,6 +198,19 @@ namespace Krypton::MO2
 				bsaSources.push_back({ "<Base Game (BSA)>", gameDir_ / "Data", 0, gameDir_ });
 			}
 			Assets::BsaIndex::GetSingleton()->Build(bsaSources);
+
+			// Loose files are indexed in the background; FindProviders probes the folders until then.
+			std::vector<LooseIndex::Root> looseRoots;
+			looseRoots.reserve(mods_.size() + 1);
+			for (const auto& mod : mods_) {
+				if (mod.enabled && !mod.path.empty()) {
+					looseRoots.push_back({ mod.name, mod.path, mod.priority });
+				}
+			}
+			if (!overwriteDir_.empty()) {
+				looseRoots.push_back({ "<Overwrite>", overwriteDir_, (std::numeric_limits<int>::max)() });
+			}
+			LooseIndex::GetSingleton()->RebuildAsync(std::move(looseRoots));
 		} catch (const std::exception& e) {
 			logger::error("[ModIndex] Initialization failed: {}", e.what());
 		} catch (...) {
@@ -532,8 +546,19 @@ namespace Krypton::MO2
 		const auto relPath = Utf8ToPath(rel);
 		std::error_code ec;
 
-		// The overwrite folder always sits on top of every mod.
-		if (!overwriteDir_.empty()) {
+		const bool indexed = LooseIndex::GetSingleton()->IsReady();  // read once: it can turn ready mid-call
+		if (indexed) {
+			// Overwrite and every enabled mod folder, from the in-memory index.
+			for (auto& f : LooseIndex::GetSingleton()->Find(rel)) {
+				AssetProvider p;
+				p.modName = std::move(f.modName);
+				p.realPath = std::move(f.realPath);
+				p.priority = f.priority;
+				p.fileSize = f.fileSize;
+				out.push_back(std::move(p));
+			}
+		} else if (!overwriteDir_.empty()) {
+			// The overwrite folder always sits on top of every mod.
 			const auto candidate = overwriteDir_ / relPath;
 			if (std::filesystem::is_regular_file(candidate, ec)) {
 				AssetProvider p;
@@ -546,6 +571,9 @@ namespace Krypton::MO2
 		}
 
 		for (const auto& mod : mods_) {
+			if (indexed) {
+				break;  // the index already listed the mod folders
+			}
 			if (!mod.enabled) {
 				continue;
 			}

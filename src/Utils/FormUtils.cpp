@@ -173,6 +173,22 @@ namespace Krypton::FormUtils
 		return "Unknown";
 	}
 
+	std::vector<std::string> GetFormOverrideChain(const RE::TESForm* a_form)
+	{
+		std::vector<std::string> out;
+		const auto* files = a_form ? a_form->sourceFiles.array : nullptr;
+		if (!files) {
+			return out;
+		}
+		out.reserve(files->size());
+		for (const auto* file : *files) {
+			if (file) {
+				out.emplace_back(file->GetFilename());
+			}
+		}
+		return out;
+	}
+
 	std::string GetEditorID(const RE::TESForm* a_form)
 	{
 		if (!a_form) {

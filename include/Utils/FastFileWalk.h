@@ -1,5 +1,9 @@
 #pragma once
 
+// Fast recursive Win32 directory walk (FindFirstFileExW with large fetch): far quicker than
+// std::filesystem on thousands of MO2 mod folders. Paths handed to the callback are lower-case,
+// backslash-separated and relative to the walked root, prefixed with a_relPrefixLower.
+
 namespace Krypton::Utils
 {
 	namespace Detail

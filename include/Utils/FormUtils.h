@@ -22,6 +22,8 @@ namespace Krypton::FormUtils
 	std::string        GetModelPath(const RE::TESForm* a_form);
 	std::string        GetFormTypeName(RE::FormType a_type);
 	std::string        GetDisplayName(const RE::TESForm* a_form);
+	// Every plugin that defines or overrides the form, master first, winning override last.
+	std::vector<std::string> GetFormOverrideChain(const RE::TESForm* a_form);
 
 	bool IsSafeSwapTarget(const RE::TESObjectREFR* a_ref, std::string& a_outWarning);
 }
