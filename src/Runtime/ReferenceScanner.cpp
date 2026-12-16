@@ -272,7 +272,8 @@ namespace Krypton::Runtime
 		float         a_viewportW,
 		float         a_viewportH,
 		RE::NiPoint3& a_outOrigin,
-		RE::NiPoint3& a_outDir)
+		RE::NiPoint3& a_outDir,
+		bool          a_log)
 	{
 		if (a_viewportW <= 1.0f || a_viewportH <= 1.0f) {
 			return false;
@@ -330,7 +331,7 @@ namespace Krypton::Runtime
 
 		// Self-calibration log: reproject a point along the computed ray back to screen pixels.
 		float sx = 0.0f, sy = 0.0f, sz = 0.0f;
-		if (RE::NiCamera::WorldPtToScreenPt3(cam->GetRuntimeData().worldToCam, cam->GetRuntimeData2().port,
+		if (a_log && RE::NiCamera::WorldPtToScreenPt3(cam->GetRuntimeData().worldToCam, cam->GetRuntimeData2().port,
 				a_outOrigin + dir * 200.0f, sx, sy, sz, 1e-5f)) {
 			const float px = sx * a_viewportW;
 			const float py = (1.0f - sy) * a_viewportH;

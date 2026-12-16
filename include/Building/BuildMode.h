@@ -20,10 +20,20 @@ namespace Krypton::Building
 		struct Params
 		{
 			float yawDeg{ 0.0f };
+			float pitchDeg{ 0.0f };    // tilt around X / Y (ignored while following the slope)
+			float rollDeg{ 0.0f };
+			float scale{ 1.0f };
 			float lift{ 0.0f };        // extra height above the surface
 			float reach{ 1200.0f };    // farthest placement distance from the camera
 			bool  snap{ false };       // grid and 15 degree steps
 			bool  alignToSurface{ false };
+			// Pinned: the object stops following the mouse and stays at anchor + offset, so it can be
+			// fine-tuned with the keys / the adjust window before placing.
+			bool         pinned{ false };
+			RE::NiPoint3 anchor{};
+			RE::NiPoint3 anchorUp{ 0.0f, 0.0f, 1.0f };
+			bool         anchorOnSurface{ false };
+			RE::NiPoint3 offset{};
 		};
 		struct Result
 		{
@@ -35,10 +45,20 @@ namespace Krypton::Building
 			RE::FormID   hoverBase{ 0 };
 			bool         hoverPlaced{ false };  // the object under the cursor was placed with Krypton
 			bool         hasModel{ false };
+			RE::NiPoint3 surfacePos{};  // where the object rests before lift / offset (the pin anchor)
+			RE::NiPoint3 up{ 0.0f, 0.0f, 1.0f };
+			RE::NiPoint3 viewFwd{ 0.0f, 1.0f, 0.0f };  // horizontal view direction (arrow keys move along it)
 		};
 
 		Params GetParams() const;
 		Result GetResult() const;
+		void   EditParams(const std::function<void(Params&)>& a_fn);  // any thread
+
+		// Any thread.
+		void SetPinned(bool a_pin);  // pin at the current pose / let it follow the mouse again
+		void ResetPose();            // turn, tilt, scale, lift and offset back to zero
+		void RequestPlace();         // place the object in hand where it is now
+		void Nudge(float a_forward, float a_right, float a_up);  // move the pinned object, camera-relative
 
 		// Render thread, every overlay frame while active. Reads mouse / keys, queues the ray and the
 		// actions. Returns true: the scene click / wheel belongs to build mode.
@@ -50,7 +70,6 @@ namespace Krypton::Building
 	private:
 		BuildMode() = default;
 
-		void EditParams(const std::function<void(Params&)>& a_fn);
 		void Tick(float a_mx, float a_my, float a_vw, float a_vh);
 		void PlaceCurrent();
 		void CopyHovered();

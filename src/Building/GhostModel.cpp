@@ -76,9 +76,40 @@ namespace Krypton::Building
 			return sd;
 		}
 
-		void Prepare(RE::NiNode* a_root)
+		// Keep every node drawn at full fade wherever the camera is (DeathX ShardVisual's fade lock):
+		// a loose BSFadeNode that is not a top fade node is otherwise faded out by the culler.
+		void FadeLock(RE::NiAVObject* a_obj, bool a_unhide)
 		{
-			RE::BSVisit::TraverseScenegraphObjects(a_root, [](RE::NiAVObject* a_obj) {
+			if (!a_unhide && a_obj->GetFlags().all(RE::NiAVObject::Flag::kHidden)) {
+				return;  // pre-hidden helper nodes stay hidden
+			}
+			if (a_unhide) {
+				a_obj->GetFlags().reset(RE::NiAVObject::Flag::kHidden);
+			}
+			a_obj->GetFlags().set(RE::NiAVObject::Flag::kSelectiveUpdate, RE::NiAVObject::Flag::kSelectiveUpdateTransforms,
+				RE::NiAVObject::Flag::kSelectiveUpdateController, RE::NiAVObject::Flag::kAlwaysDraw, RE::NiAVObject::Flag::kIgnoreFade);
+			a_obj->fadeAmount = 1.0f;
+			if (auto* fade = a_obj->AsFadeNode(); fade) {
+				fade->GetFlags().set(RE::NiAVObject::Flag::kTopFadeNode);
+				auto& rd = fade->GetRuntimeData();
+				rd.currentFade = 1.0f;
+				rd.unk140 = 1.0f;
+			}
+		}
+
+		struct Audit
+		{
+			int geometries{ 0 };
+			int withRenderer{ 0 };
+			int withShader{ 0 };
+		};
+
+		Audit Prepare(RE::NiNode* a_wrap, RE::NiAVObject* a_mesh)
+		{
+			bool selective = true;
+			bool rigid = false;
+			a_wrap->SetSelectiveUpdateFlags(selective, true, rigid);
+			RE::BSVisit::TraverseScenegraphObjects(a_wrap, [&](RE::NiAVObject* a_obj) {
 				if (!a_obj) {
 					return RE::BSVisit::BSVisitControl::kContinue;
 				}
@@ -87,13 +118,38 @@ namespace Krypton::Building
 					a_obj->SetAppCulled(true);
 					return RE::BSVisit::BSVisitControl::kContinue;
 				}
-				a_obj->GetFlags().set(RE::NiAVObject::Flag::kAlwaysDraw, RE::NiAVObject::Flag::kIgnoreFade);
-				a_obj->fadeAmount = 1.0f;
-				if (auto* fade = a_obj->AsFadeNode(); fade) {
-					fade->GetRuntimeData().currentFade = 1.0f;
-				}
+				FadeLock(a_obj, a_obj == a_wrap || a_obj == a_mesh);
 				return RE::BSVisit::BSVisitControl::kContinue;
 			});
+			Audit audit;
+			RE::BSVisit::TraverseScenegraphGeometries(a_wrap, [&](RE::BSGeometry* a_geo) {
+				if (!a_geo || a_geo->GetFlags().all(RE::NiAVObject::Flag::kHidden) || IsMarkerName(a_geo->name.c_str())) {
+					return RE::BSVisit::BSVisitControl::kContinue;
+				}
+				++audit.geometries;
+				const auto& gd = a_geo->GetGeometryRuntimeData();
+				audit.withRenderer += gd.rendererData != nullptr;
+				audit.withShader += gd.shaderProperty != nullptr;
+				a_geo->SetAppCulled(false);
+				a_geo->GetFlags().set(RE::NiAVObject::Flag::kAlwaysDraw, RE::NiAVObject::Flag::kIgnoreFade);
+				return RE::BSVisit::BSVisitControl::kContinue;
+			});
+			return audit;
+		}
+
+		// Fallback when the update left no world bound (seen with some loose clones).
+		void ForceWorld(RE::NiAVObject* a_obj, const RE::NiTransform& a_parentWorld)
+		{
+			a_obj->world = a_parentWorld * a_obj->local;
+			a_obj->previousWorld = a_obj->world;
+			if (auto* node = a_obj->AsNode(); node) {
+				for (auto& ch : node->GetChildren()) {
+					if (ch) {
+						ForceWorld(ch.get(), a_obj->world);
+					}
+				}
+			}
+			a_obj->UpdateWorldBound();
 		}
 
 		void Update(RE::NiNode* a_node)
@@ -132,7 +188,9 @@ namespace Krypton::Building
 		auto* wrap = RE::NiNode::Create(1);
 		wrap->name = "Krypton_BuildGhost";
 		wrap->AttachChild(mesh, true);
-		Prepare(wrap);
+		const auto audit = Prepare(wrap, mesh);
+		logger::info("[Build] Preview '{}': {} geometries, {} with renderer data, {} with a shader.", path, audit.geometries,
+			audit.withRenderer, audit.withShader);
 		node_ = RE::NiPointer<RE::NiNode>(wrap);
 		tint_ = -1;
 		return true;
@@ -181,6 +239,14 @@ namespace Krypton::Building
 				node_->parent->DetachChild(node_.get());
 			}
 			parent->AttachChild(node_.get(), true);
+			// Attaching can reset fade state on the top nodes: lock them again (as DeathX does).
+			FadeLock(node_.get(), true);
+			const auto& kids = node_->GetChildren();
+			for (std::size_t i = 0; i < kids.size(); ++i) {
+				if (kids[i]) {
+					FadeLock(kids[i].get(), i == 0);
+				}
+			}
 		}
 		node_->SetAppCulled(false);
 		// Placed references take their parent's world into account; the temp node manager and room
@@ -190,6 +256,9 @@ namespace Krypton::Building
 		node_->local.scale = std::max(0.01f, a_scale);
 		Tint(a_valid);
 		Update(node_.get());
+		if (node_->worldBound.radius <= 0.0f) {
+			ForceWorld(node_.get(), parent->world);
+		}
 	}
 
 	void GhostModel::Hide()

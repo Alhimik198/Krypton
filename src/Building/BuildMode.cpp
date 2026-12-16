@@ -62,6 +62,54 @@ namespace Krypton::Building
 	{
 		std::scoped_lock lk(mutex_);
 		a_fn(params_);
+		params_.scale = std::clamp(params_.scale, 0.01f, 10.0f);
+		params_.yawDeg = WrapDeg(params_.yawDeg);
+	}
+
+	void BuildMode::SetPinned(bool a_pin)
+	{
+		const Result r = GetResult();
+		std::scoped_lock lk(mutex_);
+		if (a_pin && !params_.pinned) {
+			if (!r.hasPose) {
+				return;
+			}
+			params_.anchor = r.surfacePos;
+			params_.anchorUp = r.up;
+			params_.anchorOnSurface = r.onSurface;
+		}
+		params_.pinned = a_pin;
+		params_.offset = {};
+	}
+
+	void BuildMode::ResetPose()
+	{
+		EditParams([](Params& p) {
+			p.yawDeg = p.pitchDeg = p.rollDeg = p.lift = 0.0f;
+			p.scale = 1.0f;
+			p.offset = {};
+		});
+	}
+
+	void BuildMode::RequestPlace()
+	{
+		Core::QueueMainTask([this]() { PlaceCurrent(); });
+	}
+
+	void BuildMode::Nudge(float a_forward, float a_right, float a_up)
+	{
+		const Result r = GetResult();
+		if (!GetParams().pinned) {
+			SetPinned(true);
+		}
+		const RE::NiPoint3 fwd = r.viewFwd;
+		const RE::NiPoint3 right{ fwd.y, -fwd.x, 0.0f };
+		EditParams([&](Params& p) {
+			if (p.pinned) {
+				p.offset += fwd * a_forward + right * a_right;
+				p.lift += a_up;
+			}
+		});
 	}
 
 	void BuildMode::Message(std::string a_text)
@@ -113,13 +161,17 @@ namespace Krypton::Building
 		const Params p = GetParams();
 
 		RE::NiPoint3 origin, dir;
-		if (!Runtime::ReferenceScanner::ScreenPointToWorldRay(a_mx, a_my, a_vw, a_vh, origin, dir)) {
+		if (!Runtime::ReferenceScanner::ScreenPointToWorldRay(a_mx, a_my, a_vw, a_vh, origin, dir, false)) {
 			ghost_.Hide();
 			return;
 		}
 		const auto hit = CastSurfaceRay(origin, dir, kRayLength);
 
 		Result r;
+		if (RE::NiPoint3 flat{ dir.x, dir.y, 0.0f }; flat.Length() > 1e-3f) {
+			flat.Unitize();
+			r.viewFwd = flat;
+		}
 		if (hit.ref) {
 			r.hoverRef = hit.ref->GetFormID();
 			r.hoverBase = hit.ref->GetBaseObject() ? hit.ref->GetBaseObject()->GetFormID() : 0;
@@ -127,23 +179,32 @@ namespace Krypton::Building
 		}
 
 		if (base) {
-			r.onSurface = hit.hit && hit.distance <= p.reach;
-			RE::NiPoint3 pos = r.onSurface ? hit.pos : origin + dir * std::min(p.reach, hit.hit ? hit.distance : p.reach);
-			const bool   align = p.alignToSurface && r.onSurface;
-			const auto   up = align ? hit.normal : RE::NiPoint3{ 0.0f, 0.0f, 1.0f };
-			// OBND: rest the object's lowest point on the surface, not its origin.
-			const float bottom = -static_cast<float>(base->boundData.boundMin.z);
-			if (p.snap) {
-				pos.x = std::round(pos.x / kGrid) * kGrid;
-				pos.y = std::round(pos.y / kGrid) * kGrid;
+			RE::NiPoint3 surf, normal;
+			if (p.pinned) {
+				surf = p.anchor;
+				normal = p.anchorUp;
+				r.onSurface = p.anchorOnSurface;
+			} else {
+				r.onSurface = hit.hit && hit.distance <= p.reach;
+				surf = r.onSurface ? hit.pos : origin + dir * std::min(p.reach, hit.hit ? hit.distance : p.reach);
+				normal = r.onSurface ? hit.normal : RE::NiPoint3{ 0.0f, 0.0f, 1.0f };
+				if (p.snap) {
+					surf.x = std::round(surf.x / kGrid) * kGrid;
+					surf.y = std::round(surf.y / kGrid) * kGrid;
+				}
 			}
-			pos += up * (bottom + p.lift);
+			r.surfacePos = surf;
+			r.up = normal;
+			const bool align = p.alignToSurface && r.onSurface;
+			const auto up = align ? normal : RE::NiPoint3{ 0.0f, 0.0f, 1.0f };
+			// OBND: rest the object's lowest point on the surface, not its origin.
+			const float bottom = -static_cast<float>(base->boundData.boundMin.z) * p.scale;
+			r.pos = surf + p.offset + up * (bottom + p.lift);
 			const float yaw = p.snap ? std::round(p.yawDeg / kRotStep) * kRotStep : p.yawDeg;
-			r.rotDeg = align ? AnglesForNormal(up, yaw) : RE::NiPoint3{ 0.0f, 0.0f, WrapDeg(yaw) };
-			r.pos = pos;
+			r.rotDeg = align ? AnglesForNormal(up, yaw) : RE::NiPoint3{ p.pitchDeg, p.rollDeg, WrapDeg(yaw) };
 			r.hasPose = true;
 			r.hasModel = ghost_.SetBase(base);
-			ghost_.SetPose(r.pos, ToRad(r.rotDeg), 1.0f, r.onSurface);
+			ghost_.SetPose(r.pos, ToRad(r.rotDeg), p.scale, r.onSurface);
 		} else {
 			ghost_.Hide();
 		}
@@ -177,8 +238,10 @@ namespace Krypton::Building
 		}
 		pl.pos = r.pos;
 		pl.rotDeg = r.rotDeg;
+		pl.scale = GetParams().scale;
 		pl.label = BuildCatalog::Label(base);
 		PlacementStore::GetSingleton()->Add(std::move(pl));
+		SetPinned(false);  // the next one follows the mouse again
 	}
 
 	void BuildMode::CopyHovered()
@@ -226,26 +289,55 @@ namespace Krypton::Building
 		const ImGuiIO& io = ImGui::GetIO();
 		const auto     queue = [](std::function<void()> a_fn) { Core::QueueMainTask(std::move(a_fn)); };
 
+		const Params p = GetParams();
+		const float  step = io.KeyCtrl ? 1.0f : (p.snap ? kGrid : 8.0f);
+
 		// Keys (not while typing in a text field or while a dialog asks something).
 		if (!io.WantTextInput && !UI::Widgets::IsDialogOpen()) {
 			if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-				SetActive(false);
-				return false;
+				if (p.pinned) {
+					SetPinned(false);
+				} else {
+					SetActive(false);
+					return false;
+				}
 			}
 			if (ImGui::IsKeyPressed(ImGuiKey_R, false)) {
-				EditParams([](Params& p) { p.yawDeg = 0.0f; p.lift = 0.0f; });
+				ResetPose();
 			}
 			if (ImGui::IsKeyPressed(ImGuiKey_V, false)) {
-				EditParams([](Params& p) { p.snap = !p.snap; });
+				EditParams([](Params& a_p) { a_p.snap = !a_p.snap; });
 			}
 			if (ImGui::IsKeyPressed(ImGuiKey_N, false)) {
-				EditParams([](Params& p) { p.alignToSurface = !p.alignToSurface; });
+				EditParams([](Params& a_p) { a_p.alignToSurface = !a_p.alignToSurface; });
+			}
+			if (ImGui::IsKeyPressed(ImGuiKey_F, false)) {
+				SetPinned(!p.pinned);
+			}
+			if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) {
+				RequestPlace();
 			}
 			if (ImGui::IsKeyPressed(ImGuiKey_C, false)) {
 				queue([this]() { CopyHovered(); });
 			}
 			if (ImGui::IsKeyPressed(ImGuiKey_X, false) || ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
 				queue([this]() { RemoveHovered(); });
+			}
+			// Arrows / PgUp / PgDn move the object (pinning it first), relative to the view.
+			const auto pressed = [](ImGuiKey a_key) { return ImGui::IsKeyPressed(a_key, true); };
+			if (pressed(ImGuiKey_UpArrow)) Nudge(step, 0.0f, 0.0f);
+			if (pressed(ImGuiKey_DownArrow)) Nudge(-step, 0.0f, 0.0f);
+			if (pressed(ImGuiKey_RightArrow)) Nudge(0.0f, step, 0.0f);
+			if (pressed(ImGuiKey_LeftArrow)) Nudge(0.0f, -step, 0.0f);
+			if (pressed(ImGuiKey_PageUp)) Nudge(0.0f, 0.0f, step);
+			if (pressed(ImGuiKey_PageDown)) Nudge(0.0f, 0.0f, -step);
+			// + / - scale.
+			const float sstep = io.KeyCtrl ? 0.01f : 0.05f;
+			if (pressed(ImGuiKey_Equal) || pressed(ImGuiKey_KeypadAdd)) {
+				EditParams([&](Params& a_p) { a_p.scale += sstep; });
+			}
+			if (pressed(ImGuiKey_Minus) || pressed(ImGuiKey_KeypadSubtract)) {
+				EditParams([&](Params& a_p) { a_p.scale -= sstep; });
 			}
 			const auto recent = PlacementStore::GetSingleton()->Recent();
 			for (int i = 0; i < 9; ++i) {
@@ -255,33 +347,37 @@ namespace Krypton::Building
 			}
 		}
 
-		// Mouse over the scene: wheel adjusts the pose, a click places.
+		// Mouse over the scene: wheel adjusts the pose, a click places, the middle button pins.
 		bool consumed = false;
-		if (a_canInteract || a_freeLook) {
-			if (io.MouseWheel != 0.0f && a_canInteract) {
-				const float dir = io.MouseWheel > 0.0f ? 1.0f : -1.0f;
-				const bool  fine = io.KeyCtrl;
-				EditParams([&](Params& p) {
-					if (io.KeyShift) {
-						p.yawDeg = WrapDeg(p.yawDeg + dir * (fine ? 1.0f : kRotStep));
-					} else if (io.KeyAlt) {
-						p.lift += dir * (fine ? 1.0f : 8.0f);
-					} else {
-						p.reach = std::clamp(p.reach + dir * 100.0f, 150.0f, 6000.0f);
-					}
-				});
-				consumed = true;
-			}
-			if (a_canInteract && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-				queue([this]() { PlaceCurrent(); });
-				consumed = true;
-			}
-			if (!tickPending_.exchange(true)) {
-				// Free look hides the cursor: aim with the middle of the screen.
-				const float mx = a_freeLook ? a_viewW * 0.5f : a_mouseX;
-				const float my = a_freeLook ? a_viewH * 0.5f : a_mouseY;
-				queue([this, mx, my, a_viewW, a_viewH]() { Tick(mx, my, a_viewW, a_viewH); });
-			}
+		if (a_canInteract && io.MouseWheel != 0.0f) {
+			const float dir = io.MouseWheel > 0.0f ? 1.0f : -1.0f;
+			const bool  fine = io.KeyCtrl;
+			EditParams([&](Params& a_p) {
+				if (io.KeyShift) {
+					a_p.yawDeg += dir * (fine ? 1.0f : kRotStep);
+				} else if (io.KeyAlt || a_p.pinned) {
+					a_p.lift += dir * (fine ? 1.0f : 8.0f);
+				} else {
+					a_p.reach = std::clamp(a_p.reach + dir * 100.0f, 150.0f, 6000.0f);
+				}
+			});
+			consumed = true;
+		}
+		if (a_canInteract && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+			RequestPlace();
+			consumed = true;
+		}
+		if (a_canInteract && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) {
+			SetPinned(!p.pinned);
+			consumed = true;
+		}
+		// The pose is recomputed while the mouse is over the scene, and always while pinned (the
+		// adjust window changes it with the mouse over the window).
+		if ((a_canInteract || a_freeLook || p.pinned) && !tickPending_.exchange(true)) {
+			// Free look hides the cursor: aim with the middle of the screen.
+			const float mx = a_freeLook ? a_viewW * 0.5f : a_mouseX;
+			const float my = a_freeLook ? a_viewH * 0.5f : a_mouseY;
+			queue([this, mx, my, a_viewW, a_viewH]() { Tick(mx, my, a_viewW, a_viewH); });
 		}
 		return consumed || a_canInteract;
 	}

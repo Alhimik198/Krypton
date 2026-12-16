@@ -4,6 +4,7 @@
 #include "UI/BuildUI.h"
 #include "UI/Localization.h"
 #include "UI/Theme.h"
+#include "UI/Widgets.h"
 
 // Hint bar at the bottom of the screen while build mode is on: the object in hand, its pose, the
 // recent objects on keys 1-9 and the controls.
@@ -29,6 +30,92 @@ namespace Krypton::UI
 				ImGui::TextColored(Theme::kMuted, "%s", a_what);
 				ImGui::SameLine(0.0f, 14.0f);
 			}
+		}
+
+		// Fine-tuning of the object in hand: exact turn / tilt / size / height and, once pinned, its
+		// offset from the pinned spot.
+		void DrawAdjust()
+		{
+			auto*        bm = Building::BuildMode::GetSingleton();
+			const auto   base = bm->Base();
+			if (base == 0) {
+				return;
+			}
+			auto         p = bm->GetParams();
+			const auto   r = bm->GetResult();
+			const ImGuiViewport* vp = ImGui::GetMainViewport();
+			ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - 24.0f, vp->WorkPos.y + vp->WorkSize.y - 180.0f),
+				ImGuiCond_FirstUseEver, ImVec2(1.0f, 1.0f));
+			ImGui::SetNextWindowBgAlpha(0.9f);
+			constexpr auto kFlags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoFocusOnAppearing;
+			if (!ImGui::Begin(std::format("{}###KryptonBuildAdjust", Tr("Object in hand")).c_str(), nullptr, kFlags)) {
+				ImGui::End();
+				return;
+			}
+			ImGui::TextColored(Theme::kAccent, "%s", BuildLabel(base).c_str());
+			bool       changed = false;
+			const auto field = [](const char* a_label) {
+				ImGui::TextUnformatted(a_label);
+				ImGui::SameLine(110.0f);
+				ImGui::SetNextItemWidth(220.0f);
+			};
+
+			bool pinned = p.pinned;
+			if (ImGui::Checkbox(Tr("Pinned in place (F)"), &pinned)) {
+				bm->SetPinned(pinned);
+				p = bm->GetParams();
+			}
+			Widgets::Tooltip(Tr("A pinned object no longer follows the mouse: move it with the arrows, PgUp/PgDn or the fields below, then place it."));
+			if (p.pinned) {
+				field(Tr("Offset"));
+				changed |= ImGui::DragFloat3("##bOffset", &p.offset.x, 1.0f, -100000.0f, 100000.0f, "%.1f");
+			} else {
+				field(Tr("Reach"));
+				changed |= ImGui::SliderFloat("##bReach", &p.reach, 150.0f, 6000.0f, "%.0f");
+			}
+			field(Tr("Lift"));
+			changed |= ImGui::DragFloat("##bLift", &p.lift, 1.0f, -100000.0f, 100000.0f, "%.1f");
+			field(Tr("Turn"));
+			changed |= ImGui::DragFloat("##bYaw", &p.yawDeg, 1.0f, -360.0f, 720.0f, "%.1f°");
+			ImGui::BeginDisabled(p.alignToSurface);
+			field(Tr("Tilt X / Y"));
+			changed |= ImGui::DragFloat2("##bTilt", &p.pitchDeg, 1.0f, -180.0f, 180.0f, "%.1f°");
+			ImGui::EndDisabled();
+			if (p.alignToSurface) {
+				Widgets::Tooltip(Tr("Tilt follows the slope while \"Follow slope\" is on."));
+			}
+			field(Tr("Size"));
+			changed |= ImGui::DragFloat("##bScale", &p.scale, 0.01f, 0.01f, 10.0f, "%.2f");
+			changed |= ImGui::Checkbox(Tr("Grid (V)"), &p.snap);
+			ImGui::SameLine();
+			changed |= ImGui::Checkbox(Tr("Follow slope (N)"), &p.alignToSurface);
+			if (changed) {
+				bm->EditParams([&](Building::BuildMode::Params& a_p) {
+					a_p.offset = p.offset;
+					a_p.reach = p.reach;
+					a_p.lift = p.lift;
+					a_p.yawDeg = p.yawDeg;
+					a_p.pitchDeg = p.pitchDeg;
+					a_p.rollDeg = p.rollDeg;
+					a_p.scale = p.scale;
+					a_p.snap = p.snap;
+					a_p.alignToSurface = p.alignToSurface;
+				});
+			}
+
+			ImGui::BeginDisabled(!r.hasPose);
+			if (Widgets::PrimaryButton(Tr("Place (Enter)"))) {
+				bm->RequestPlace();
+			}
+			ImGui::EndDisabled();
+			ImGui::SameLine();
+			if (ImGui::Button(Tr("Reset (R)"))) {
+				bm->ResetPose();
+			}
+			if (r.hasPose) {
+				ImGui::TextColored(Theme::kMuted, "%s", std::format("X {:.0f}  Y {:.0f}  Z {:.0f}", r.pos.x, r.pos.y, r.pos.z).c_str());
+			}
+			ImGui::End();
 		}
 
 		void Draw()
@@ -58,7 +145,11 @@ namespace Krypton::UI
 				const char* where = !r.hasPose ? Tr("Point at the world") : (r.onSurface ? Tr("On a surface") : Tr("In the air"));
 				ImGui::TextColored(r.onSurface ? Theme::kGood : Theme::kWarn, "%s", where);
 				ImGui::SameLine();
-				ImGui::TextColored(Theme::kMuted, "%s", TrF("Turn {:.0f}° | Lift {:.0f} | Reach {:.0f}", p.yawDeg, p.lift, p.reach).c_str());
+				ImGui::TextColored(Theme::kMuted, "%s", TrF("Turn {:.0f}° | Lift {:.0f} | Size {:.2f}", p.yawDeg, p.lift, p.scale).c_str());
+				if (p.pinned) {
+					ImGui::SameLine();
+					ImGui::TextColored(Theme::kAccent, "%s", Tr("Pinned"));
+				}
 				if (p.snap || p.alignToSurface) {
 					ImGui::SameLine();
 					ImGui::TextColored(Theme::kGood, "%s%s%s", p.snap ? Tr("Grid") : "", p.snap && p.alignToSurface ? " + " : "",
@@ -86,23 +177,32 @@ namespace Krypton::UI
 				}
 			}
 
-			// Line 3: controls.
-			Key(Tr("LMB"), Tr("place"));
-			Key(Tr("Wheel"), Tr("farther / closer"));
+			// Lines 3-4: controls.
+			Key(Tr("LMB / Enter"), Tr("place"));
+			Key(Tr("F / MMB"), p.pinned ? Tr("release") : Tr("pin in place"));
+			Key(Tr("Arrows, PgUp/PgDn"), Tr("move"));
+			if (p.pinned) {
+				Key(Tr("Wheel"), Tr("up / down"));
+			} else {
+				Key(Tr("Wheel"), Tr("farther / closer"));
+				Key(Tr("Alt+Wheel"), Tr("up / down"));
+			}
 			Key(Tr("Shift+Wheel"), Tr("turn"));
-			Key(Tr("Alt+Wheel"), Tr("up / down"));
+			Key("+ / -", Tr("size"));
 			Key("Ctrl", Tr("fine steps"));
+			ImGui::NewLine();
 			Key("V", Tr("grid"));
 			Key("N", Tr("follow slope"));
 			Key("R", Tr("reset"));
 			Key("C", Tr("take the same"));
 			Key("X", Tr("remove placed"));
-			Key("Esc", Tr("exit"));
+			Key("Esc", p.pinned ? Tr("release") : Tr("exit"));
 			ImGui::NewLine();
 			if (r.hoverRef != 0) {
 				ImGui::TextColored(Theme::kMuted, "%s", TrF("Under the cursor: {}{}", BuildLabel(r.hoverBase), r.hoverPlaced ? Tr(" (placed with Krypton)") : "").c_str());
 			}
 			ImGui::End();
+			DrawAdjust();
 		}
 	}
 }

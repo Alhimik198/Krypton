@@ -40,7 +40,8 @@ namespace Krypton::Runtime
 			float         a_viewportW,
 			float         a_viewportH,
 			RE::NiPoint3& a_outOrigin,
-			RE::NiPoint3& a_outDir);
+			RE::NiPoint3& a_outDir,
+			bool          a_log = true);  // false for per-frame callers (the log flushes on every line)
 
 		// Casts a Havok ray through the screen point and returns all pickable hits sorted nearest-first.
 		static ScreenPickResult PickAtScreenPoint(
