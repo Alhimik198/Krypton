@@ -6,6 +6,7 @@
 #include "Assets/EffectLibrary.h"
 #include "Assets/MeshVariantResolver.h"
 #include "BOS/BOSConfigParser.h"
+#include "Building/PlacementStore.h"
 #include "MO2/ModIndex.h"
 #include "Runtime/BaseFormManager.h"
 #include "Runtime/BookmarkManager.h"
@@ -1490,6 +1491,20 @@ namespace Krypton::Preview
 				statusMessage_ = "Refused: cannot delete player reference.";
 				return;
 			}
+			// Placed in build mode: drop it from Placements.json (the store records the undo step).
+			if (const auto placedId = Building::PlacementStore::GetSingleton()->FindByRef(refID); placedId) {
+				Building::PlacementStore::GetSingleton()->Remove(*placedId);
+				std::scoped_lock lock(mutex_);
+				active_ = false;
+				isDirty_ = false;
+				meshDirty_ = false;
+				refHandle_ = {};
+				rayHits_.clear();
+				rayHitIndex_ = 0;
+				hasTargetWorldPos_ = false;
+				statusMessage_ = std::format("Removed placed object: {}", displayName);
+				return;
+			}
 			if (ref->IsDynamicForm()) {
 				std::scoped_lock lock(mutex_);
 				statusMessage_ = "Refused: cannot persist BOS delete for dynamic (0xFF...) reference.";
@@ -1793,6 +1808,21 @@ namespace Krypton::Preview
 			rec.displayName = report_.objectDisplayName;
 			rec.enabled = true;
 			refID = report_.refFormID;
+		}
+		// Placed in build mode: its position lives in Placements.json, not in a transform rule.
+		if (const auto placedId = Building::PlacementStore::GetSingleton()->FindByRef(refID); placedId) {
+			Core::QueueMainTask([this, rec, refID, id = *placedId]() {
+				const RE::NiPoint3 pos{ rec.posX, rec.posY, rec.posZ };
+				const RE::NiPoint3 rot{ rec.rotX, rec.rotY, rec.rotZ };
+				const bool         ok = rec.hasTransform && Building::PlacementStore::GetSingleton()->SetTransform(id, pos, rot, rec.scale);
+				Runtime::TransformOverrideEngine::GetSingleton()->ClearPreviewRule(refID);
+				std::scoped_lock lock(mutex_);
+				if (active_ && report_.refFormID == refID) {
+					transDirty_ = false;
+					statusMessage_ = ok ? std::format("Saved position: {}", rec.displayName) : "Nothing to save.";
+				}
+			});
+			return;
 		}
 		if (rec.refSpec.empty()) {
 			std::scoped_lock lock(mutex_);

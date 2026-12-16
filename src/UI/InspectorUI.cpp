@@ -1,5 +1,8 @@
 #include "UI/InspectorUI.h"
+#include "Building/PlacementStore.h"
+#include "Building/BuildMode.h"
 #include "UI/DiagnosticsUI.h"
+#include "UI/BuildUI.h"
 #include "Core/MainTask.h"
 #include "Assets/BsaIndex.h"
 #include "Assets/MeshVariantResolver.h"
@@ -380,7 +383,8 @@ namespace Krypton::UI
 			const bool anyAudition =
 				!a_snap.auditionVfxNif.empty() || a_snap.auditionShaderID != 0 ||
 				a_snap.auditionSoundID != 0 || !a_snap.auditionLightPreset.empty();
-			const bool canDelete = a_snap.report.isSafeToSwap && a_snap.report.refFormID != 0 && a_snap.report.refFormID != 0x14;
+			const bool placed = Building::PlacementStore::GetSingleton()->FindByRef(a_snap.report.refFormID).has_value();
+			const bool canDelete = (a_snap.report.isSafeToSwap || placed) && a_snap.report.refFormID != 0 && a_snap.report.refFormID != 0x14;
 			if (hasTarget) {
 			ImGui::BeginDisabled(!anyDirty);
 			const std::string saveLbl = anyDirty ? TrF("Save ({})##globalSave", dirtyCount) : std::string(Tr("Save##globalSave"));
@@ -1168,7 +1172,7 @@ namespace Krypton::UI
 				a_snap.canRedoEdit) {
 				Queue([]() { Session()->RedoEdit(); });
 			}
-			if (!Settings::GetSingleton()->Get().gizmoHotkeys || io.KeyCtrl) {
+			if (!Settings::GetSingleton()->Get().gizmoHotkeys || io.KeyCtrl || Building::BuildMode::GetSingleton()->IsActive()) {
 				return;
 			}
 			auto* gizmo = TransformGizmo::GetSingleton();
@@ -1340,6 +1344,7 @@ namespace Krypton::UI
 				.draw = [](const PanelContext& c) { DrawChangesTab(c.snap); } });
 
 			Diagnostics::RegisterDiagnosticsPanels();  // Files, Mod rules, Cell check
+			RegisterBuildPanels();                    // Build (place new objects) + toolbar switch
 
 			// ---- Toolbar ----
 			reg->AddToolbar({ .id = "pick", .align = ToolbarAlign::Left, .order = 100,

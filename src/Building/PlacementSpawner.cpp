@@ -1,0 +1,250 @@
+#include "Building/PlacementStore.h"
+#include "Core/MainTask.h"
+
+// World side of the placement store: finds the cell an entry belongs to, creates its reference
+// there, keeps an existing one in place, and removes references whose entry is gone.
+
+namespace Krypton::Building
+{
+	namespace
+	{
+		constexpr float kCellSize = 4096.0f;
+
+		RE::NiPoint3 ToRad(const RE::NiPoint3& a_deg)
+		{
+			return { RE::deg_to_rad(a_deg.x), RE::deg_to_rad(a_deg.y), RE::deg_to_rad(a_deg.z) };
+		}
+
+		bool CellMatches(const Placement& a_p, RE::TESObjectCELL* a_cell)
+		{
+			if (!a_cell) {
+				return false;
+			}
+			if (a_p.IsInterior()) {
+				return a_cell->IsInteriorCell() && a_cell->GetFormID() == a_p.cellID;
+			}
+			auto* world = a_cell->IsInteriorCell() ? nullptr : a_cell->GetRuntimeData().worldSpace;
+			auto* coords = world ? a_cell->GetCoordinates() : nullptr;
+			if (!coords || world->GetFormID() != a_p.worldID) {
+				return false;
+			}
+			return coords->cellX == static_cast<std::int32_t>(std::floor(a_p.pos.x / kCellSize)) &&
+			       coords->cellY == static_cast<std::int32_t>(std::floor(a_p.pos.y / kCellSize));
+		}
+
+		void MoveRef(RE::TESObjectREFR* a_ref, RE::TESObjectCELL* a_cell, const RE::NiPoint3& a_pos, const RE::NiPoint3& a_rotRad)
+		{
+			using MoveToFn = void(RE::TESObjectREFR*, const RE::ObjectRefHandle&, RE::TESObjectCELL*, RE::TESWorldSpace*, const RE::NiPoint3&,
+				const RE::NiPoint3&);
+			static REL::Relocation<MoveToFn> moveTo{ RELOCATION_ID(56227, 56626) };
+			const RE::ObjectRefHandle        none{};
+			moveTo(a_ref, none, a_cell, a_cell->IsInteriorCell() ? nullptr : a_cell->GetRuntimeData().worldSpace, a_pos, a_rotRad);
+		}
+
+		bool NeedsMove(RE::TESObjectREFR* a_ref, const Placement& a_p)
+		{
+			const auto  pos = a_ref->GetPosition();
+			const auto  ang = a_ref->GetAngle();
+			const auto  rot = ToRad(a_p.rotDeg);
+			const auto  dAng = [](float a, float b) { return std::abs(std::remainder(a - b, 2.0f * std::numbers::pi_v<float>)); };
+			return pos.GetDistance(a_p.pos) > 0.5f || dAng(ang.x, rot.x) > 0.002f || dAng(ang.y, rot.y) > 0.002f || dAng(ang.z, rot.z) > 0.002f ||
+			       std::abs(a_ref->GetScale() - a_p.scale) > 0.001f;
+		}
+
+		struct CellLoadSink final : RE::BSTEventSink<RE::TESCellFullyLoadedEvent>
+		{
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESCellFullyLoadedEvent* a_ev, RE::BSTEventSource<RE::TESCellFullyLoadedEvent>*) override
+			{
+				if (a_ev && a_ev->cell) {
+					const auto cellID = a_ev->cell->GetFormID();
+					Core::QueueMainTask([cellID]() {
+						if (auto* cell = RE::TESForm::LookupByID<RE::TESObjectCELL>(cellID); cell && cell->IsAttached()) {
+							PlacementStore::GetSingleton()->SyncCell(cell);
+						}
+					});
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+	}
+
+	void PlacementStore::InstallCellEvents()
+	{
+		if (eventsInstalled_) {
+			return;
+		}
+		if (auto* holder = RE::ScriptEventSourceHolder::GetSingleton(); holder) {
+			static CellLoadSink sink;
+			holder->AddEventSink<RE::TESCellFullyLoadedEvent>(&sink);
+			eventsInstalled_ = true;
+		}
+	}
+
+	RE::TESObjectCELL* PlacementStore::FindLoadedCell(const Placement& a_p) const
+	{
+		auto* tes = RE::TES::GetSingleton();
+		if (!tes || a_p.baseID == 0) {
+			return nullptr;
+		}
+		RE::TESObjectCELL* found = nullptr;
+		tes->ForEachCell([&](RE::TESObjectCELL* a_cell) {
+			if (!found && a_cell->IsAttached() && CellMatches(a_p, a_cell)) {
+				found = a_cell;
+			}
+		});
+		return found;
+	}
+
+	RE::TESObjectREFR* PlacementStore::LiveRef(const std::string& a_id, RE::FormID a_baseID) const
+	{
+		RE::FormID refID = 0;
+		{
+			std::scoped_lock lk(mutex_);
+			if (const auto it = refOf_.find(a_id); it != refOf_.end()) {
+				refID = it->second;
+			}
+		}
+		auto* ref = refID ? RE::TESForm::LookupByID<RE::TESObjectREFR>(refID) : nullptr;
+		// Created ids are reused after a reference is deleted: check it is still ours.
+		if (!ref || ref->IsDeleted() || !ref->GetBaseObject() || ref->GetBaseObject()->GetFormID() != a_baseID) {
+			return nullptr;
+		}
+		return ref;
+	}
+
+	RE::FormID PlacementStore::Spawn(const Placement& a_p, RE::TESObjectCELL* a_cell)
+	{
+		auto* base = RE::TESForm::LookupByID<RE::TESBoundObject>(a_p.baseID);
+		auto* dh = RE::TESDataHandler::GetSingleton();
+		if (!base || !dh) {
+			return 0;
+		}
+		auto* world = a_cell->IsInteriorCell() ? nullptr : a_cell->GetRuntimeData().worldSpace;
+		const auto handle = dh->CreateReferenceAtLocation(base, a_p.pos, ToRad(a_p.rotDeg), a_cell, world, nullptr, nullptr, {}, false, true);
+		auto       ref = handle.get();
+		if (!ref) {
+			logger::warn("[Placements] Could not create {} ('{}').", a_p.id, a_p.label);
+			return 0;
+		}
+		if (std::abs(a_p.scale - 1.0f) > 0.001f) {
+			ref->SetScale(a_p.scale);
+		}
+		return ref->GetFormID();
+	}
+
+	void PlacementStore::SyncOne(const Placement& a_p, RE::TESObjectCELL* a_cell)
+	{
+		if (suspended_.load() || a_p.baseID == 0) {
+			return;
+		}
+		if (auto* ref = LiveRef(a_p.id, a_p.baseID); ref) {
+			if (ref->IsDisabled()) {
+				ref->Enable(false);
+			}
+			if (NeedsMove(ref, a_p)) {
+				if (std::abs(ref->GetScale() - a_p.scale) > 0.001f) {
+					ref->SetScale(a_p.scale);
+				}
+				MoveRef(ref, a_cell, a_p.pos, ToRad(a_p.rotDeg));
+				ref->Update3DPosition(true);
+			}
+			return;
+		}
+		if (const auto refID = Spawn(a_p, a_cell); refID != 0) {
+			std::scoped_lock lk(mutex_);
+			refOf_[a_p.id] = refID;
+		}
+	}
+
+	void PlacementStore::SyncCell(RE::TESObjectCELL* a_cell)
+	{
+		if (!a_cell || suspended_.load() || !ready_.load()) {
+			return;
+		}
+		std::vector<Placement> here;
+		{
+			std::scoped_lock lk(mutex_);
+			for (const auto& p : items_) {
+				if (CellMatches(p, a_cell)) {
+					here.push_back(p);
+				}
+			}
+		}
+		for (const auto& p : here) {
+			SyncOne(p, a_cell);
+		}
+	}
+
+	void PlacementStore::SyncLoaded()
+	{
+		// References the co-save knows but the JSON no longer lists: the entry was deleted from the file.
+		std::vector<RE::FormID> orphans;
+		{
+			std::scoped_lock                lk(mutex_);
+			std::unordered_set<std::string> ids;
+			if (loadFailed_) {
+				ids.reserve(refOf_.size());
+				for (const auto& [id, ref] : refOf_) {
+					ids.insert(id);  // unreadable file: treat every known reference as still wanted
+				}
+			}
+			for (const auto& p : items_) {
+				ids.insert(p.id);
+			}
+			for (auto it = refOf_.begin(); it != refOf_.end();) {
+				if (!ids.contains(it->first)) {
+					orphans.push_back(it->second);
+					it = refOf_.erase(it);
+				} else {
+					++it;
+				}
+			}
+		}
+		for (const auto ref : orphans) {
+			DestroyRef(ref);
+		}
+		if (!orphans.empty()) {
+			logger::info("[Placements] Removed {} reference(s) whose entry is gone from Placements.json.", orphans.size());
+		}
+		if (auto* tes = RE::TES::GetSingleton(); tes) {
+			tes->ForEachCell([this](RE::TESObjectCELL* a_cell) {
+				if (a_cell->IsAttached()) {
+					SyncCell(a_cell);
+				}
+			});
+		}
+	}
+
+	void PlacementStore::DestroyRef(RE::FormID a_refID)
+	{
+		auto* ref = a_refID ? RE::TESForm::LookupByID<RE::TESObjectREFR>(a_refID) : nullptr;
+		if (!ref || !ref->IsDynamicForm() || ref->IsDeleted()) {
+			return;  // never touch a plugin reference
+		}
+		ref->Disable();
+		ref->SetDelete(true);
+	}
+
+	void PlacementStore::SetSuspended(bool a_suspended)
+	{
+		if (suspended_.exchange(a_suspended) == a_suspended) {
+			return;
+		}
+		if (!a_suspended) {
+			SyncLoaded();
+			return;
+		}
+		std::vector<RE::FormID> refs;
+		{
+			std::scoped_lock lk(mutex_);
+			for (const auto& [id, ref] : refOf_) {
+				refs.push_back(ref);
+			}
+			refOf_.clear();
+		}
+		for (const auto ref : refs) {
+			DestroyRef(ref);
+		}
+		logger::info("[Placements] Removed {} placed reference(s) from the world for this session.", refs.size());
+	}
+}

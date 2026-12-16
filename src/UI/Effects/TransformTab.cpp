@@ -1,4 +1,5 @@
 #include "UI/EffectsCommon.h"
+#include "Building/PlacementStore.h"
 
 namespace Krypton::UI::EffectsTabs
 {
@@ -36,7 +37,10 @@ namespace Krypton::UI::EffectsTabs
 		}
 		s_lastDirty = a_snap.transDirty;
 
-		if (r.refBosSpec.empty() || !r.isSafeToSwap) {
+		const bool placed = Building::PlacementStore::GetSingleton()->FindByRef(r.refFormID).has_value();
+		if (placed) {
+			ImGui::TextColored(kMuted, "%s", Tr("Placed with Krypton: Save writes the new position to Placements.json."));
+		} else if (r.refBosSpec.empty() || !r.isSafeToSwap) {
 			ImGui::TextColored(kWarn, "%s", r.safetyWarning.empty() ? Tr("Position changes of temporary objects and actors cannot be saved.") :
 			                                                           Widgets::TranslateStatus(r.safetyWarning).c_str());
 		}

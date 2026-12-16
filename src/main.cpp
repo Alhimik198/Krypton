@@ -5,6 +5,8 @@
 #include "KryptonVersion.h"
 
 #include "Assets/BsaIndex.h"
+#include "Building/BuildMode.h"
+#include "Building/PlacementStore.h"
 #include "Assets/EffectLibrary.h"
 #include "Assets/MeshVariantResolver.h"
 #include "BOS/BOSConfigParser.h"
@@ -53,11 +55,23 @@ namespace
 	void OnRevert(SKSE::SerializationInterface*)
 	{
 		Krypton::Preview::PreviewSession::GetSingleton()->OnGameRevertOrLoad();
+		Krypton::Building::PlacementStore::GetSingleton()->OnRevert();
 	}
 
-	void OnSave(SKSE::SerializationInterface*)
+	void OnSave(SKSE::SerializationInterface* a_intfc)
 	{
 		Krypton::Preview::PreviewSession::GetSingleton()->OnGameSave();
+		Krypton::Building::PlacementStore::GetSingleton()->OnSave(a_intfc);
+	}
+
+	void OnLoad(SKSE::SerializationInterface* a_intfc)
+	{
+		std::uint32_t type = 0, version = 0, length = 0;
+		while (a_intfc->GetNextRecordInfo(type, version, length)) {
+			if (type == 'PLAC') {
+				Krypton::Building::PlacementStore::GetSingleton()->OnLoad(a_intfc, version, length);
+			}
+		}
 	}
 
 	void MessageHandler(SKSE::MessagingInterface::Message* a_msg)
@@ -101,6 +115,8 @@ namespace
 				Krypton::Runtime::SoundAttachEngine::GetSingleton()->Initialize();
 				Krypton::Runtime::TransformOverrideEngine::GetSingleton()->Initialize();
 				Krypton::Runtime::BookmarkManager::GetSingleton()->Initialize();
+				Krypton::Building::PlacementStore::GetSingleton()->Load();  // objects placed in build mode
+				Krypton::Building::PlacementStore::GetSingleton()->InstallCellEvents();
 				Krypton::Frameworks::FrameworkRules::GetSingleton()->LoadAsync();  // SPID / KID / SkyPatcher... configs, worker thread
 				Krypton::UI::Settings::GetSingleton()->ApplyLanguage();
 				logger::info("[Lifecycle] Step 5/6: Activating the overlay (hook installed at plugin load)...");
@@ -156,8 +172,10 @@ namespace
 
 			case SKSE::MessagingInterface::kPreLoadGame:
 			case SKSE::MessagingInterface::kNewGame:
+				Krypton::Building::PlacementStore::GetSingleton()->SetReady(a_msg->type == SKSE::MessagingInterface::kNewGame);
 				logger::info("[Lifecycle] Game load/new game started — clearing active preview session.");
 				Krypton::Preview::PreviewSession::GetSingleton()->OnGameRevertOrLoad();
+				Krypton::Building::BuildMode::GetSingleton()->OnGameLoad();
 				break;
 
 			case SKSE::MessagingInterface::kPostLoadGame:
@@ -171,6 +189,8 @@ namespace
 					Krypton::Runtime::VfxAttachEngine::GetSingleton()->RefreshAllLoaded();
 					Krypton::Runtime::EffectShaderEngine::GetSingleton()->RefreshAllLoaded();
 					Krypton::Runtime::SoundAttachEngine::GetSingleton()->RefreshAllLoaded();
+					Krypton::Building::PlacementStore::GetSingleton()->SetReady(true);
+					Krypton::Building::PlacementStore::GetSingleton()->SyncLoaded();
 				});
 				break;
 
@@ -218,6 +238,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 		ser->SetUniqueID('KRYP');
 		ser->SetRevertCallback(OnRevert);
 		ser->SetSaveCallback(OnSave);
+		ser->SetLoadCallback(OnLoad);
 		logger::info("[Lifecycle] Registered SKSE serialization callbacks (UID='KRYP').");
 	}
 

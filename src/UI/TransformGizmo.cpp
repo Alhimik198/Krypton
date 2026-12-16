@@ -1,4 +1,5 @@
 #include "UI/TransformGizmo.h"
+#include "Building/PlacementStore.h"
 #include "Core/MainTask.h"
 
 #include "UI/Theme.h"
@@ -234,7 +235,7 @@ namespace Krypton::UI
 	{
 		const bool shouldShow =
 			a_snap.active &&
-			a_snap.report.isSafeToSwap &&
+			(a_snap.report.isSafeToSwap || Building::PlacementStore::GetSingleton()->FindByRef(a_snap.report.refFormID)) &&
 			mode_ != GizmoMode::Off &&
 			(transformTabVisible_ || pinVisible_);
 

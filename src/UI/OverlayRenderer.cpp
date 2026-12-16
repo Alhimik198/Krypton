@@ -13,6 +13,8 @@
 #include "UI/Widgets.h"
 #include "UI/Theme.h"
 #include "UI/TransformGizmo.h"
+#include "Building/BuildMode.h"
+#include "UI/BuildUI.h"
 #include "Utils/FormUtils.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -140,6 +142,7 @@ namespace Krypton::UI
 			diagRequested_.store(true);
 		} else if (!a_visible) {
 			TransformGizmo::GetSingleton()->ResetDrag();
+			Building::BuildMode::GetSingleton()->SetActive(false);  // hides the preview model
 			if (was && imguiInitialized_ && imguiContext_) {
 				// Persist the window layout when the panel closes instead of waiting for ImGui's timer.
 				ScopedContext ctx(imguiContext_);
@@ -464,11 +467,19 @@ namespace Krypton::UI
 			mouseOverUi_.store(overUi);
 			const bool canInteractScene = visible && hasFocus && !overUi;
 
-			const bool gizmoCaptured = TransformGizmo::GetSingleton()->RenderAndHandleInput(
+			// Build mode owns the scene's clicks and wheel while it is on (no gizmo, no picking).
+			const bool building = Building::BuildMode::GetSingleton()->IsActive();
+			if (building) {
+				Building::BuildMode::GetSingleton()->Frame(io.MousePos.x, io.MousePos.y, io.DisplaySize.x, io.DisplaySize.y, canInteractScene,
+					visible && freeLook);
+				BuildHud::Draw();
+			}
+
+			const bool gizmoCaptured = !building && TransformGizmo::GetSingleton()->RenderAndHandleInput(
 				snap, io.DisplaySize.x, io.DisplaySize.y, canInteractScene);
 
 			// Clicking anywhere in the 3D scene outside the panel and gizmo inspects the object under the cursor.
-			if (canInteractScene && !gizmoCaptured) {
+			if (canInteractScene && !gizmoCaptured && !building) {
 				if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
 					const float mx = io.MousePos.x;
 					const float my = io.MousePos.y;
