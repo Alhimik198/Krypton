@@ -1,9 +1,10 @@
-#include "Building/BuildMode.h"
+﻿#include "Building/BuildMode.h"
 #include "Building/BuildCatalog.h"
 #include "Building/PlacementStore.h"
 #include "Building/SurfaceRay.h"
 #include "Core/MainTask.h"
 #include "Runtime/ReferenceScanner.h"
+#include "UI/BuildUI.h"
 #include "UI/Localization.h"
 #include "UI/Widgets.h"
 #include "Utils/FormUtils.h"
@@ -15,6 +16,8 @@ namespace Krypton::Building
 		constexpr float kGrid = 32.0f;
 		constexpr float kRotStep = 15.0f;
 		constexpr float kRayLength = 8192.0f;
+		constexpr float kSnapReach = 20.0f;      // how close a face must be to line up with it
+		constexpr float kTouchTolerance = 2.0f;  // boxes this deep into each other only touch
 
 		float WrapDeg(float a_deg)
 		{
@@ -77,9 +80,14 @@ namespace Krypton::Building
 			params_.anchor = r.surfacePos;
 			params_.anchorUp = r.up;
 			params_.anchorOnSurface = r.onSurface;
+			params_.offset = r.snapDelta;  // keep where snapping put it
+			if (r.snapRef != 0) {
+				params_.yawDeg = r.rotDeg.z;
+			}
+		} else {
+			params_.offset = {};
 		}
 		params_.pinned = a_pin;
-		params_.offset = {};
 	}
 
 	void BuildMode::ResetPose()
@@ -110,6 +118,31 @@ namespace Krypton::Building
 				p.lift += a_up;
 			}
 		});
+	}
+
+	void BuildMode::DropToFloor()
+	{
+		Core::QueueMainTask([this]() { DropNow(); });
+	}
+
+	void BuildMode::DropNow()
+	{
+		auto*        base = RE::TESForm::LookupByID<RE::TESBoundObject>(base_.load());
+		const Result r = GetResult();
+		if (!base || !r.hasPose) {
+			return;
+		}
+		const Box  box = MakeBox(base, r.pos, ToRad(r.rotDeg), GetParams().scale);
+		const auto support = SupportBelow(box);
+		if (!support) {
+			Message(UI::TrN("Nothing below to rest on."));
+			return;
+		}
+		if (!GetParams().pinned) {
+			SetPinned(true);
+		}
+		const float dz = *support - box.Bottom();
+		EditParams([&](Params& a_p) { a_p.lift += dz; });
 	}
 
 	void BuildMode::Message(std::string a_text)
@@ -203,8 +236,29 @@ namespace Krypton::Building
 			const float yaw = p.snap ? std::round(p.yawDeg / kRotStep) * kRotStep : p.yawDeg;
 			r.rotDeg = align ? AnglesForNormal(up, yaw) : RE::NiPoint3{ p.pitchDeg, p.rollDeg, WrapDeg(yaw) };
 			r.hasPose = true;
+
+			// Line up with a neighbour (only while following the mouse: a pinned object is fine-tuned by hand).
+			const Box   rough = MakeBox(base, r.pos, ToRad(r.rotDeg), p.scale);
+			const auto& nearby = neighbors_.Around(rough.center, rough.Radius() + 64.0f);
+			const bool  upright = !align && std::abs(p.pitchDeg) < 0.01f && std::abs(p.rollDeg) < 0.01f;
+			if (p.snapToObjects && !p.pinned && upright) {
+				if (const auto s = SnapToNeighbors(base, r.pos, r.rotDeg.z, p.scale, nearby, kSnapReach); s.snapped) {
+					r.snapDelta = s.pos - r.pos;
+					r.pos = s.pos;
+					r.rotDeg.z = WrapDeg(s.yawDeg);
+					r.snapRef = s.target;
+				}
+			}
+			const Box mine = MakeBox(base, r.pos, ToRad(r.rotDeg), p.scale);
+			for (const auto& n : nearby) {
+				if (Overlaps(mine, n.box, kTouchTolerance) && !Contains(n.box, mine.center)) {
+					r.overlapRef = n.refID;
+					r.overlapBase = n.baseID;
+					break;
+				}
+			}
 			r.hasModel = ghost_.SetBase(base);
-			ghost_.SetPose(r.pos, ToRad(r.rotDeg), p.scale, r.onSurface);
+			ghost_.SetPose(r.pos, ToRad(r.rotDeg), p.scale, r.onSurface && r.overlapRef == 0);
 		} else {
 			ghost_.Hide();
 		}
@@ -241,7 +295,8 @@ namespace Krypton::Building
 		pl.scale = GetParams().scale;
 		pl.label = BuildCatalog::Label(base);
 		PlacementStore::GetSingleton()->Add(std::move(pl));
-		SetPinned(false);  // the next one follows the mouse again
+		neighbors_.Invalidate();  // the new object is a neighbour now
+		SetPinned(false);         // the next one follows the mouse again
 	}
 
 	void BuildMode::CopyHovered()
@@ -266,6 +321,7 @@ namespace Krypton::Building
 			return;
 		}
 		store->Remove(*id);
+		neighbors_.Invalidate();
 	}
 
 	// ---- render thread ----
@@ -293,7 +349,7 @@ namespace Krypton::Building
 		const float  step = io.KeyCtrl ? 1.0f : (p.snap ? kGrid : 8.0f);
 
 		// Keys (not while typing in a text field or while a dialog asks something).
-		if (!io.WantTextInput && !UI::Widgets::IsDialogOpen()) {
+		if (!io.WantTextInput && !UI::Widgets::IsDialogOpen() && !UI::BuildSave::IsOpen()) {
 			if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
 				if (p.pinned) {
 					SetPinned(false);
@@ -310,6 +366,12 @@ namespace Krypton::Building
 			}
 			if (ImGui::IsKeyPressed(ImGuiKey_N, false)) {
 				EditParams([](Params& a_p) { a_p.alignToSurface = !a_p.alignToSurface; });
+			}
+			if (ImGui::IsKeyPressed(ImGuiKey_B, false)) {
+				EditParams([](Params& a_p) { a_p.snapToObjects = !a_p.snapToObjects; });
+			}
+			if (ImGui::IsKeyPressed(ImGuiKey_G, false)) {
+				DropToFloor();
 			}
 			if (ImGui::IsKeyPressed(ImGuiKey_F, false)) {
 				SetPinned(!p.pinned);

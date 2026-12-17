@@ -112,6 +112,33 @@ namespace Krypton::Building
 		return ref;
 	}
 
+	bool PlacementStore::PluginActive(const std::string& a_set) const
+	{
+		const auto it = sets_.find(a_set);
+		auto*      dh = RE::TESDataHandler::GetSingleton();
+		return it != sets_.end() && it->second.kind == SetKind::Esl && dh && dh->LookupLoadedLightModByName(a_set + ".esl") != nullptr;
+	}
+
+	RE::TESObjectREFR* PlacementStore::PluginRef(const Placement& a_p) const
+	{
+		if (a_p.eslID == 0 || a_p.set.empty()) {
+			return nullptr;
+		}
+		{
+			std::scoped_lock lk(mutex_);
+			if (!PluginActive(a_p.set)) {
+				return nullptr;
+			}
+		}
+		auto* dh = RE::TESDataHandler::GetSingleton();
+		auto* ref = dh ? dh->LookupForm<RE::TESObjectREFR>(a_p.eslID, a_p.set + ".esl") : nullptr;
+		// The plugin loaded this session may be older than the set (added after it was written).
+		if (!ref || ref->IsDeleted() || !ref->GetBaseObject() || ref->GetBaseObject()->GetFormID() != a_p.baseID) {
+			return nullptr;
+		}
+		return ref;
+	}
+
 	RE::FormID PlacementStore::Spawn(const Placement& a_p, RE::TESObjectCELL* a_cell)
 	{
 		auto* base = RE::TESForm::LookupByID<RE::TESBoundObject>(a_p.baseID);
@@ -134,7 +161,34 @@ namespace Krypton::Building
 
 	void PlacementStore::SyncOne(const Placement& a_p, RE::TESObjectCELL* a_cell)
 	{
-		if (suspended_.load() || a_p.baseID == 0) {
+		if (a_p.baseID == 0) {
+			return;
+		}
+		// Objects of an active ESL come from the plugin: drop a copy Krypton created before.
+		if (auto* ref = PluginRef(a_p); ref) {
+			RE::FormID old = 0;
+			{
+				std::scoped_lock lk(mutex_);
+				auto&            slot = refOf_[a_p.id];
+				if (slot != 0 && slot != ref->GetFormID()) {
+					old = slot;
+				}
+				slot = ref->GetFormID();
+			}
+			DestroyRef(old, false);
+			if (ref->IsDisabled()) {
+				ref->Enable(false);
+			}
+			if (NeedsMove(ref, a_p)) {
+				if (std::abs(ref->GetScale() - a_p.scale) > 0.001f) {
+					ref->SetScale(a_p.scale);
+				}
+				MoveRef(ref, a_cell, a_p.pos, ToRad(a_p.rotDeg));
+				ref->Update3DPosition(true);
+			}
+			return;
+		}
+		if (suspended_.load()) {
 			return;
 		}
 		if (auto* ref = LiveRef(a_p.id, a_p.baseID); ref) {
@@ -201,10 +255,10 @@ namespace Krypton::Building
 			}
 		}
 		for (const auto ref : orphans) {
-			DestroyRef(ref);
+			DestroyRef(ref, true);
 		}
 		if (!orphans.empty()) {
-			logger::info("[Placements] Removed {} reference(s) whose entry is gone from Placements.json.", orphans.size());
+			logger::info("[Placements] Removed {} reference(s) whose entry is no longer listed.", orphans.size());
 		}
 		if (auto* tes = RE::TES::GetSingleton(); tes) {
 			tes->ForEachCell([this](RE::TESObjectCELL* a_cell) {
@@ -215,14 +269,18 @@ namespace Krypton::Building
 		}
 	}
 
-	void PlacementStore::DestroyRef(RE::FormID a_refID)
+	void PlacementStore::DestroyRef(RE::FormID a_refID, bool a_pluginToo)
 	{
 		auto* ref = a_refID ? RE::TESForm::LookupByID<RE::TESObjectREFR>(a_refID) : nullptr;
-		if (!ref || !ref->IsDynamicForm() || ref->IsDeleted()) {
-			return;  // never touch a plugin reference
+		if (!ref || ref->IsDeleted()) {
+			return;
 		}
-		ref->Disable();
-		ref->SetDelete(true);
+		if (ref->IsDynamicForm()) {
+			ref->Disable();
+			ref->SetDelete(true);
+		} else if (a_pluginToo && FindByRef(a_refID) == std::nullopt) {
+			ref->Disable();  // a reference of one of our ESLs: only hidden, the plugin still has it
+		}
 	}
 
 	void PlacementStore::SetSuspended(bool a_suspended)
@@ -243,7 +301,7 @@ namespace Krypton::Building
 			refOf_.clear();
 		}
 		for (const auto ref : refs) {
-			DestroyRef(ref);
+			DestroyRef(ref, false);
 		}
 		logger::info("[Placements] Removed {} placed reference(s) from the world for this session.", refs.size());
 	}

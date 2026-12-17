@@ -295,18 +295,19 @@ namespace Krypton::UI
 			if (!ImGui::CollapsingHeader(TrF("Placed objects ({})###buildPlaced", rows.size()).c_str())) {
 				return;
 			}
-			ImGui::TextColored(Theme::kMuted, "%s", TrF("Saved in {}", FormUtils::PathToUtf8(B::PlacementStore::FilePath())).c_str());
+			ImGui::TextColored(Theme::kMuted, "%s", TrF("Files: {}", FormUtils::PathToUtf8(B::PlacementStore::Folder())).c_str());
 			if (rows.empty()) {
 				ImGui::TextColored(Theme::kMuted, "%s", Tr("Nothing placed yet."));
 				return;
 			}
 			constexpr auto kFlags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV;
-			if (!ImGui::BeginTable("##buildPlacedT", 3, kFlags, ImVec2(0.0f, std::min(220.0f, 26.0f * (rows.size() + 1.5f))))) {
+			if (!ImGui::BeginTable("##buildPlacedT", 4, kFlags, ImVec2(0.0f, std::min(220.0f, 26.0f * (rows.size() + 1.5f))))) {
 				return;
 			}
 			ImGui::TableSetupScrollFreeze(0, 1);
 			ImGui::TableSetupColumn(Tr("Object"), ImGuiTableColumnFlags_WidthStretch, 2.0f);
 			ImGui::TableSetupColumn(Tr("Where"), ImGuiTableColumnFlags_WidthStretch, 1.5f);
+			ImGui::TableSetupColumn(Tr("File"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
 			ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, 130.0f);
 			ImGui::TableHeadersRow();
 			for (std::size_t i = rows.size(); i-- > 0;) {  // newest first
@@ -321,6 +322,15 @@ namespace Krypton::UI
 				if (ImGui::IsItemHovered()) {
 					ImGui::SetTooltip("%s", std::format("{:.0f}, {:.0f}, {:.0f}\n{}", row.data.pos.x, row.data.pos.y, row.data.pos.z,
 						row.refID ? Tr("Loaded nearby") : Tr("Not loaded (far away)")).c_str());
+				}
+				ImGui::TableNextColumn();
+				if (row.data.set.empty()) {
+					ImGui::TextColored(Theme::kWarn, "%s", Tr("not saved"));
+				} else {
+					ImGui::TextColored(row.changed ? Theme::kWarn : Theme::kMuted, "%s%s", row.data.set.c_str(), row.changed ? " *" : "");
+					if (row.changed && ImGui::IsItemHovered()) {
+						ImGui::SetTooltip("%s", Tr("Moved since the last save"));
+					}
 				}
 				ImGui::TableNextColumn();
 				ImGui::BeginDisabled(row.refID == 0);
@@ -344,8 +354,16 @@ namespace Krypton::UI
 			if (!ImGui::CollapsingHeader(Tr("Build options###buildOpts"))) {
 				return;
 			}
+			ImGui::PushTextWrapPos(0.0f);
 			ImGui::TextColored(Theme::kMuted, "%s",
-				Tr("Placed objects are stored by Krypton and created when their cell loads. Writing them into an ESL plugin comes in a later version."));
+				Tr("Objects saved to JSON are created by Krypton when their cell loads. Objects saved to an ESL come from the plugin once it is "
+				   "enabled in your mod manager."));
+			ImGui::PopTextWrapPos();
+			for (const auto& set : B::PlacementStore::GetSingleton()->Sets()) {
+				if (set.kind == B::SetKind::Esl) {
+					ImGui::BulletText("%s", TrF("{}.esl: {} objects, {}", set.name, set.count, set.pluginActive ? Tr("active") : Tr("not active yet")).c_str());
+				}
+			}
 			auto* store = B::PlacementStore::GetSingleton();
 			bool  hidden = store->IsSuspended();
 			if (ImGui::Checkbox(Tr("Take placed objects out of the world for this session"), &hidden)) {
@@ -357,19 +375,23 @@ namespace Krypton::UI
 
 		void Draw(const PanelContext& a_ctx)
 		{
-			auto*      bm = B::BuildMode::GetSingleton();
-			const bool on = bm->IsActive();
-			if (on ? Widgets::PrimaryButton(Tr("Stop building##bp")) : ImGui::Button(Tr("Start building##bp"))) {
-				bm->SetActive(!on);
+			BuildSave::DrawBar();
+			auto* bm = B::BuildMode::GetSingleton();
+			if (bm->IsActive()) {
+				if (ImGui::Button(Tr("Put away (Esc)##bp"))) {
+					bm->SetActive(false);
+				}
+				ImGui::SameLine();
+				ImGui::TextColored(Theme::kMuted, "%s", Tr("The object in hand follows the mouse; click in the world to place it."));
+			} else {
+				ImGui::TextColored(Theme::kMuted, "%s", Tr("Pick an object below, then click in the world to place it."));
 			}
-			ImGui::SameLine();
-			ImGui::TextColored(Theme::kMuted, "%s", on ? Tr("The object in hand follows the mouse; click in the world to place it.") :
-			                                               Tr("Pick an object below, then click in the world to place it."));
 			ImGui::Separator();
 			DrawRecent();
 			DrawPreview();
 			DrawCatalog();
 			DrawPlaced(a_ctx);
+			PluginHighlight::DrawSection();
 			DrawOptions();
 		}
 	}
@@ -387,13 +409,14 @@ namespace Krypton::UI
 				auto*      bm = B::BuildMode::GetSingleton();
 				const bool on = bm->IsActive();
 				if (on ? Widgets::PrimaryButton(Tr("Building##tb")) : ImGui::Button(Tr("Build##tb"))) {
-					bm->SetActive(!on);
-					if (!on) {
+					if (on) {
+						bm->SetActive(false);
+					} else {
 						PanelRegistry::GetSingleton()->Select("BuildTab");
 					}
 				}
-				Widgets::Tooltip(on ? Tr("Build mode is on: click in the world to place the object in hand. Esc or this button turns it off.") :
-				                      Tr("Build mode: place new objects in the world."));
+				Widgets::Tooltip(on ? Tr("An object is in hand: click in the world to place it. Esc or this button puts it away.") :
+				                      Tr("Build: pick an object in the catalog and place it in the world."));
 			} });
 	}
 }

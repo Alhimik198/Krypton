@@ -2,27 +2,41 @@
 
 // Objects placed with Krypton's build mode.
 //
-// The list lives in Data\SKSE\Plugins\Krypton\Placements.json (one entry per object: base form,
-// cell, position, rotation, scale). Krypton creates the reference when the object's cell loads.
+// Placed objects belong to a named set, saved either as a JSON file
+// (Data\SKSE\Plugins\Krypton\Placements\<name>.json, Krypton creates the references when their cell
+// loads) or as a light plugin (Data\<name>.esl, plus the same JSON next to Krypton's files so the
+// plugin can be rewritten). Objects of a set whose ESL is active in the load order come from the
+// plugin itself; until it is active Krypton creates them like JSON objects.
+//
+// Edits are not written to the sets right away: placing, moving and removing change the working
+// list, kept in Placements\_state.json until the user saves them to a set or reverts them.
+//
 // Created references end up in the save game, so the SKSE co-save remembers which reference belongs
-// to which entry: on the next load the same reference is reused (and moved to the JSON position if
-// the file was edited) instead of a second copy being made. Entries removed from the JSON have their
-// reference removed from the world.
+// to which entry: on the next load the same reference is reused (and moved to the saved position)
+// instead of a second copy being made. Entries no longer listed have their reference removed.
 //
 // All functions run on the main thread unless noted.
 
 namespace Krypton::Building
 {
+	enum class SetKind
+	{
+		Json,
+		Esl
+	};
+
 	struct Placement
 	{
-		std::string  id;         // stable key, written to JSON and to the co-save
-		std::string  baseSpec;   // "0x123~Plugin.esp"
-		std::string  worldSpec;  // exterior: worldspace spec, interior: empty
-		std::string  cellSpec;   // interior: cell spec, exterior: empty
-		RE::NiPoint3 pos{};
-		RE::NiPoint3 rotDeg{};   // reference angles, degrees
-		float        scale{ 1.0f };
-		std::string  label;      // name shown in lists
+		std::string   id;         // stable key, written to JSON and to the co-save
+		std::string   baseSpec;   // "0x123~Plugin.esp"
+		std::string   worldSpec;  // exterior: worldspace spec, interior: empty
+		std::string   cellSpec;   // interior: cell spec, exterior: empty
+		RE::NiPoint3  pos{};
+		RE::NiPoint3  rotDeg{};   // reference angles, degrees
+		float         scale{ 1.0f };
+		std::string   label;      // name shown in lists
+		std::string   set;        // saved set it belongs to; empty: new, not saved yet
+		std::uint32_t eslID{ 0 }; // ESL sets: the reference's id in the plugin (0x800-0xFFF)
 
 		// Resolved at load (not saved).
 		RE::FormID baseID{ 0 };
@@ -30,13 +44,44 @@ namespace Krypton::Building
 		RE::FormID cellID{ 0 };
 
 		bool IsInterior() const { return worldSpec.empty(); }
+		bool SamePose(const Placement& a_o) const;
 	};
 
 	struct PlacedRow  // copy for the UI (render thread)
 	{
 		Placement  data;
 		RE::FormID refID{ 0 };  // 0: not loaded / not created yet
+		bool       changed{ false };  // moved since the last save
 	};
+
+	struct SetInfo  // any thread copy
+	{
+		std::string   name;
+		SetKind       kind{ SetKind::Json };
+		std::size_t   count{ 0 };
+		bool          pluginActive{ false };  // ESL: loaded by the game this session
+		std::uint32_t nextID{ 0x800 };
+	};
+
+	struct PendingInfo
+	{
+		std::size_t              added{ 0 };
+		std::size_t              moved{ 0 };
+		std::size_t              removed{ 0 };
+		std::vector<std::string> touchedSets;  // saved sets with moved / removed objects
+		bool Any() const { return added + moved + removed > 0; }
+	};
+
+	struct SaveRequest
+	{
+		std::string name;  // set name (file name without extension)
+		SetKind     kind{ SetKind::Json };
+		bool        isNew{ true };
+	};
+
+	// Plugin load (before the game reads plugins): a rewritten ESL that was in use when it was saved
+	// was written next to it as <name>.esl.pending; this puts it in place.
+	void ApplyPendingPlugins();
 
 	class PlacementStore
 	{
@@ -64,12 +109,21 @@ namespace Krypton::Building
 		bool        SetTransform(const std::string& a_id, const RE::NiPoint3& a_pos, const RE::NiPoint3& a_rotDeg, float a_scale,
 				   bool a_recordUndo = true);
 
+		// Unsaved edits: write them to a set (new objects go to the requested one, moved / removed
+		// objects of other sets to their own), or throw them away. Save returns an error text
+		// (English, translated by the caller) or empty on success.
+		std::string Save(const SaveRequest& a_req);
+		void        Revert();
+		PendingInfo Pending() const;                                   // any thread
+		std::string ValidateSetName(const SaveRequest& a_req) const;  // any thread; "" when fine
+
 		std::optional<std::string> FindByRef(RE::FormID a_refID) const;  // any thread
 		std::optional<Placement>   Get(const std::string& a_id) const;   // any thread
 		std::vector<PlacedRow>     Rows() const;                         // any thread
+		std::vector<SetInfo>       Sets() const;                         // any thread
 		std::size_t                Count() const;                        // any thread
 
-		// Remove every placed reference from the world for this session (before uninstalling
+		// Remove every reference Krypton created from the world for this session (before uninstalling
 		// Krypton: the save then has none of them). Placing again or a game restart turns it off.
 		void SetSuspended(bool a_suspended);
 		bool IsSuspended() const { return suspended_.load(); }
@@ -78,27 +132,48 @@ namespace Krypton::Building
 		std::vector<RE::FormID> Recent() const;  // any thread
 		void                    PushRecent(RE::FormID a_base);
 
-		static std::filesystem::path FilePath();
+		static std::filesystem::path Folder();  // Data\SKSE\Plugins\Krypton\Placements
 
 	private:
 		PlacementStore() = default;
 
-		void        SaveFile() const;  // caller holds no lock
-		void        ResolveLocked(Placement& a_p) const;
-		RE::TESObjectCELL* FindLoadedCell(const Placement& a_p) const;
-		RE::TESObjectREFR* LiveRef(const std::string& a_id, RE::FormID a_baseID) const;
-		RE::FormID  Spawn(const Placement& a_p, RE::TESObjectCELL* a_cell);
-		void        SyncOne(const Placement& a_p, RE::TESObjectCELL* a_cell);
-		void        DestroyRef(RE::FormID a_refID);
+		struct SetData
+		{
+			SetKind                kind{ SetKind::Json };
+			std::uint32_t          nextID{ 0x800 };
+			std::vector<Placement> items;  // as saved on disk
+		};
+
+		// PlacementFiles.cpp
+		bool ReadSetFile(const std::filesystem::path& a_path, SetData& a_out) const;
+		bool WriteSetFile(const std::string& a_name, const SetData& a_set) const;
+		void WriteState() const;  // recent list and, while there are unsaved edits, the working list
+		bool ReadState(std::vector<Placement>& a_items, std::vector<std::string>& a_recent, bool& a_unsaved) const;
+		void MigrateLegacyFile() const;
+
+		// PlacementSave.cpp
+		std::string WriteEsl(const std::string& a_name, const SetData& a_set) const;
+
+		void                   ResolveLocked(Placement& a_p) const;
+		bool                   DirtyLocked() const;
+		std::vector<Placement> SavedItemsLocked() const;
+		bool                   PluginActive(const std::string& a_set) const;  // caller holds the lock
+		RE::TESObjectCELL*     FindLoadedCell(const Placement& a_p) const;
+		RE::TESObjectREFR*     LiveRef(const std::string& a_id, RE::FormID a_baseID) const;
+		RE::TESObjectREFR*     PluginRef(const Placement& a_p) const;
+		RE::FormID             Spawn(const Placement& a_p, RE::TESObjectCELL* a_cell);
+		void                   SyncOne(const Placement& a_p, RE::TESObjectCELL* a_cell);
+		void                   DestroyRef(RE::FormID a_refID, bool a_pluginToo);
+		void                   AfterEdit() const;  // writes the working list
 
 		mutable std::mutex                          mutex_;
-		std::vector<Placement>                      items_;
-		std::unordered_map<std::string, RE::FormID> refOf_;   // id -> created reference
+		std::vector<Placement>                      items_;   // working list
+		std::map<std::string, SetData>              sets_;    // saved sets by name
+		std::unordered_map<std::string, RE::FormID> refOf_;   // id -> reference (created or the plugin's)
 		std::vector<RE::FormID>                     recent_;  // base forms, newest first
-		std::vector<std::string>                    recentSpecs_;  // as read from JSON, resolved lazily
 		std::atomic<bool>                           suspended_{ false };
 		std::atomic<bool>                           ready_{ false };
 		bool                                        eventsInstalled_{ false };
-		bool                                        loadFailed_{ false };  // keep references when the file could not be read
+		bool                                        loadFailed_{ false };  // keep references when a file could not be read
 	};
 }

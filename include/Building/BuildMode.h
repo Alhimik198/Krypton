@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Building/Clearance.h"
 #include "Building/GhostModel.h"
 
 namespace Krypton::Building
@@ -27,6 +28,7 @@ namespace Krypton::Building
 			float reach{ 1200.0f };    // farthest placement distance from the camera
 			bool  snap{ false };       // grid and 15 degree steps
 			bool  alignToSurface{ false };
+			bool  snapToObjects{ true };  // line faces up with nearby objects while following the mouse
 			// Pinned: the object stops following the mouse and stays at anchor + offset, so it can be
 			// fine-tuned with the keys / the adjust window before placing.
 			bool         pinned{ false };
@@ -48,6 +50,10 @@ namespace Krypton::Building
 			RE::NiPoint3 surfacePos{};  // where the object rests before lift / offset (the pin anchor)
 			RE::NiPoint3 up{ 0.0f, 0.0f, 1.0f };
 			RE::NiPoint3 viewFwd{ 0.0f, 1.0f, 0.0f };  // horizontal view direction (arrow keys move along it)
+			RE::FormID   snapRef{ 0 };      // the object it lined up with
+			RE::NiPoint3 snapDelta{};       // how far snapping moved it
+			RE::FormID   overlapRef{ 0 };   // an object its box runs into
+			RE::FormID   overlapBase{ 0 };
 		};
 
 		Params GetParams() const;
@@ -59,6 +65,7 @@ namespace Krypton::Building
 		void ResetPose();            // turn, tilt, scale, lift and offset back to zero
 		void RequestPlace();         // place the object in hand where it is now
 		void Nudge(float a_forward, float a_right, float a_up);  // move the pinned object, camera-relative
+		void DropToFloor();          // pin it resting on the highest support under its footprint
 
 		// Render thread, every overlay frame while active. Reads mouse / keys, queues the ray and the
 		// actions. Returns true: the scene click / wheel belongs to build mode.
@@ -85,6 +92,9 @@ namespace Krypton::Building
 		Result             result_;
 		std::string        message_;
 
-		GhostModel ghost_;  // main thread
+		void DropNow();
+
+		GhostModel ghost_;      // main thread
+		Neighbors  neighbors_;  // main thread
 	};
 }

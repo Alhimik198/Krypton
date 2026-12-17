@@ -1,12 +1,11 @@
-#include "Building/PlacementStore.h"
+﻿#include "Building/PlacementStore.h"
 #include "History/EditHistory.h"
-#include "Runtime/EffectCommon.h"
+#include "UI/Localization.h"
 #include "Utils/FormUtils.h"
 
-#include <nlohmann/json.hpp>
-
-// Data side of the placement store: the JSON file, the co-save record, add / remove / move with
-// undo. Creating and syncing references lives in PlacementSpawner.cpp.
+// Data side of the placement store: the co-save record, add / remove / move with undo, and saving
+// or reverting the unsaved edits. Files: PlacementFiles.cpp; the ESL: PlacementSave.cpp; creating
+// and syncing references: PlacementSpawner.cpp.
 
 namespace Krypton::Building
 {
@@ -15,6 +14,7 @@ namespace Krypton::Building
 		constexpr std::uint32_t kRecordType = 'PLAC';
 		constexpr std::uint32_t kRecordVersion = 1;
 		constexpr std::size_t   kRecentMax = 9;
+		constexpr std::uint32_t kEslLastID = 0xFFF;
 
 		std::string NewId()
 		{
@@ -23,27 +23,23 @@ namespace Krypton::Building
 			return std::format("p{:x}{:03x}", static_cast<std::uint64_t>(ms), counter.fetch_add(1) & 0xFFF);
 		}
 
-		nlohmann::json Vec(const RE::NiPoint3& a_v) { return nlohmann::json::array({ a_v.x, a_v.y, a_v.z }); }
-
-		RE::NiPoint3 ReadVec(const nlohmann::json& a_j, const char* a_key)
+		bool SameLocation(const Placement& a_l, const Placement& a_r)
 		{
-			RE::NiPoint3 v{};
-			if (const auto it = a_j.find(a_key); it != a_j.end() && it->is_array() && it->size() == 3) {
-				v = { (*it)[0].get<float>(), (*it)[1].get<float>(), (*it)[2].get<float>() };
-			}
-			return v;
+			return a_l.worldSpec == a_r.worldSpec && a_l.cellSpec == a_r.cellSpec;
 		}
+	}
+
+	bool Placement::SamePose(const Placement& a_o) const
+	{
+		const auto close = [](float a, float b, float eps) { return std::abs(a - b) <= eps; };
+		return SameLocation(*this, a_o) && baseSpec == a_o.baseSpec && pos.GetDistance(a_o.pos) <= 0.01f && close(rotDeg.x, a_o.rotDeg.x, 0.001f) &&
+		       close(rotDeg.y, a_o.rotDeg.y, 0.001f) && close(rotDeg.z, a_o.rotDeg.z, 0.001f) && close(scale, a_o.scale, 1e-4f);
 	}
 
 	PlacementStore* PlacementStore::GetSingleton()
 	{
 		static PlacementStore instance;
 		return &instance;
-	}
-
-	std::filesystem::path PlacementStore::FilePath()
-	{
-		return Runtime::GetKryptonDataDir() / "Placements.json";
 	}
 
 	void PlacementStore::ResolveLocked(Placement& a_p) const
@@ -53,99 +49,41 @@ namespace Krypton::Building
 		a_p.cellID = a_p.cellSpec.empty() ? 0 : FormUtils::ResolveFormSpec(a_p.cellSpec);
 	}
 
-	void PlacementStore::Load()
+	std::vector<Placement> PlacementStore::SavedItemsLocked() const
 	{
-		std::vector<Placement> items;
-		std::vector<std::string> recent;
-		bool                     failed = false;
-		const auto               path = FilePath();
-		if (std::error_code ec; std::filesystem::exists(path, ec)) {
-			try {
-				std::ifstream in(path, std::ios::binary);
-				const auto    j = nlohmann::json::parse(in);
-				for (const auto& o : j.value("objects", nlohmann::json::array())) {
-					Placement p;
-					p.id = o.value("id", std::string{});
-					p.baseSpec = o.value("base", std::string{});
-					p.worldSpec = o.value("world", std::string{});
-					p.cellSpec = o.value("cell", std::string{});
-					p.pos = ReadVec(o, "pos");
-					p.rotDeg = ReadVec(o, "rot");
-					p.scale = o.value("scale", 1.0f);
-					p.label = o.value("label", std::string{});
-					if (p.id.empty() || p.baseSpec.empty() || (p.worldSpec.empty() == p.cellSpec.empty())) {
-						logger::warn("[Placements] Skipped an entry without id, base or location: {}", o.dump());
-						continue;
-					}
-					items.push_back(std::move(p));
-				}
-				for (const auto& r : j.value("recent", nlohmann::json::array())) {
-					if (r.is_string()) {
-						recent.push_back(r.get<std::string>());
-					}
-				}
-			} catch (const std::exception& e) {
-				logger::error("[Placements] Could not read {}: {}", FormUtils::PathToUtf8(path), e.what());
-				failed = true;
-			}
+		std::vector<Placement> out;
+		for (const auto& [name, set] : sets_) {
+			out.insert(out.end(), set.items.begin(), set.items.end());
 		}
-
-		std::size_t unresolved = 0;
-		std::scoped_lock lk(mutex_);
-		loadFailed_ = failed;
-		for (auto& p : items) {
-			ResolveLocked(p);
-			unresolved += (p.baseID == 0 || (p.worldID == 0 && p.cellID == 0)) ? 1 : 0;
-		}
-		items_ = std::move(items);
-		recent_.clear();
-		for (const auto& s : recent) {
-			if (const auto id = FormUtils::ResolveFormSpec(s); id != 0) {
-				recent_.push_back(id);
-			}
-		}
-		logger::info("[Placements] Loaded {} placed object(s) ({} with a missing plugin).", items_.size(), unresolved);
+		return out;
 	}
 
-	void PlacementStore::SaveFile() const
+	bool PlacementStore::DirtyLocked() const
 	{
-		nlohmann::json j;
-		j["version"] = 1;
-		auto& objs = j["objects"] = nlohmann::json::array();
-		auto& recent = j["recent"] = nlohmann::json::array();
-		{
-			std::scoped_lock lk(mutex_);
-			for (const auto& p : items_) {
-				nlohmann::json o{ { "id", p.id }, { "base", p.baseSpec }, { "pos", Vec(p.pos) }, { "rot", Vec(p.rotDeg) }, { "scale", p.scale } };
-				if (p.IsInterior()) {
-					o["cell"] = p.cellSpec;
-				} else {
-					o["world"] = p.worldSpec;
-				}
-				if (!p.label.empty()) {
-					o["label"] = p.label;
-				}
-				objs.push_back(std::move(o));
+		std::size_t saved = 0;
+		for (const auto& [name, set] : sets_) {
+			saved += set.items.size();
+		}
+		if (saved != items_.size()) {
+			return true;
+		}
+		for (const auto& p : items_) {
+			const auto it = sets_.find(p.set);
+			if (p.set.empty() || it == sets_.end()) {
+				return true;
 			}
-			for (const auto id : recent_) {
-				if (const auto spec = FormUtils::FormatBosFormSpec(RE::TESForm::LookupByID(id)); !spec.empty()) {
-					recent.push_back(spec);
-				}
+			const auto& list = it->second.items;
+			const auto  s = std::ranges::find(list, p.id, &Placement::id);
+			if (s == list.end() || !s->SamePose(p)) {
+				return true;
 			}
 		}
-		const auto path = FilePath();
-		try {
-			std::filesystem::create_directories(path.parent_path());
-			auto tmp = path;
-			tmp += ".tmp";
-			{
-				std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-				out << j.dump(1, '\t');
-			}
-			std::filesystem::rename(tmp, path);
-		} catch (const std::exception& e) {
-			logger::error("[Placements] Could not write {}: {}", FormUtils::PathToUtf8(path), e.what());
-		}
+		return false;
+	}
+
+	void PlacementStore::AfterEdit() const
+	{
+		WriteState();
 	}
 
 	// ---- co-save ----
@@ -221,12 +159,8 @@ namespace Krypton::Building
 	std::optional<Placement> PlacementStore::Get(const std::string& a_id) const
 	{
 		std::scoped_lock lk(mutex_);
-		for (const auto& p : items_) {
-			if (p.id == a_id) {
-				return p;
-			}
-		}
-		return std::nullopt;
+		const auto       it = std::ranges::find(items_, a_id, &Placement::id);
+		return it != items_.end() ? std::optional{ *it } : std::nullopt;
 	}
 
 	std::vector<PlacedRow> PlacementStore::Rows() const
@@ -236,7 +170,22 @@ namespace Krypton::Building
 		out.reserve(items_.size());
 		for (const auto& p : items_) {
 			const auto it = refOf_.find(p.id);
-			out.push_back({ p, it != refOf_.end() ? it->second : 0 });
+			PlacedRow  row{ p, it != refOf_.end() ? it->second : 0 };
+			if (const auto s = sets_.find(p.set); s != sets_.end()) {
+				const auto saved = std::ranges::find(s->second.items, p.id, &Placement::id);
+				row.changed = saved == s->second.items.end() || !saved->SamePose(p);
+			}
+			out.push_back(std::move(row));
+		}
+		return out;
+	}
+
+	std::vector<SetInfo> PlacementStore::Sets() const
+	{
+		std::scoped_lock     lk(mutex_);
+		std::vector<SetInfo> out;
+		for (const auto& [name, set] : sets_) {
+			out.push_back({ name, set.kind, set.items.size(), set.kind == SetKind::Esl && PluginActive(name), set.nextID });
 		}
 		return out;
 	}
@@ -245,6 +194,39 @@ namespace Krypton::Building
 	{
 		std::scoped_lock lk(mutex_);
 		return items_.size();
+	}
+
+	PendingInfo PlacementStore::Pending() const
+	{
+		std::scoped_lock lk(mutex_);
+		PendingInfo      out;
+		std::set<std::string> touched;
+		std::unordered_set<std::string> present;
+		for (const auto& p : items_) {
+			present.insert(p.id);
+			const auto s = sets_.find(p.set);
+			if (p.set.empty() || s == sets_.end()) {
+				++out.added;
+				continue;
+			}
+			const auto saved = std::ranges::find(s->second.items, p.id, &Placement::id);
+			if (saved == s->second.items.end()) {
+				++out.added;
+			} else if (!saved->SamePose(p)) {
+				++out.moved;
+				touched.insert(p.set);
+			}
+		}
+		for (const auto& [name, set] : sets_) {
+			for (const auto& p : set.items) {
+				if (!present.contains(p.id)) {
+					++out.removed;
+					touched.insert(name);
+				}
+			}
+		}
+		out.touchedSets.assign(touched.begin(), touched.end());
+		return out;
 	}
 
 	std::vector<RE::FormID> PlacementStore::Recent() const
@@ -278,7 +260,7 @@ namespace Krypton::Building
 		}
 		PushRecent(a_p.baseID);
 		suspended_.store(false);
-		SaveFile();
+		AfterEdit();
 		if (auto* cell = FindLoadedCell(a_p); cell) {
 			SyncOne(a_p, cell);
 		}
@@ -305,12 +287,9 @@ namespace Krypton::Building
 		RE::FormID               ref = 0;
 		{
 			std::scoped_lock lk(mutex_);
-			for (auto it = items_.begin(); it != items_.end(); ++it) {
-				if (it->id == a_id) {
-					removed = *it;
-					items_.erase(it);
-					break;
-				}
+			if (const auto it = std::ranges::find(items_, a_id, &Placement::id); it != items_.end()) {
+				removed = *it;
+				items_.erase(it);
 			}
 			if (const auto it = refOf_.find(a_id); it != refOf_.end()) {
 				ref = it->second;
@@ -320,8 +299,8 @@ namespace Krypton::Building
 		if (!removed) {
 			return false;
 		}
-		DestroyRef(ref);
-		SaveFile();
+		DestroyRef(ref, true);
+		AfterEdit();
 		if (a_recordUndo) {
 			History::EditStep step;
 			step.label = std::format("Removed placed object: {}", removed->label);
@@ -345,21 +324,18 @@ namespace Krypton::Building
 		Placement                after;
 		{
 			std::scoped_lock lk(mutex_);
-			for (auto& p : items_) {
-				if (p.id == a_id) {
-					before = p;
-					p.pos = a_pos;
-					p.rotDeg = a_rotDeg;
-					p.scale = a_scale;
-					after = p;
-					break;
-				}
+			if (const auto it = std::ranges::find(items_, a_id, &Placement::id); it != items_.end()) {
+				before = *it;
+				it->pos = a_pos;
+				it->rotDeg = a_rotDeg;
+				it->scale = a_scale;
+				after = *it;
 			}
 		}
 		if (!before) {
 			return false;
 		}
-		SaveFile();
+		AfterEdit();
 		if (auto* cell = FindLoadedCell(after); cell) {
 			SyncOne(after, cell);
 		}
@@ -377,5 +353,139 @@ namespace Krypton::Building
 			History::EditHistory::GetSingleton()->Push(std::move(step));
 		}
 		return true;
+	}
+
+	// ---- save / revert ----
+
+	std::string PlacementStore::ValidateSetName(const SaveRequest& a_req) const
+	{
+		const auto& n = a_req.name;
+		if (n.empty()) {
+			return UI::TrN("Enter a name.");
+		}
+		if (n.size() > 48 || n.front() == '_' || n.front() == ' ' || n.back() == ' ' ||
+			!std::ranges::all_of(n, [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '-' || c == ' '; })) {
+			return UI::TrN("Use up to 48 Latin letters, digits, spaces, - and _ (not at the start).");
+		}
+		std::scoped_lock lk(mutex_);
+		const auto       it = std::ranges::find_if(sets_, [&](const auto& a_kv) { return FormUtils::ToLower(a_kv.first) == FormUtils::ToLower(n); });
+		if (!a_req.isNew) {
+			return it == sets_.end() ? UI::TrN("This file does not exist.") : "";
+		}
+		if (it != sets_.end()) {
+			return UI::TrN("A file with this name already exists. Pick it under Existing file.");
+		}
+		if (a_req.kind == SetKind::Esl) {
+			std::error_code ec;
+			for (const char* ext : { ".esl", ".esp", ".esm" }) {
+				if (std::filesystem::exists(std::filesystem::path{ "Data" } / (n + ext), ec)) {
+					return UI::TrN("A plugin with this name is already in Data.");
+				}
+			}
+		}
+		return {};
+	}
+
+	std::string PlacementStore::Save(const SaveRequest& a_req)
+	{
+		if (auto err = ValidateSetName(a_req); !err.empty()) {
+			return err;
+		}
+		std::map<std::string, SetData> sets;
+		std::vector<Placement>         items;
+		std::string                    target = a_req.name;
+		{
+			std::scoped_lock lk(mutex_);
+			sets = sets_;
+			items = items_;
+		}
+		if (a_req.isNew) {
+			sets[target] = SetData{ a_req.kind, 0x800, {} };
+		} else {
+			// The existing name with its stored case.
+			for (const auto& [name, set] : sets) {
+				if (FormUtils::ToLower(name) == FormUtils::ToLower(target)) {
+					target = name;
+				}
+			}
+		}
+
+		// New objects go to the target; each object then lands in its set's new list.
+		std::map<std::string, std::vector<Placement>> lists;
+		for (auto& p : items) {
+			if (p.set.empty() || !sets.contains(p.set)) {
+				p.set = target;
+				p.eslID = 0;
+			}
+			auto& set = sets[p.set];
+			if (set.kind == SetKind::Esl && p.eslID == 0) {
+				if (set.nextID > kEslLastID) {
+					return UI::TrN("The plugin is full: an ESL holds at most 2048 objects. Save the rest to another file.");
+				}
+				p.eslID = set.nextID++;
+			}
+			lists[p.set].push_back(p);
+		}
+
+		// Sets whose content changed.
+		std::vector<std::string> changed;
+		for (auto& [name, set] : sets) {
+			auto& now = lists[name];
+			bool  same = now.size() == set.items.size();
+			for (std::size_t i = 0; same && i < now.size(); ++i) {
+				same = now[i].id == set.items[i].id && now[i].SamePose(set.items[i]) && now[i].eslID == set.items[i].eslID;
+			}
+			set.items = std::move(now);
+			if (!same || name == target) {
+				changed.push_back(name);
+			}
+		}
+
+		// Plugins first: if one cannot be written nothing is saved.
+		for (const auto& name : changed) {
+			if (const auto& set = sets[name]; set.kind == SetKind::Esl) {
+				if (auto err = WriteEsl(name, set); !err.empty()) {
+					return err;
+				}
+			}
+		}
+		for (const auto& name : changed) {
+			if (!WriteSetFile(name, sets[name])) {
+				return UI::TrN("Could not write the file. See Krypton.log.");
+			}
+		}
+		{
+			std::scoped_lock lk(mutex_);
+			for (auto& [name, set] : sets) {
+				for (auto& p : set.items) {
+					ResolveLocked(p);
+				}
+			}
+			for (auto& p : items) {
+				ResolveLocked(p);
+			}
+			sets_ = std::move(sets);
+			items_ = std::move(items);
+		}
+		WriteState();
+		logger::info("[Placements] Saved {} file(s): {}.", changed.size(), [&] {
+			std::string s;
+			for (const auto& n : changed) {
+				s += (s.empty() ? "" : ", ") + n;
+			}
+			return s;
+		}());
+		return {};
+	}
+
+	void PlacementStore::Revert()
+	{
+		{
+			std::scoped_lock lk(mutex_);
+			items_ = SavedItemsLocked();
+		}
+		WriteState();
+		SyncLoaded();
+		logger::info("[Placements] Unsaved edits reverted.");
 	}
 }

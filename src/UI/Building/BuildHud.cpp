@@ -100,6 +100,9 @@ namespace Krypton::UI
 			changed |= ImGui::Checkbox(Tr("Grid (V)"), &p.snap);
 			ImGui::SameLine();
 			changed |= ImGui::Checkbox(Tr("Follow slope (N)"), &p.alignToSurface);
+			changed |= ImGui::Checkbox(Tr("Line up with objects (B)"), &p.snapToObjects);
+			Widgets::Tooltip(Tr("While the object follows the mouse, its sides line up with a nearby object's when they come close, and its turn "
+			                    "is squared to it."));
 			if (changed) {
 				bm->EditParams([&](Building::BuildMode::Params& a_p) {
 					a_p.offset = p.offset;
@@ -111,6 +114,7 @@ namespace Krypton::UI
 					a_p.scale = p.scale;
 					a_p.snap = p.snap;
 					a_p.alignToSurface = p.alignToSurface;
+					a_p.snapToObjects = p.snapToObjects;
 				});
 			}
 
@@ -120,8 +124,16 @@ namespace Krypton::UI
 			}
 			ImGui::EndDisabled();
 			ImGui::SameLine();
+			if (ImGui::Button(Tr("Drop (G)"))) {
+				bm->DropToFloor();
+			}
+			Widgets::Tooltip(Tr("Lower or raise the object until it rests on the highest thing under it, and pin it there."));
+			ImGui::SameLine();
 			if (ImGui::Button(Tr("Reset (R)"))) {
 				bm->ResetPose();
+			}
+			if (r.overlapRef != 0) {
+				ImGui::TextColored(Theme::kWarn, "%s", TrF("Runs into {}", BuildLabel(r.overlapBase)).c_str());
 			}
 			if (r.hasPose) {
 				ImGui::TextColored(Theme::kMuted, "%s", std::format("X {:.0f}  Y {:.0f}  Z {:.0f}", r.pos.x, r.pos.y, r.pos.z).c_str());
@@ -149,7 +161,7 @@ namespace Krypton::UI
 
 			// Line 1: what is in hand and where it goes.
 			if (base == 0) {
-				ImGui::TextColored(Theme::kWarn, "%s", Tr("Build mode: pick an object in the Build section (or press C over an object)."));
+				ImGui::TextColored(Theme::kWarn, "%s", Tr("Pick an object in the Build section (or press C over an object)."));
 			} else {
 				ImGui::TextColored(Theme::kAccent, "%s", BuildLabel(base).c_str());
 				ImGui::SameLine();
@@ -165,6 +177,14 @@ namespace Krypton::UI
 					ImGui::SameLine();
 					ImGui::TextColored(Theme::kGood, "%s%s%s", p.snap ? Tr("Grid") : "", p.snap && p.alignToSurface ? " + " : "",
 						p.alignToSurface ? Tr("Follow slope") : "");
+				}
+				if (r.snapRef != 0) {
+					ImGui::SameLine();
+					ImGui::TextColored(Theme::kGood, "%s", Tr("Lined up"));
+				}
+				if (r.overlapRef != 0) {
+					ImGui::SameLine();
+					ImGui::TextColored(Theme::kWarn, "%s", Tr("Overlaps another object"));
 				}
 				if (!r.hasModel && r.hasPose) {
 					ImGui::SameLine();
@@ -204,10 +224,12 @@ namespace Krypton::UI
 			ImGui::NewLine();
 			Key("V", Tr("grid"));
 			Key("N", Tr("follow slope"));
+			Key("B", p.snapToObjects ? Tr("line up: on") : Tr("line up: off"));
+			Key("G", Tr("drop"));
 			Key("R", Tr("reset"));
 			Key("C", Tr("take the same"));
 			Key("X", Tr("remove placed"));
-			Key("Esc", p.pinned ? Tr("release") : Tr("exit"));
+			Key("Esc", p.pinned ? Tr("release") : Tr("put away"));
 			ImGui::NewLine();
 			if (r.hoverRef != 0) {
 				ImGui::TextColored(Theme::kMuted, "%s", TrF("Under the cursor: {}{}", BuildLabel(r.hoverBase), r.hoverPlaced ? Tr(" (placed with Krypton)") : "").c_str());
