@@ -228,6 +228,7 @@ namespace Krypton::UI
 			Key("G", Tr("drop"));
 			Key("R", Tr("reset"));
 			Key("C", Tr("take the same"));
+			Key("Shift+C", Tr("to favorites"));
 			Key("X", Tr("remove placed"));
 			Key("Esc", p.pinned ? Tr("release") : Tr("put away"));
 			ImGui::NewLine();

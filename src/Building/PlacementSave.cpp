@@ -1,3 +1,4 @@
+#include "Building/BuildOutput.h"
 #include "Building/EslWriter.h"
 #include "Building/PlacementStore.h"
 #include "UI/Localization.h"
@@ -42,22 +43,24 @@ namespace Krypton::Building
 
 	void ApplyPendingPlugins()
 	{
+		// Runs before the mod layout is read: real paths come from the files themselves.
 		std::error_code ec;
 		for (const auto& entry : std::filesystem::directory_iterator(PlacementStore::Folder(), ec)) {
 			if (entry.path().extension() != L".json") {
 				continue;
 			}
-			const auto plugin = DataDir() / (entry.path().stem().wstring() + L".esl");
-			auto       pending = plugin;
-			pending += kPendingExt;
-			if (!std::filesystem::exists(pending, ec)) {
+			auto pendingVirtual = DataDir() / (entry.path().stem().wstring() + L".esl");
+			pendingVirtual += kPendingExt;
+			const auto pending = Output::RealPath(pendingVirtual);
+			if (pending.empty()) {
 				continue;
 			}
-			std::filesystem::rename(pending, plugin, ec);
-			if (ec) {
-				logger::error("[ESL] Could not put {} in place: {}", FormUtils::PathToUtf8(pending), ec.message());
-			} else {
+			auto plugin = pending;
+			plugin.replace_extension();  // X.esl.pending -> X.esl, next to it
+			if (::MoveFileExW(pending.c_str(), plugin.c_str(), MOVEFILE_REPLACE_EXISTING)) {
 				logger::info("[ESL] Updated {} with the version saved last session.", FormUtils::PathToUtf8(plugin));
+			} else {
+				logger::error("[ESL] Could not put {} in place (error {}).", FormUtils::PathToUtf8(pending), ::GetLastError());
 			}
 		}
 	}
@@ -71,7 +74,7 @@ namespace Krypton::Building
 		Esl::Job job;
 		job.fileName = a_name + ".esl";
 		job.dataDir = DataDir();
-		job.outPath = DataDir() / job.fileName;
+		job.outPath = Output::PathFor(job.fileName);
 		job.nextID = a_set.nextID;
 		const bool inUse = dh->LookupLoadedLightModByName(job.fileName) != nullptr;
 		if (inUse) {
@@ -89,7 +92,7 @@ namespace Krypton::Building
 			auto* base = RE::TESForm::LookupByID(p.baseID);
 			const auto baseKey = KeyOf(base);
 			if (!baseKey) {
-				return std::format("The base object of '{}' ({}) is missing.", p.label, p.baseSpec);
+				return UI::TrF("The base object of '{}' ({}) is missing.", p.label, p.baseSpec);
 			}
 			RE::TESObjectCELL*  cell = nullptr;
 			RE::TESWorldSpace*  world = nullptr;
@@ -109,12 +112,12 @@ namespace Krypton::Building
 			}
 			const auto cellKey = KeyOf(cell);
 			if (!cellKey) {
-				return std::format("The cell of '{}' is not part of any plugin; it cannot be saved to an ESL.", p.label);
+				return UI::TrF("The cell of '{}' is not part of any plugin; it cannot be saved to an ESL.", p.label);
 			}
 			if (world && !worldIndex.contains(world->GetFormID())) {
 				const auto worldKey = KeyOf(world);
 				if (!worldKey) {
-					return std::format("The worldspace of '{}' is not part of any plugin.", p.label);
+					return UI::TrF("The worldspace of '{}' is not part of any plugin.", p.label);
 				}
 				worldIndex[world->GetFormID()] = job.worlds.size();
 				job.worlds.push_back({ *worldKey, Winner(world), NameOf(world) });

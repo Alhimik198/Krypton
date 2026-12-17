@@ -132,7 +132,10 @@ namespace Krypton::Building
 		std::vector<RE::FormID> Recent() const;  // any thread
 		void                    PushRecent(RE::FormID a_base);
 
-		static std::filesystem::path Folder();  // Data\SKSE\Plugins\Krypton\Placements
+		static std::filesystem::path Folder();  // Data\SKSE\Plugins\Krypton\Placements (as the game sees it)
+
+		// Where new build files go (Building/BuildOutput.h); remembered in _state.json.
+		void SetOutputPlace(int a_place);
 
 	private:
 		PlacementStore() = default;
@@ -166,6 +169,10 @@ namespace Krypton::Building
 		void                   DestroyRef(RE::FormID a_refID, bool a_pluginToo);
 		void                   AfterEdit() const;  // writes the working list
 
+		// Undo steps recorded before a Revert do nothing afterwards (the edits they undo are gone).
+		std::function<std::string()> Guard(std::function<std::string()> a_fn) const;
+
+		std::atomic<std::uint32_t>                  revertCount_{ 0 };
 		mutable std::mutex                          mutex_;
 		std::vector<Placement>                      items_;   // working list
 		std::map<std::string, SetData>              sets_;    // saved sets by name

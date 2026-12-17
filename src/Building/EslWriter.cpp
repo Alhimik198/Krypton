@@ -1,4 +1,5 @@
 #include "Building/EslWriter.h"
+#include "UI/Localization.h"
 #include "Utils/FormUtils.h"
 
 #include <zlib.h>
@@ -73,7 +74,7 @@ namespace Krypton::Building::Esl
 			{
 				name_ = std::move(a_name);
 				if (_wfopen_s(&f_, a_path.c_str(), L"rb") != 0 || !f_) {
-					a_err = std::format("Could not open {}.", name_);
+					a_err = UI::TrF("Could not open {}.", name_);
 					return false;
 				}
 				std::setvbuf(f_, nullptr, _IOFBF, 1 << 16);
@@ -81,13 +82,13 @@ namespace Krypton::Building::Esl
 				size_ = static_cast<std::uint64_t>(_ftelli64(f_));
 				Header h;
 				if (!ReadHeader(0, h) || h.type != Tag("TES4")) {
-					a_err = std::format("{} is not a plugin file.", name_);
+					a_err = UI::TrF("{} is not a plugin file.", name_);
 					return false;
 				}
 				localized_ = (h.flagsOrLabel & kLocalized) != 0;
 				Bytes data(h.size);
 				if (!ReadAt(24, data.data(), data.size())) {
-					a_err = std::format("Could not read {}.", name_);
+					a_err = UI::TrF("Could not read {}.", name_);
 					return false;
 				}
 				ForEachField(data, [&](std::uint32_t a_type, const std::uint8_t* a_p, std::size_t a_n) {
@@ -352,7 +353,7 @@ namespace Krypton::Building::Esl
 				uLongf raw = Get<std::uint32_t>(data.data());
 				Bytes  out(raw);
 				if (uncompress(out.data(), &raw, data.data() + 4, static_cast<uLong>(data.size() - 4)) != Z_OK) {
-					a_err = std::format("A compressed record in {} could not be read.", a_src.Name());
+					a_err = UI::TrF("A compressed record in {} could not be read.", a_src.Name());
 					return std::nullopt;
 				}
 				out.resize(raw);
@@ -442,7 +443,7 @@ namespace Krypton::Building::Esl
 			const auto id = src->ToFileID(w.world);
 			auto       rec = id ? src->FindWorld(*id) : std::nullopt;
 			if (!rec) {
-				return std::format("The worldspace {:X}~{} was not found in {}.", w.world.local, w.world.file, w.source);
+				return UI::TrF("The worldspace {:X}~{} was not found in {}.", w.world.local, w.world.file, w.source);
 			}
 			worldRecs[i] = { src, std::move(*rec) };
 		}
@@ -456,7 +457,7 @@ namespace Krypton::Building::Esl
 			const auto world = c.interior ? std::optional<std::uint32_t>{ 0 } : src->ToFileID(c.world);
 			auto       rec = (id && world) ? src->FindCell(*id, c.interior, *world) : std::nullopt;
 			if (!rec) {
-				return std::format("The cell {:X}~{} was not found in {}.", c.cell.local, c.cell.file, c.source);
+				return UI::TrF("The cell {:X}~{} was not found in {}.", c.cell.local, c.cell.file, c.source);
 			}
 			cellRecs[i] = { src, std::move(*rec) };
 		}
@@ -496,7 +497,7 @@ namespace Krypton::Building::Esl
 			masters = std::move(names);
 		}
 		if (masters.size() > 254) {
-			return "Too many master plugins.";
+			return UI::TrN("Too many master plugins.");
 		}
 		const auto selfIndex = static_cast<std::uint32_t>(masters.size());
 		const MapFn map = [&](const std::string& a_file, std::uint32_t a_local) {
@@ -634,13 +635,13 @@ namespace Krypton::Building::Esl
 				std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
 				out.write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
 				if (!out) {
-					return "Could not write the plugin file.";
+					return UI::TrN("Could not write the plugin file.");
 				}
 			}
 			std::filesystem::rename(tmp, a_job.outPath);
 		} catch (const std::exception& e) {
 			logger::error("[ESL] Could not write {}: {}", FormUtils::PathToUtf8(a_job.outPath), e.what());
-			return "Could not write the plugin file. See Krypton.log.";
+			return UI::TrN("Could not write the plugin file. See Krypton.log.");
 		}
 		logger::info("[ESL] Wrote {}: {} reference(s) in {} cell(s), {} master(s), {} bytes.", FormUtils::PathToUtf8(a_job.outPath),
 			[&] {

@@ -1,5 +1,6 @@
 ﻿#include "Building/BuildMode.h"
 #include "Building/BuildCatalog.h"
+#include "Building/Favorites.h"
 #include "Building/PlacementStore.h"
 #include "Building/SurfaceRay.h"
 #include "Core/MainTask.h"
@@ -311,6 +312,20 @@ namespace Krypton::Building
 		PlacementStore::GetSingleton()->PushRecent(form->GetFormID());
 	}
 
+	void BuildMode::FavoriteHovered()
+	{
+		const Result r = GetResult();
+		auto*        form = r.hoverBase ? RE::TESForm::LookupByID<RE::TESBoundObject>(r.hoverBase) : nullptr;
+		if (!form || form->IsDynamicForm()) {
+			Message(UI::TrN("Point at an object to add it to favorites."));
+			return;
+		}
+		auto*      fav = Favorites::GetSingleton();
+		const auto group = fav->CurrentGroup();
+		fav->Add(form->GetFormID(), group);
+		Message(std::format("{}|{}|{}", UI::TrN("Added {} to {}."), BuildCatalog::Label(form), group));
+	}
+
 	void BuildMode::RemoveHovered()
 	{
 		const Result r = GetResult();
@@ -338,7 +353,15 @@ namespace Krypton::Building
 				msg.swap(message_);
 			}
 			if (!msg.empty()) {
-				UI::Widgets::Notify(UI::Tr(msg.c_str()));
+				// "format|arg|arg" for messages with names in them.
+				if (const auto bar = msg.find('|'); bar != std::string::npos) {
+					const auto fmt = msg.substr(0, bar);
+					const auto rest = msg.substr(bar + 1);
+					const auto bar2 = rest.find('|');
+					UI::Widgets::Notify(UI::TrF(fmt.c_str(), rest.substr(0, bar2), bar2 == std::string::npos ? std::string{} : rest.substr(bar2 + 1)));
+				} else {
+					UI::Widgets::Notify(UI::Tr(msg.c_str()));
+				}
 			}
 		}
 
@@ -380,7 +403,11 @@ namespace Krypton::Building
 				RequestPlace();
 			}
 			if (ImGui::IsKeyPressed(ImGuiKey_C, false)) {
-				queue([this]() { CopyHovered(); });
+				if (io.KeyShift) {
+					queue([this]() { FavoriteHovered(); });
+				} else {
+					queue([this]() { CopyHovered(); });
+				}
 			}
 			if (ImGui::IsKeyPressed(ImGuiKey_X, false) || ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
 				queue([this]() { RemoveHovered(); });

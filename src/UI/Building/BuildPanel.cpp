@@ -1,8 +1,11 @@
 #include "Building/BuildCatalog.h"
 #include "Building/BuildMode.h"
+#include "Building/BuildOutput.h"
+#include "Building/Favorites.h"
 #include "Building/PlacementStore.h"
 #include "Core/MainTask.h"
 #include "UI/BuildUI.h"
+#include "BuildTiles.h"
 #include "UI/DiagnosticsUI.h"
 #include "UI/Localization.h"
 #include "UI/ModelPreview.h"
@@ -19,10 +22,13 @@ namespace Krypton::UI
 	namespace
 	{
 		namespace B = Krypton::Building;
+		using BuildTiles::DrawTile;
+		using BuildTiles::EntryLabel;
+		using BuildTiles::EntryTooltip;
 
 		// Undo labels written by PlacementStore ("<prefix>: <name>"); listed so they get translated.
 		[[maybe_unused]] constexpr const char* kStatusPrefixes[] = { TrN("Placed object"), TrN("Removed placed object"),
-			TrN("Moved placed object") };
+			TrN("Moved placed object"), TrN("Build edits were reverted since; nothing to do.") };
 
 		struct CatalogView
 		{
@@ -33,66 +39,6 @@ namespace Krypton::UI
 			std::vector<std::size_t> rows;
 			bool                     tiles{ true };
 		};
-
-		std::string EntryLabel(const B::CatalogEntry& a_e)
-		{
-			return a_e.editorID.empty() ? (a_e.name.empty() ? std::format("{:08X}", a_e.formID) : a_e.name) : a_e.editorID;
-		}
-
-		void EntryTooltip(const B::CatalogEntry& a_e, bool a_picture)
-		{
-			ImGui::BeginTooltip();
-			if (a_picture) {
-				if (const auto tex = ModelPreview::Thumbnail(a_e.formID); tex) {
-					ImGui::Image(tex, ImVec2(160.0f, 160.0f));
-				}
-			}
-			ImGui::TextColored(Theme::kAccent, "%s", EntryLabel(a_e).c_str());
-			if (!a_e.name.empty()) {
-				ImGui::TextUnformatted(a_e.name.c_str());
-			}
-			ImGui::TextColored(Theme::kMuted, "%s", std::format("{}  {:08X}  {}", Tr(B::BuildCatalog::TypeLabel(a_e.type)), a_e.formID, a_e.plugin).c_str());
-			ImGui::TextColored(Theme::kMuted, "%s", a_e.model.c_str());
-			ImGui::EndTooltip();
-		}
-
-		// One catalog tile: the model's picture with the object's name under it.
-		void DrawTile(const B::CatalogEntry& a_e, float a_side, bool a_current)
-		{
-			const float  lineH = ImGui::GetTextLineHeight();
-			const ImVec2 size{ a_side, a_side + lineH + 6.0f };
-			const ImVec2 p0 = ImGui::GetCursorScreenPos();
-			const ImVec2 p1{ p0.x + size.x, p0.y + size.y };
-			ImGui::PushID(static_cast<int>(a_e.formID));
-			if (ImGui::InvisibleButton("##tile", size)) {
-				B::BuildMode::GetSingleton()->SelectBase(a_e.formID);
-			}
-			const bool hovered = ImGui::IsItemHovered();
-			auto*      dl = ImGui::GetWindowDrawList();
-			dl->AddRectFilled(p0, p1, ImGui::GetColorU32(hovered ? Theme::kFrameHover : Theme::kFrameBg), 4.0f);
-			const ImVec2 i0{ p0.x + 3.0f, p0.y + 3.0f };
-			const ImVec2 i1{ p1.x - 3.0f, p0.y + a_side - 3.0f };
-			if (const auto tex = ModelPreview::Thumbnail(a_e.formID); tex) {
-				dl->AddImage(tex, i0, i1);
-			} else {
-				const auto  info = ModelPreview::GetInfo(a_e.formID);
-				const char* text = info.failed ? Tr("No preview") : "...";
-				const auto  ts = ImGui::CalcTextSize(text);
-				dl->AddText(ImVec2((i0.x + i1.x - ts.x) * 0.5f, (i0.y + i1.y - ts.y) * 0.5f), ImGui::GetColorU32(Theme::kMuted), text);
-			}
-			const auto label = EntryLabel(a_e);
-			dl->PushClipRect(ImVec2(p0.x + 4.0f, p0.y), ImVec2(p1.x - 4.0f, p1.y), true);
-			dl->AddText(ImVec2(p0.x + 4.0f, p0.y + a_side), ImGui::GetColorU32(a_current ? Theme::kAccent : ImVec4(0.85f, 0.86f, 0.88f, 1.0f)),
-				label.c_str());
-			dl->PopClipRect();
-			if (a_current) {
-				dl->AddRect(p0, p1, ImGui::GetColorU32(Theme::kAccent), 4.0f, 0, 2.0f);
-			}
-			if (hovered) {
-				EntryTooltip(a_e, false);
-			}
-			ImGui::PopID();
-		}
 
 		void DrawTiles(const CatalogView& a_v, RE::FormID a_current)
 		{
@@ -106,6 +52,7 @@ namespace Krypton::UI
 			const int   cols = std::max(1, static_cast<int>((ImGui::GetContentRegionAvail().x + gap) / (side + gap)));
 			const int   count = static_cast<int>(a_v.rows.size());
 			const int   lines = (count + cols - 1) / cols;
+			const auto  favorites = BuildTiles::FavoriteSet();
 			ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
 			ImGuiListClipper clip;
 			clip.Begin(lines, side + ImGui::GetTextLineHeight() + 6.0f + gap);
@@ -120,7 +67,7 @@ namespace Krypton::UI
 							ImGui::SameLine();
 						}
 						const auto& e = all[a_v.rows[i]];
-						DrawTile(e, side, e.formID == a_current);
+						DrawTile(e, side, e.formID == a_current, favorites.contains(e.formID));
 					}
 				}
 			}
@@ -160,6 +107,14 @@ namespace Krypton::UI
 				ImGui::PushTextWrapPos(0.0f);
 				ImGui::TextColored(Theme::kMuted, "%s", e->model.c_str());
 				ImGui::PopTextWrapPos();
+			}
+			const auto group = B::Favorites::GetSingleton()->GroupOf(base);
+			if (ImGui::SmallButton(group ? TrF("In favorites: {}##bpFav", *group).c_str() : Tr("Add to favorites...##bpFav"))) {
+				ImGui::OpenPopup("##bpFavMenu");
+			}
+			if (ImGui::BeginPopup("##bpFavMenu")) {
+				BuildTiles::FavoriteMenu(base);
+				ImGui::EndPopup();
 			}
 			ImGui::EndGroup();
 		}
@@ -254,6 +209,10 @@ namespace Krypton::UI
 					}
 					if (ImGui::IsItemHovered()) {
 						EntryTooltip(e, true);
+					}
+					if (ImGui::BeginPopupContextItem("##rowMenu")) {
+						BuildTiles::FavoriteMenu(e.formID);
+						ImGui::EndPopup();
 					}
 					ImGui::PopID();
 					ImGui::TableNextColumn();
@@ -371,6 +330,38 @@ namespace Krypton::UI
 			}
 			Widgets::Tooltip(Tr("Before uninstalling Krypton: turn this on, then save the game. The save then holds none of the placed objects. "
 			                    "They come back after a restart or when you place something."));
+
+			// Where new files go.
+			namespace O = B::Output;
+			ImGui::Separator();
+			ImGui::TextUnformatted(Tr("New build files (sets, ESL plugins, favorites) are written to:"));
+			if (O::HasMO2()) {
+				const auto place = O::GetPlace();
+				const auto modDir = O::KryptonModDir();
+				if (ImGui::RadioButton(Tr("MO2 Overwrite folder"), place == O::Place::Overwrite)) {
+					Core::QueueMainTask([]() { B::PlacementStore::GetSingleton()->SetOutputPlace(static_cast<int>(O::Place::Overwrite)); });
+				}
+				Widgets::Tooltip(FormUtils::PathToUtf8(O::RootFor(O::Place::Overwrite)).c_str());
+				ImGui::BeginDisabled(modDir.empty());
+				if (ImGui::RadioButton(Tr("Krypton's mod folder"), place == O::Place::KryptonMod)) {
+					Core::QueueMainTask([]() { B::PlacementStore::GetSingleton()->SetOutputPlace(static_cast<int>(O::Place::KryptonMod)); });
+				}
+				ImGui::EndDisabled();
+				Widgets::Tooltip(modDir.empty() ? Tr("Krypton's mod folder was not found.") : FormUtils::PathToUtf8(modDir).c_str());
+				ImGui::PushTextWrapPos(0.0f);
+				ImGui::TextColored(Theme::kMuted, "%s",
+					Tr("A file that already exists is always updated where it is. Files written into a mod folder show up in MO2 after a refresh."));
+				ImGui::PopTextWrapPos();
+			} else {
+				ImGui::TextColored(Theme::kMuted, "%s", Tr("Data (no Mod Organizer found)"));
+			}
+
+			ImGui::Separator();
+			if (ImGui::Button(Tr("Delete saved thumbnails"))) {
+				const auto n = ModelPreview::ClearSavedThumbnails();
+				Widgets::Notify(TrF("Deleted {} saved thumbnails; they are drawn again.", n));
+			}
+			Widgets::Tooltip(Tr("Catalog pictures are kept between game starts. Delete them after changing models or textures."));
 		}
 
 		void Draw(const PanelContext& a_ctx)
@@ -389,6 +380,7 @@ namespace Krypton::UI
 			ImGui::Separator();
 			DrawRecent();
 			DrawPreview();
+			BuildTiles::DrawFavorites(a_ctx);
 			DrawCatalog();
 			DrawPlaced(a_ctx);
 			PluginHighlight::DrawSection();

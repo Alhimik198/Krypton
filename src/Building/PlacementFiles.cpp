@@ -1,3 +1,4 @@
+#include "Building/BuildOutput.h"
 #include "Building/PlacementStore.h"
 #include "Runtime/EffectCommon.h"
 #include "Utils/FormUtils.h"
@@ -123,6 +124,21 @@ namespace Krypton::Building
 		return Runtime::GetKryptonDataDir() / "Placements";
 	}
 
+	namespace
+	{
+		// Where a file of the Placements folder is written (see BuildOutput.h).
+		std::filesystem::path WritePath(const std::string& a_file)
+		{
+			return Output::PathFor(std::filesystem::path{ "SKSE" } / "Plugins" / "Krypton" / "Placements" / a_file);
+		}
+	}
+
+	void PlacementStore::SetOutputPlace(int a_place)
+	{
+		Output::SetPlace(static_cast<Output::Place>(a_place));
+		WriteState();
+	}
+
 	bool PlacementStore::ReadSetFile(const std::filesystem::path& a_path, SetData& a_out) const
 	{
 		const auto j = ReadJson(a_path);
@@ -157,7 +173,7 @@ namespace Krypton::Building
 		for (const auto& p : a_set.items) {
 			objs.push_back(WriteObject(p, false));
 		}
-		return WriteJson(Folder() / (a_name + ".json"), j);
+		return WriteJson(WritePath(a_name + ".json"), j);
 	}
 
 	void PlacementStore::WriteState() const
@@ -181,7 +197,8 @@ namespace Krypton::Building
 				}
 			}
 		}
-		WriteJson(Folder() / kStateFile, j);
+		j["writeTo"] = Output::GetPlace() == Output::Place::KryptonMod ? "mod" : "overwrite";
+		WriteJson(WritePath(kStateFile), j);
 	}
 
 	bool PlacementStore::ReadState(std::vector<Placement>& a_items, std::vector<std::string>& a_recent, bool& a_unsaved) const
@@ -201,6 +218,7 @@ namespace Krypton::Building
 			}
 		}
 		a_unsaved = j->value("unsaved", false);
+		Output::SetPlace(j->value("writeTo", std::string{}) == "mod" ? Output::Place::KryptonMod : Output::Place::Overwrite);
 		if (a_unsaved) {
 			for (const auto& o : j->value("objects", nlohmann::json::array())) {
 				if (auto p = ReadObject(o); p) {
@@ -214,7 +232,7 @@ namespace Krypton::Building
 	void PlacementStore::MigrateLegacyFile() const
 	{
 		const auto oldPath = Runtime::GetKryptonDataDir() / "Placements.json";
-		const auto newPath = Folder() / "Placements.json";
+		const auto newPath = Folder() / "Placements.json";  // as the game sees it
 		std::error_code ec;
 		if (!std::filesystem::exists(oldPath, ec) || std::filesystem::exists(newPath, ec)) {
 			return;
@@ -231,7 +249,7 @@ namespace Krypton::Building
 		state["version"] = 2;
 		state["recent"] = j->value("recent", nlohmann::json::array());
 		state["unsaved"] = false;
-		if (WriteJson(newPath, set) && WriteJson(Folder() / kStateFile, state)) {
+		if (WriteJson(WritePath("Placements.json"), set) && WriteJson(WritePath(kStateFile), state)) {
 			auto done = oldPath;
 			done += ".migrated";
 			std::filesystem::rename(oldPath, done, ec);

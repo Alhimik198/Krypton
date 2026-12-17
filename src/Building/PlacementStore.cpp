@@ -267,14 +267,14 @@ namespace Krypton::Building
 		if (a_recordUndo) {
 			History::EditStep step;
 			step.label = std::format("Placed object: {}", a_p.label);
-			step.undo = [id = a_p.id, label = a_p.label]() {
+			step.undo = Guard([id = a_p.id, label = a_p.label]() {
 				GetSingleton()->Remove(id, false);
 				return std::format("Removed placed object: {}", label);
-			};
-			step.redo = [p = a_p]() {
+			});
+			step.redo = Guard([p = a_p]() {
 				GetSingleton()->Add(p, false);
 				return std::format("Placed object: {}", p.label);
-			};
+			});
 			History::EditHistory::GetSingleton()->Push(std::move(step));
 		}
 		logger::info("[Placements] Placed {} '{}' at ({:.0f}, {:.0f}, {:.0f}).", a_p.id, a_p.label, a_p.pos.x, a_p.pos.y, a_p.pos.z);
@@ -304,14 +304,14 @@ namespace Krypton::Building
 		if (a_recordUndo) {
 			History::EditStep step;
 			step.label = std::format("Removed placed object: {}", removed->label);
-			step.undo = [p = *removed]() {
+			step.undo = Guard([p = *removed]() {
 				GetSingleton()->Add(p, false);
 				return std::format("Placed object: {}", p.label);
-			};
-			step.redo = [id = removed->id, label = removed->label]() {
+			});
+			step.redo = Guard([id = removed->id, label = removed->label]() {
 				GetSingleton()->Remove(id, false);
 				return std::format("Removed placed object: {}", label);
-			};
+			});
 			History::EditHistory::GetSingleton()->Push(std::move(step));
 		}
 		return true;
@@ -342,14 +342,14 @@ namespace Krypton::Building
 		if (a_recordUndo) {
 			History::EditStep step;
 			step.label = std::format("Moved placed object: {}", after.label);
-			step.undo = [b = *before]() {
+			step.undo = Guard([b = *before]() {
 				GetSingleton()->SetTransform(b.id, b.pos, b.rotDeg, b.scale, false);
 				return std::format("Moved placed object: {}", b.label);
-			};
-			step.redo = [a = after]() {
+			});
+			step.redo = Guard([a = after]() {
 				GetSingleton()->SetTransform(a.id, a.pos, a.rotDeg, a.scale, false);
 				return std::format("Moved placed object: {}", a.label);
-			};
+			});
 			History::EditHistory::GetSingleton()->Push(std::move(step));
 		}
 		return true;
@@ -478,8 +478,19 @@ namespace Krypton::Building
 		return {};
 	}
 
+	std::function<std::string()> PlacementStore::Guard(std::function<std::string()> a_fn) const
+	{
+		return [fn = std::move(a_fn), at = revertCount_.load()]() -> std::string {
+			if (GetSingleton()->revertCount_.load() != at) {
+				return "Build edits were reverted since; nothing to do.";
+			}
+			return fn();
+		};
+	}
+
 	void PlacementStore::Revert()
 	{
+		++revertCount_;
 		{
 			std::scoped_lock lk(mutex_);
 			items_ = SavedItemsLocked();

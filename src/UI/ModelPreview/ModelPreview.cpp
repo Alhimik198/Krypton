@@ -19,6 +19,7 @@ namespace Krypton::UI::ModelPreview
 		constexpr std::uint32_t kViewerSize = 448;
 		constexpr int           kLoadsInFlight = 2;
 		constexpr int           kThumbsPerFrame = 3;
+		constexpr int           kDiskLoadsPerFrame = 8;
 		constexpr int           kTextureRetries = 40;  // frames a thumbnail waits for streamed textures
 		constexpr std::size_t   kMaxEntries = 700;
 
@@ -46,6 +47,25 @@ namespace Krypton::UI::ModelPreview
 				}
 				return true;
 			}
+
+			// A picture read from the thumbnail cache.
+			bool Fill(ID3D11Device* a_device, const CachedThumb& a_t)
+			{
+				*this = {};
+				D3D11_TEXTURE2D_DESC td{};
+				td.Width = td.Height = a_t.side;
+				td.MipLevels = td.ArraySize = 1;
+				td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+				td.SampleDesc.Count = 1;
+				td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+				const D3D11_SUBRESOURCE_DATA init{ a_t.pixels.data(), a_t.side * 4u, 0 };
+				if (FAILED(a_device->CreateTexture2D(&td, &init, &tex)) || FAILED(a_device->CreateRenderTargetView(tex.Get(), nullptr, &rtv)) ||
+					FAILED(a_device->CreateShaderResourceView(tex.Get(), nullptr, &srv))) {
+					*this = {};
+					return false;
+				}
+				return true;
+			}
 		};
 
 		enum class State
@@ -65,6 +85,8 @@ namespace Krypton::UI::ModelPreview
 			bool                  thumbDrawn{ false };
 			bool                  thumbFinal{ false };
 			bool                  wantThumb{ false };
+			bool                  diskChecked{ false };  // looked for a saved picture
+			bool                  wantDisk{ false };
 			int                   retries{ 0 };
 			std::uint64_t         lastUsed{ 0 };
 		};
@@ -82,6 +104,8 @@ namespace Krypton::UI::ModelPreview
 			Renderer::View   view;
 			bool             autoTurn{ true };
 			Target           viewer;
+
+			ComPtr<ID3D11Texture2D> staging;  // reads finished thumbnails back for the disk cache
 
 			std::mutex         deliverLock;  // main thread -> render thread
 			std::vector<Mesh*> delivered;
@@ -153,6 +177,43 @@ namespace Krypton::UI::ModelPreview
 				return e.state != State::kLoading && a_kv.first != c.viewerBase && e.lastUsed + 300 < c.frame;
 			});
 		}
+
+		// Copies a finished thumbnail to the CPU and hands it to the disk cache.
+		void SaveToDisk(ID3D11Device* a_device, ID3D11DeviceContext* a_ctx, RE::FormID a_base, const Entry& a_e)
+		{
+			auto&      c = C();
+			const auto key = ThumbKey(a_base);
+			if (key.empty() || !a_e.thumb.tex) {
+				return;
+			}
+			if (!c.staging) {
+				D3D11_TEXTURE2D_DESC td{};
+				td.Width = td.Height = kThumbSize;
+				td.MipLevels = td.ArraySize = 1;
+				td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+				td.SampleDesc.Count = 1;
+				td.Usage = D3D11_USAGE_STAGING;
+				td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+				if (FAILED(a_device->CreateTexture2D(&td, nullptr, &c.staging))) {
+					return;
+				}
+			}
+			a_ctx->CopyResource(c.staging.Get(), a_e.thumb.tex.Get());
+			D3D11_MAPPED_SUBRESOURCE map{};
+			if (FAILED(a_ctx->Map(c.staging.Get(), 0, D3D11_MAP_READ, 0, &map))) {
+				return;
+			}
+			CachedThumb t;
+			t.side = kThumbSize;
+			t.size = a_e.info.size;
+			t.triangles = a_e.info.triangles;
+			t.pixels.resize(static_cast<std::size_t>(kThumbSize) * kThumbSize);
+			for (std::uint32_t y = 0; y < kThumbSize; ++y) {
+				std::memcpy(t.pixels.data() + y * kThumbSize, static_cast<const std::uint8_t*>(map.pData) + y * map.RowPitch, kThumbSize * 4u);
+			}
+			a_ctx->Unmap(c.staging.Get(), 0);
+			SaveThumb(key, std::move(t));
+		}
 	}
 
 	ImTextureID Thumbnail(RE::FormID a_base)
@@ -162,12 +223,22 @@ namespace Krypton::UI::ModelPreview
 		}
 		auto& e = Touch(a_base);
 		if (!e.thumbFinal && e.state != State::kFailed) {
-			e.wantThumb = true;
-			if (!e.mesh) {
-				RequestMesh(a_base, e);
+			if (!e.diskChecked) {
+				e.wantDisk = true;  // a saved picture first
+			} else {
+				e.wantThumb = true;
+				if (!e.mesh) {
+					RequestMesh(a_base, e);
+				}
 			}
 		}
 		return e.thumbDrawn ? reinterpret_cast<ImTextureID>(e.thumb.srv.Get()) : 0;
+	}
+
+	std::size_t ClearSavedThumbnails()
+	{
+		C().entries.clear();
+		return ClearThumbs();
 	}
 
 	Info GetInfo(RE::FormID a_base)
@@ -241,6 +312,27 @@ namespace Krypton::UI::ModelPreview
 			return;
 		}
 
+		int diskBudget = kDiskLoadsPerFrame;
+		for (auto& [id, e] : c.entries) {
+			if (diskBudget <= 0) {
+				break;
+			}
+			if (!e.wantDisk) {
+				continue;
+			}
+			e.wantDisk = false;
+			e.diskChecked = true;
+			--diskBudget;
+			if (const auto t = LoadThumb(ThumbKey(id), kThumbSize); t && e.thumb.Fill(a_device, *t)) {
+				e.thumbDrawn = e.thumbFinal = true;
+				if (!e.info.ready) {
+					e.info.ready = true;
+					e.info.size = t->size;
+					e.info.triangles = t->triangles;
+				}
+			}
+		}
+
 		int budget = kThumbsPerFrame;
 		for (auto& [id, e] : c.entries) {
 			if (budget <= 0) {
@@ -256,8 +348,11 @@ namespace Krypton::UI::ModelPreview
 			--budget;
 			const bool texturesReady = c.renderer.Draw(a_device, a_ctx, *e.mesh, e.thumb.rtv.Get(), kThumbSize, Renderer::View{});
 			e.thumbDrawn = true;
-			if (texturesReady || ++e.retries > kTextureRetries) {
+			if (texturesReady) {
 				e.thumbFinal = true;
+				SaveToDisk(a_device, a_ctx, id, e);
+			} else if (++e.retries > kTextureRetries) {
+				e.thumbFinal = true;  // textures never came: shown, but not saved
 			}
 		}
 

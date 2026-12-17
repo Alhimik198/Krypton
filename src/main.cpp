@@ -6,6 +6,7 @@
 
 #include "Assets/BsaIndex.h"
 #include "Building/BuildMode.h"
+#include "Building/Favorites.h"
 #include "Building/PlacementStore.h"
 #include "Assets/EffectLibrary.h"
 #include "Assets/MeshVariantResolver.h"
@@ -117,6 +118,7 @@ namespace
 				Krypton::Runtime::BookmarkManager::GetSingleton()->Initialize();
 				Krypton::Building::PlacementStore::GetSingleton()->Load();  // objects placed in build mode
 				Krypton::Building::PlacementStore::GetSingleton()->InstallCellEvents();
+				Krypton::Building::Favorites::GetSingleton()->Load();
 				Krypton::Frameworks::FrameworkRules::GetSingleton()->LoadAsync();  // SPID / KID / SkyPatcher... configs, worker thread
 				Krypton::UI::Settings::GetSingleton()->ApplyLanguage();
 				logger::info("[Lifecycle] Step 5/6: Activating the overlay (hook installed at plugin load)...");

@@ -23,6 +23,10 @@ namespace Krypton::UI::ModelPreview
 
 	Info GetInfo(RE::FormID a_base);
 
+	// Thumbnails are kept on disk between game starts; this deletes them (and the ones in memory, so
+	// they are drawn again). Returns how many files were removed.
+	std::size_t ClearSavedThumbnails();
+
 	// Overlay renderer, after ImGui::Render() and before the draw data is drawn: makes the
 	// pictures asked for this frame.
 	void RenderPending(ID3D11Device* a_device, ID3D11DeviceContext* a_ctx);

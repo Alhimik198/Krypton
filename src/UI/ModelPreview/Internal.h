@@ -85,4 +85,18 @@ namespace Krypton::UI::ModelPreview::Detail
 		std::unordered_map<std::uint32_t, Microsoft::WRL::ComPtr<ID3D11InputLayout>> layouts_;
 		std::unordered_map<std::uint32_t, std::pair<Microsoft::WRL::ComPtr<ID3D11Texture2D>, Microsoft::WRL::ComPtr<ID3D11DepthStencilView>>> depth_;
 	};
+
+	// ThumbCache.cpp: thumbnails saved between game starts (render thread reads, a worker writes).
+	struct CachedThumb
+	{
+		std::uint32_t              side{ 0 };
+		std::vector<std::uint32_t> pixels;  // RGBA, side x side
+		RE::NiPoint3               size{};
+		std::uint32_t              triangles{ 0 };
+	};
+
+	std::string                ThumbKey(RE::FormID a_base);  // "" when the object cannot be cached
+	std::optional<CachedThumb> LoadThumb(const std::string& a_key, std::uint32_t a_side);
+	void                       SaveThumb(const std::string& a_key, CachedThumb a_thumb);
+	std::size_t                ClearThumbs();
 }

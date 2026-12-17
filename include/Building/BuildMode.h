@@ -81,6 +81,7 @@ namespace Krypton::Building
 		void PlaceCurrent();
 		void CopyHovered();
 		void RemoveHovered();
+		void FavoriteHovered();
 		void Message(std::string a_text);  // shown as a toast on the next frame (English, translated there)
 
 		std::atomic<bool>       active_{ false };
