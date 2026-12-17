@@ -135,6 +135,10 @@ namespace Krypton::UI
 			if (r.overlapRef != 0) {
 				ImGui::TextColored(Theme::kWarn, "%s", TrF("Runs into {}", BuildLabel(r.overlapBase)).c_str());
 			}
+			if (r.onNavmesh) {
+				ImGui::TextColored(Theme::kWarn, "%s", Tr("Stands on the navmesh: NPCs will walk into it."));
+				Widgets::Tooltip(Tr("The navmesh is where NPCs walk. It does not change when objects are placed; only the Creation Kit rebuilds it."));
+			}
 			if (r.hasPose) {
 				ImGui::TextColored(Theme::kMuted, "%s", std::format("X {:.0f}  Y {:.0f}  Z {:.0f}", r.pos.x, r.pos.y, r.pos.z).c_str());
 			}
@@ -185,6 +189,10 @@ namespace Krypton::UI
 				if (r.overlapRef != 0) {
 					ImGui::SameLine();
 					ImGui::TextColored(Theme::kWarn, "%s", Tr("Overlaps another object"));
+				}
+				if (r.onNavmesh) {
+					ImGui::SameLine();
+					ImGui::TextColored(Theme::kWarn, "%s", Tr("On the navmesh"));
 				}
 				if (!r.hasModel && r.hasPose) {
 					ImGui::SameLine();

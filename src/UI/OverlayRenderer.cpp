@@ -457,6 +457,7 @@ namespace Krypton::UI
 
 			const auto snap = Preview::PreviewSession::GetSingleton()->GetSnapshot();
 			DrawTargetHighlight(snap, io.DisplaySize.x, io.DisplaySize.y);
+			WorldLayers::DrawOverlay(io.DisplaySize.x, io.DisplaySize.y);
 			PluginHighlight::DrawOverlay(io.DisplaySize.x, io.DisplaySize.y);
 
 			InspectorUI::Render();

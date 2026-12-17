@@ -19,6 +19,7 @@ namespace Krypton::Building
 			RE::FormType::Flora,
 			RE::FormType::Activator,
 			RE::FormType::Misc,
+			RE::FormType::Sound,  // sound markers: no model, heard around the spot
 		};
 	}
 
@@ -47,6 +48,7 @@ namespace Krypton::Building
 		case RE::FormType::Flora: return UI::TrN("Flora");
 		case RE::FormType::Activator: return UI::TrN("Activator");
 		case RE::FormType::Misc: return UI::TrN("Clutter");
+		case RE::FormType::Sound: return UI::TrN("Sound");
 		default: return UI::TrN("Other");
 		}
 	}
@@ -102,7 +104,7 @@ namespace Krypton::Building
 				e.formID = form->GetFormID();
 				e.type = type;
 				e.model = FormUtils::GetModelPath(form);
-				if (e.model.empty() && type != RE::FormType::Light) {
+				if (e.model.empty() && type != RE::FormType::Light && type != RE::FormType::Sound) {
 					continue;  // nothing to see in the world
 				}
 				e.editorID = FormUtils::GetEditorID(form);

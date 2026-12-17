@@ -5,6 +5,8 @@
 
 namespace Krypton::UI
 {
+	struct PanelContext;
+
 	void RegisterBuildPanels();
 
 	namespace BuildHud
@@ -24,6 +26,13 @@ namespace Krypton::UI
 	namespace PluginHighlight
 	{
 		void DrawSection();  // settings in the Build section
+		void DrawOverlay(float a_viewW, float a_viewH);
+	}
+
+	// Navmesh and sound layers over the world (World/WorldLayers.h). Render thread.
+	namespace WorldLayers
+	{
+		void DrawSection(const PanelContext& a_ctx);
 		void DrawOverlay(float a_viewW, float a_viewH);
 	}
 

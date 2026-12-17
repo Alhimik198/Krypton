@@ -384,6 +384,7 @@ namespace Krypton::UI
 			DrawCatalog();
 			DrawPlaced(a_ctx);
 			PluginHighlight::DrawSection();
+			WorldLayers::DrawSection(a_ctx);
 			DrawOptions();
 		}
 	}

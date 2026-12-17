@@ -6,6 +6,7 @@
 #include "Core/MainTask.h"
 #include "Runtime/ReferenceScanner.h"
 #include "UI/BuildUI.h"
+#include "World/WorldLayers.h"
 #include "UI/Localization.h"
 #include "UI/Widgets.h"
 #include "Utils/FormUtils.h"
@@ -258,6 +259,12 @@ namespace Krypton::Building
 					break;
 				}
 			}
+			if (navCheckedBase_ != base->GetFormID() || navCheckedAt_.GetDistance(r.pos) > 8.0f) {
+				navCheckedBase_ = base->GetFormID();
+				navCheckedAt_ = r.pos;
+				navUnder_ = World::NavmeshUnder(mine);
+			}
+			r.onNavmesh = navUnder_;
 			r.hasModel = ghost_.SetBase(base);
 			ghost_.SetPose(r.pos, ToRad(r.rotDeg), p.scale, r.onSurface && r.overlapRef == 0);
 		} else {

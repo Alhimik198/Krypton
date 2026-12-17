@@ -54,6 +54,7 @@ namespace Krypton::Building
 			RE::NiPoint3 snapDelta{};       // how far snapping moved it
 			RE::FormID   overlapRef{ 0 };   // an object its box runs into
 			RE::FormID   overlapBase{ 0 };
+			bool         onNavmesh{ false };  // NPCs walk where it stands
 		};
 
 		Params GetParams() const;
@@ -97,5 +98,10 @@ namespace Krypton::Building
 
 		GhostModel ghost_;      // main thread
 		Neighbors  neighbors_;  // main thread
+
+		// Navmesh check, redone when the object moves (main thread).
+		RE::NiPoint3 navCheckedAt_{};
+		RE::FormID   navCheckedBase_{ 0 };
+		bool         navUnder_{ false };
 	};
 }
