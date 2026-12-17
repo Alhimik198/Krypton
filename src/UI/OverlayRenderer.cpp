@@ -15,6 +15,7 @@
 #include "UI/TransformGizmo.h"
 #include "Building/BuildMode.h"
 #include "UI/BuildUI.h"
+#include "UI/ModelPreview.h"
 #include "Utils/FormUtils.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -505,6 +506,7 @@ namespace Krypton::UI
 
 			Widgets::DrawToasts();
 			ImGui::Render();
+			ModelPreview::RenderPending(device_, context_);  // pictures used by this frame's draw data
 
 			if (io.WantSaveIniSettings) {
 				io.WantSaveIniSettings = false;

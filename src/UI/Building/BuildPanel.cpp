@@ -5,6 +5,7 @@
 #include "UI/BuildUI.h"
 #include "UI/DiagnosticsUI.h"
 #include "UI/Localization.h"
+#include "UI/ModelPreview.h"
 #include "UI/PanelRegistry.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
@@ -30,7 +31,138 @@ namespace Krypton::UI
 			std::string              lastQuery{ "\x01" };
 			int                      lastType{ -2 };
 			std::vector<std::size_t> rows;
+			bool                     tiles{ true };
 		};
+
+		std::string EntryLabel(const B::CatalogEntry& a_e)
+		{
+			return a_e.editorID.empty() ? (a_e.name.empty() ? std::format("{:08X}", a_e.formID) : a_e.name) : a_e.editorID;
+		}
+
+		void EntryTooltip(const B::CatalogEntry& a_e, bool a_picture)
+		{
+			ImGui::BeginTooltip();
+			if (a_picture) {
+				if (const auto tex = ModelPreview::Thumbnail(a_e.formID); tex) {
+					ImGui::Image(tex, ImVec2(160.0f, 160.0f));
+				}
+			}
+			ImGui::TextColored(Theme::kAccent, "%s", EntryLabel(a_e).c_str());
+			if (!a_e.name.empty()) {
+				ImGui::TextUnformatted(a_e.name.c_str());
+			}
+			ImGui::TextColored(Theme::kMuted, "%s", std::format("{}  {:08X}  {}", Tr(B::BuildCatalog::TypeLabel(a_e.type)), a_e.formID, a_e.plugin).c_str());
+			ImGui::TextColored(Theme::kMuted, "%s", a_e.model.c_str());
+			ImGui::EndTooltip();
+		}
+
+		// One catalog tile: the model's picture with the object's name under it.
+		void DrawTile(const B::CatalogEntry& a_e, float a_side, bool a_current)
+		{
+			const float  lineH = ImGui::GetTextLineHeight();
+			const ImVec2 size{ a_side, a_side + lineH + 6.0f };
+			const ImVec2 p0 = ImGui::GetCursorScreenPos();
+			const ImVec2 p1{ p0.x + size.x, p0.y + size.y };
+			ImGui::PushID(static_cast<int>(a_e.formID));
+			if (ImGui::InvisibleButton("##tile", size)) {
+				B::BuildMode::GetSingleton()->SelectBase(a_e.formID);
+			}
+			const bool hovered = ImGui::IsItemHovered();
+			auto*      dl = ImGui::GetWindowDrawList();
+			dl->AddRectFilled(p0, p1, ImGui::GetColorU32(hovered ? Theme::kFrameHover : Theme::kFrameBg), 4.0f);
+			const ImVec2 i0{ p0.x + 3.0f, p0.y + 3.0f };
+			const ImVec2 i1{ p1.x - 3.0f, p0.y + a_side - 3.0f };
+			if (const auto tex = ModelPreview::Thumbnail(a_e.formID); tex) {
+				dl->AddImage(tex, i0, i1);
+			} else {
+				const auto  info = ModelPreview::GetInfo(a_e.formID);
+				const char* text = info.failed ? Tr("No preview") : "...";
+				const auto  ts = ImGui::CalcTextSize(text);
+				dl->AddText(ImVec2((i0.x + i1.x - ts.x) * 0.5f, (i0.y + i1.y - ts.y) * 0.5f), ImGui::GetColorU32(Theme::kMuted), text);
+			}
+			const auto label = EntryLabel(a_e);
+			dl->PushClipRect(ImVec2(p0.x + 4.0f, p0.y), ImVec2(p1.x - 4.0f, p1.y), true);
+			dl->AddText(ImVec2(p0.x + 4.0f, p0.y + a_side), ImGui::GetColorU32(a_current ? Theme::kAccent : ImVec4(0.85f, 0.86f, 0.88f, 1.0f)),
+				label.c_str());
+			dl->PopClipRect();
+			if (a_current) {
+				dl->AddRect(p0, p1, ImGui::GetColorU32(Theme::kAccent), 4.0f, 0, 2.0f);
+			}
+			if (hovered) {
+				EntryTooltip(a_e, false);
+			}
+			ImGui::PopID();
+		}
+
+		void DrawTiles(const CatalogView& a_v, RE::FormID a_current)
+		{
+			const auto& all = B::BuildCatalog::GetSingleton()->Entries();
+			if (!ImGui::BeginChild("##buildTiles", ImVec2(0.0f, 360.0f), ImGuiChildFlags_Borders)) {
+				ImGui::EndChild();
+				return;
+			}
+			const float side = std::round(ImGui::GetFontSize() * 6.5f);
+			const float gap = 6.0f;
+			const int   cols = std::max(1, static_cast<int>((ImGui::GetContentRegionAvail().x + gap) / (side + gap)));
+			const int   count = static_cast<int>(a_v.rows.size());
+			const int   lines = (count + cols - 1) / cols;
+			ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
+			ImGuiListClipper clip;
+			clip.Begin(lines, side + ImGui::GetTextLineHeight() + 6.0f + gap);
+			while (clip.Step()) {
+				for (int line = clip.DisplayStart; line < clip.DisplayEnd; ++line) {
+					for (int col = 0; col < cols; ++col) {
+						const int i = line * cols + col;
+						if (i >= count) {
+							break;
+						}
+						if (col > 0) {
+							ImGui::SameLine();
+						}
+						const auto& e = all[a_v.rows[i]];
+						DrawTile(e, side, e.formID == a_current);
+					}
+				}
+			}
+			ImGui::PopStyleVar();
+			ImGui::EndChild();
+		}
+
+		// The object in hand, turned around in 3D, with its size.
+		void DrawPreview()
+		{
+			const auto base = B::BuildMode::GetSingleton()->Base();
+			if (!ImGui::CollapsingHeader(Tr("Preview###buildPreview"), ImGuiTreeNodeFlags_DefaultOpen)) {
+				return;
+			}
+			if (base == 0) {
+				ImGui::TextColored(Theme::kMuted, "%s", Tr("Pick an object below to see it here."));
+				return;
+			}
+			const float side = std::clamp(ImGui::GetContentRegionAvail().x * 0.45f, 160.0f, 300.0f);
+			ModelPreview::Viewer(base, side);
+			ImGui::SameLine();
+			ImGui::BeginGroup();
+			const auto* e = B::BuildCatalog::GetSingleton()->Find(base);
+			ImGui::TextColored(Theme::kAccent, "%s", BuildLabel(base).c_str());
+			if (e) {
+				if (!e->name.empty() && e->name != e->editorID) {
+					ImGui::TextUnformatted(e->name.c_str());
+				}
+				ImGui::TextColored(Theme::kMuted, "%s", std::format("{}  {:08X}", Tr(B::BuildCatalog::TypeLabel(e->type)), e->formID).c_str());
+				ImGui::TextColored(Theme::kMuted, "%s", e->plugin.c_str());
+			}
+			if (const auto info = ModelPreview::GetInfo(base); info.ready && !info.failed) {
+				ImGui::TextUnformatted(TrF("Size: {:.0f} x {:.0f} x {:.0f}", info.size.x, info.size.y, info.size.z).c_str());
+				ImGui::TextColored(Theme::kMuted, "%s", TrF("{} triangles", info.triangles).c_str());
+			}
+			if (e) {
+				ImGui::PushTextWrapPos(0.0f);
+				ImGui::TextColored(Theme::kMuted, "%s", e->model.c_str());
+				ImGui::PopTextWrapPos();
+			}
+			ImGui::EndGroup();
+		}
 
 		void Refilter(CatalogView& a_v)
 		{
@@ -83,9 +215,22 @@ namespace Krypton::UI
 				ImGui::PopID();
 			}
 			ImGui::TextColored(Theme::kMuted, "%s", TrF("{} of {} objects. Click one to take it into the hand.", v.rows.size(), cat->Entries().size()).c_str());
+			ImGui::SameLine();
+			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - 150.0f));
+			if (Widgets::Chip(Tr("Tiles##bv"), v.tiles)) {
+				v.tiles = true;
+			}
+			ImGui::SameLine(0.0f, 4.0f);
+			if (Widgets::Chip(Tr("List##bv"), !v.tiles)) {
+				v.tiles = false;
+			}
 
 			const auto& all = cat->Entries();
 			const auto  current = B::BuildMode::GetSingleton()->Base();
+			if (v.tiles) {
+				DrawTiles(v, current);
+				return;
+			}
 			constexpr auto kFlags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable;
 			if (!ImGui::BeginTable("##buildCatalog", 3, kFlags, ImVec2(0.0f, 260.0f))) {
 				return;
@@ -103,12 +248,12 @@ namespace Krypton::UI
 					ImGui::TableNextRow();
 					ImGui::TableNextColumn();
 					ImGui::PushID(static_cast<int>(e.formID));
-					const auto label = e.editorID.empty() ? (e.name.empty() ? std::format("{:08X}", e.formID) : e.name) : e.editorID;
+					const auto label = EntryLabel(e);
 					if (ImGui::Selectable(label.c_str(), e.formID == current, ImGuiSelectableFlags_SpanAllColumns)) {
 						B::BuildMode::GetSingleton()->SelectBase(e.formID);
 					}
 					if (ImGui::IsItemHovered()) {
-						ImGui::SetTooltip("%s\n%s\n%08X  %s", e.name.c_str(), e.model.c_str(), e.formID, e.plugin.c_str());
+						EntryTooltip(e, true);
 					}
 					ImGui::PopID();
 					ImGui::TableNextColumn();
@@ -222,6 +367,7 @@ namespace Krypton::UI
 			                                               Tr("Pick an object below, then click in the world to place it."));
 			ImGui::Separator();
 			DrawRecent();
+			DrawPreview();
 			DrawCatalog();
 			DrawPlaced(a_ctx);
 			DrawOptions();

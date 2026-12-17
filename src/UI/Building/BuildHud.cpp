@@ -3,6 +3,7 @@
 #include "Building/PlacementStore.h"
 #include "UI/BuildUI.h"
 #include "UI/Localization.h"
+#include "UI/ModelPreview.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 
@@ -52,7 +53,17 @@ namespace Krypton::UI
 				ImGui::End();
 				return;
 			}
+			if (const auto tex = ModelPreview::Thumbnail(base); tex) {
+				ImGui::Image(tex, ImVec2(72.0f, 72.0f));
+				ImGui::SameLine();
+			}
+			ImGui::BeginGroup();
 			ImGui::TextColored(Theme::kAccent, "%s", BuildLabel(base).c_str());
+			if (const auto info = ModelPreview::GetInfo(base); info.ready && !info.failed) {
+				ImGui::TextColored(Theme::kMuted, "%s",
+					TrF("Size: {:.0f} x {:.0f} x {:.0f}", info.size.x * p.scale, info.size.y * p.scale, info.size.z * p.scale).c_str());
+			}
+			ImGui::EndGroup();
 			bool       changed = false;
 			const auto field = [](const char* a_label) {
 				ImGui::TextUnformatted(a_label);
