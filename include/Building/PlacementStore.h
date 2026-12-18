@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Building/WorldEdits.h"
+
 // Objects placed with Krypton's build mode.
 //
 // Placed objects belong to a named set, saved either as a JSON file
@@ -61,6 +63,7 @@ namespace Krypton::Building
 		std::size_t   count{ 0 };
 		bool          pluginActive{ false };  // ESL: loaded by the game this session
 		std::uint32_t nextID{ 0x800 };
+		std::size_t   edits{ 0 };  // ESL: changes of existing objects it carries
 	};
 
 	struct PendingInfo
@@ -77,6 +80,20 @@ namespace Krypton::Building
 		std::string name;  // set name (file name without extension)
 		SetKind     kind{ SetKind::Json };
 		bool        isNew{ true };
+		bool        worldEdits{ false };  // ESL: also write the changes of existing objects (WorldEdits.h)
+	};
+
+	// What the save window shows before writing (PlacementCheck.cpp).
+	struct CheckLine
+	{
+		enum class Level
+		{
+			Info,
+			Warn,
+			Bad
+		};
+		Level       level{ Level::Info };
+		std::string text;  // already translated
 	};
 
 	// Plugin load (before the game reads plugins): a rewritten ESL that was in use when it was saved
@@ -113,6 +130,8 @@ namespace Krypton::Building
 		// objects of other sets to their own), or throw them away. Save returns an error text
 		// (English, translated by the caller) or empty on success.
 		std::string Save(const SaveRequest& a_req);
+		std::string LastSaveNote() const;                             // any thread; extra info of the last save (translated)
+		std::vector<CheckLine> Check(const SaveRequest& a_req) const;  // main thread; what a save would write and what to watch for
 		void        Revert();
 		PendingInfo Pending() const;                                   // any thread
 		std::string ValidateSetName(const SaveRequest& a_req) const;  // any thread; "" when fine
@@ -145,6 +164,7 @@ namespace Krypton::Building
 			SetKind                kind{ SetKind::Json };
 			std::uint32_t          nextID{ 0x800 };
 			std::vector<Placement> items;  // as saved on disk
+			std::vector<WorldEdit> edits;  // ESL: changes of existing objects
 		};
 
 		// PlacementFiles.cpp
@@ -173,6 +193,7 @@ namespace Krypton::Building
 		std::function<std::string()> Guard(std::function<std::string()> a_fn) const;
 
 		std::atomic<std::uint32_t>                  revertCount_{ 0 };
+		std::string                                 lastSaveNote_;  // guarded by mutex_
 		mutable std::mutex                          mutex_;
 		std::vector<Placement>                      items_;   // working list
 		std::map<std::string, SetData>              sets_;    // saved sets by name

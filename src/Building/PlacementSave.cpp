@@ -18,27 +18,11 @@ namespace Krypton::Building
 
 		std::filesystem::path DataDir() { return std::filesystem::path{ "Data" }; }
 
-		std::optional<Esl::FormKey> KeyOf(const RE::TESForm* a_form)
-		{
-			auto* file = a_form && !a_form->IsDynamicForm() ? a_form->GetFile(0) : nullptr;
-			if (!file) {
-				return std::nullopt;
-			}
-			const auto id = a_form->GetFormID();
-			return Esl::FormKey{ std::string{ file->GetFilename() }, file->IsLight() ? (id & 0xFFF) : (id & 0x00FFFFFF) };
-		}
+		using FormKeys::KeyOf;
+		using FormKeys::NameOf;
+		using FormKeys::Winner;
 
-		std::string Winner(const RE::TESForm* a_form)
-		{
-			auto* file = a_form ? a_form->GetFile(-1) : nullptr;
-			return file ? std::string{ file->GetFilename() } : std::string{};
-		}
-
-		std::string NameOf(const RE::TESForm* a_form)
-		{
-			const char* n = a_form ? a_form->GetName() : nullptr;
-			return n ? n : "";
-		}
+		std::string KeyText(const Esl::FormKey& a_k) { return std::format("{:X}~{}", a_k.local, FormUtils::ToLower(a_k.file)); }
 	}
 
 	void ApplyPendingPlugins()
@@ -86,17 +70,52 @@ namespace Krypton::Building
 			}
 		}
 
-		std::map<RE::FormID, std::size_t> cellIndex;
-		std::map<RE::FormID, std::size_t> worldIndex;
+		std::map<std::string, std::size_t> cellIndex;
+		std::map<std::string, std::size_t> worldIndex;
+		// The job's entry for a cell (and its worldspace), added the first time.
+		const auto entryFor = [&](RE::TESObjectCELL* a_cell, RE::TESWorldSpace* a_world, std::int32_t a_x, std::int32_t a_y, bool a_persistent,
+								  const std::string& a_what) -> std::variant<std::size_t, std::string> {
+			const auto cellKey = KeyOf(a_cell);
+			if (!cellKey) {
+				return UI::TrF("The cell of '{}' is not part of any plugin; it cannot be saved to an ESL.", a_what);
+			}
+			std::optional<Esl::FormKey> worldKey;
+			if (a_world) {
+				worldKey = KeyOf(a_world);
+				if (!worldKey) {
+					return UI::TrF("The worldspace of '{}' is not part of any plugin.", a_what);
+				}
+				if (worldIndex.try_emplace(KeyText(*worldKey), job.worlds.size()).second) {
+					job.worlds.push_back({ *worldKey, Winner(a_world), NameOf(a_world) });
+				}
+			}
+			auto [it, added] = cellIndex.try_emplace(KeyText(*cellKey), job.cells.size());
+			if (added) {
+				Esl::CellEntry c;
+				c.cell = *cellKey;
+				c.source = Winner(a_cell);
+				c.name = NameOf(a_cell);
+				c.interior = a_world == nullptr;
+				if (worldKey) {
+					c.world = *worldKey;
+				}
+				c.x = a_x;
+				c.y = a_y;
+				c.persistentCell = a_persistent;
+				job.cells.push_back(std::move(c));
+			}
+			return it->second;
+		};
+
 		for (const auto& p : a_set.items) {
-			auto* base = RE::TESForm::LookupByID(p.baseID);
+			auto*      base = RE::TESForm::LookupByID(p.baseID);
 			const auto baseKey = KeyOf(base);
 			if (!baseKey) {
 				return UI::TrF("The base object of '{}' ({}) is missing.", p.label, p.baseSpec);
 			}
-			RE::TESObjectCELL*  cell = nullptr;
-			RE::TESWorldSpace*  world = nullptr;
-			std::int32_t        x = 0, y = 0;
+			RE::TESObjectCELL* cell = nullptr;
+			RE::TESWorldSpace* world = nullptr;
+			std::int32_t       x = 0, y = 0;
 			if (p.IsInterior()) {
 				cell = RE::TESForm::LookupByID<RE::TESObjectCELL>(p.cellID);
 			} else {
@@ -109,35 +128,48 @@ namespace Krypton::Building
 						cell = it->second;
 					}
 				}
-			}
-			const auto cellKey = KeyOf(cell);
-			if (!cellKey) {
-				return UI::TrF("The cell of '{}' is not part of any plugin; it cannot be saved to an ESL.", p.label);
-			}
-			if (world && !worldIndex.contains(world->GetFormID())) {
-				const auto worldKey = KeyOf(world);
-				if (!worldKey) {
+				if (!world) {
 					return UI::TrF("The worldspace of '{}' is not part of any plugin.", p.label);
 				}
-				worldIndex[world->GetFormID()] = job.worlds.size();
-				job.worlds.push_back({ *worldKey, Winner(world), NameOf(world) });
 			}
-			auto [it, added] = cellIndex.try_emplace(cell->GetFormID(), job.cells.size());
-			if (added) {
-				Esl::CellEntry c;
-				c.cell = *cellKey;
-				c.source = Winner(cell);
-				c.name = NameOf(cell);
-				c.interior = p.IsInterior();
-				if (world) {
-					c.world = *KeyOf(world);
-				}
-				c.x = x;
-				c.y = y;
-				job.cells.push_back(std::move(c));
+			const auto e = entryFor(cell, world, x, y, false, p.label);
+			if (const auto* err = std::get_if<std::string>(&e)) {
+				return *err;
 			}
-			job.cells[it->second].refs.push_back({ p.eslID, *baseKey, p.pos,
+			job.cells[std::get<std::size_t>(e)].refs.push_back({ p.eslID, *baseKey, p.pos,
 				{ RE::deg_to_rad(p.rotDeg.x), RE::deg_to_rad(p.rotDeg.y), RE::deg_to_rad(p.rotDeg.z) }, p.scale });
+		}
+
+		// Changes of existing objects: overrides of their references, in the cell their record sits in.
+		for (const auto& w : a_set.edits) {
+			auto* cell = RE::TESForm::LookupByID<RE::TESObjectCELL>(FormUtils::ResolveFormSpec(w.cellSpec));
+			auto* world = w.worldSpec.empty() ? nullptr : RE::TESForm::LookupByID<RE::TESWorldSpace>(FormUtils::ResolveFormSpec(w.worldSpec));
+			const auto refKey = FormKeys::FromSpec(w.refSpec);
+			if (!cell || !refKey || (!w.worldSpec.empty() && !world)) {
+				return UI::TrF("The cell of '{}' ({}) is missing.", w.label, w.refSpec);
+			}
+			std::int32_t x = 0, y = 0;
+			if (world && !w.persistentCell) {
+				if (const auto* xy = cell->GetCoordinates(); xy) {
+					x = xy->cellX;
+					y = xy->cellY;
+				}
+			}
+			const auto e = entryFor(cell, world, x, y, w.persistentCell, w.label);
+			if (const auto* err = std::get_if<std::string>(&e)) {
+				return *err;
+			}
+			Esl::RefEntry r;
+			r.isEdit = true;
+			r.ref = *refKey;
+			r.source = w.source;
+			r.name = w.name;
+			r.disable = w.disable;
+			r.keepPose = w.disable || !w.moved;
+			r.pos = w.pos;
+			r.rotRad = { RE::deg_to_rad(w.rotDeg.x), RE::deg_to_rad(w.rotDeg.y), RE::deg_to_rad(w.rotDeg.z) };
+			r.scale = w.scale;
+			job.cells[std::get<std::size_t>(e)].refs.push_back(std::move(r));
 		}
 		return Esl::Write(job);
 	}

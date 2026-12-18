@@ -185,9 +185,15 @@ namespace Krypton::Building
 		std::scoped_lock     lk(mutex_);
 		std::vector<SetInfo> out;
 		for (const auto& [name, set] : sets_) {
-			out.push_back({ name, set.kind, set.items.size(), set.kind == SetKind::Esl && PluginActive(name), set.nextID });
+			out.push_back({ name, set.kind, set.items.size(), set.kind == SetKind::Esl && PluginActive(name), set.nextID, set.edits.size() });
 		}
 		return out;
+	}
+
+	std::string PlacementStore::LastSaveNote() const
+	{
+		std::scoped_lock lk(mutex_);
+		return lastSaveNote_;
 	}
 
 	std::size_t PlacementStore::Count() const
@@ -400,7 +406,7 @@ namespace Krypton::Building
 			items = items_;
 		}
 		if (a_req.isNew) {
-			sets[target] = SetData{ a_req.kind, 0x800, {} };
+			sets[target] = SetData{ a_req.kind, 0x800, {}, {} };
 		} else {
 			// The existing name with its stored case.
 			for (const auto& [name, set] : sets) {
@@ -425,6 +431,16 @@ namespace Krypton::Building
 				p.eslID = set.nextID++;
 			}
 			lists[p.set].push_back(p);
+		}
+
+		// Changes of existing objects, for an ESL target.
+		std::string note;
+		if (a_req.worldEdits && sets[target].kind == SetKind::Esl) {
+			std::size_t skipped = 0;
+			sets[target].edits = WorldEdits::Collect(sets[target].edits, skipped);
+			note = skipped ? UI::TrF("{} changed object(s) were left out: their cell is not loaded and they were never saved before. Visit them and "
+			                         "save again.", skipped) :
+			                 std::string{};
 		}
 
 		// Sets whose content changed.
@@ -466,6 +482,7 @@ namespace Krypton::Building
 			}
 			sets_ = std::move(sets);
 			items_ = std::move(items);
+			lastSaveNote_ = std::move(note);
 		}
 		WriteState();
 		logger::info("[Placements] Saved {} file(s): {}.", changed.size(), [&] {

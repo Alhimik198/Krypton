@@ -4,6 +4,7 @@
 #include "Building/PlacementStore.h"
 #include "Building/SurfaceRay.h"
 #include "Core/MainTask.h"
+#include "Preview/PreviewSession.h"
 #include "Runtime/ReferenceScanner.h"
 #include "UI/BuildUI.h"
 #include "World/WorldLayers.h"
@@ -169,6 +170,19 @@ namespace Krypton::Building
 		}
 	}
 
+	BuildMode::Ruler BuildMode::GetRuler() const
+	{
+		std::scoped_lock lk(mutex_);
+		return ruler_;
+	}
+
+	void BuildMode::SetRuler(bool a_on)
+	{
+		std::scoped_lock lk(mutex_);
+		ruler_ = {};
+		ruler_.on = a_on;
+	}
+
 	void BuildMode::SelectBase(RE::FormID a_base)
 	{
 		base_.store(a_base);
@@ -207,7 +221,13 @@ namespace Krypton::Building
 			flat.Unitize();
 			r.viewFwd = flat;
 		}
+		r.cursorHit = hit.hit;
+		r.cursorPos = hit.pos;
 		if (hit.ref) {
+			if (auto* hb = hit.ref->GetBaseObject(); hb) {
+				const Box hbox = MakeBox(hb, hit.ref->GetPosition(), hit.ref->GetAngle(), hit.ref->GetScale());
+				r.hoverSize = hbox.half * 2.0f;
+			}
 			r.hoverRef = hit.ref->GetFormID();
 			r.hoverBase = hit.ref->GetBaseObject() ? hit.ref->GetBaseObject()->GetFormID() : 0;
 			r.hoverPlaced = PlacementStore::GetSingleton()->FindByRef(r.hoverRef).has_value();
@@ -380,7 +400,19 @@ namespace Krypton::Building
 
 		// Keys (not while typing in a text field or while a dialog asks something).
 		if (!io.WantTextInput && !UI::Widgets::IsDialogOpen() && !UI::BuildSave::IsOpen()) {
-			if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+			// Undo / redo of edits, also while the Krypton window is closed.
+			if (io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false)) {
+				Preview::PreviewSession::GetSingleton()->UndoEdit();
+			}
+			if (io.KeyCtrl && (ImGui::IsKeyPressed(ImGuiKey_Y, false) || (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false)))) {
+				Preview::PreviewSession::GetSingleton()->RedoEdit();
+			}
+			if (ImGui::IsKeyPressed(ImGuiKey_M, false)) {
+				SetRuler(!GetRuler().on);
+			}
+			if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && GetRuler().on) {
+				SetRuler(false);
+			} else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
 				if (p.pinned) {
 					SetPinned(false);
 				} else {
@@ -460,7 +492,21 @@ namespace Krypton::Building
 			consumed = true;
 		}
 		if (a_canInteract && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-			RequestPlace();
+			if (const auto ruler = GetRuler(); ruler.on) {
+				const auto r = GetResult();
+				if (r.cursorHit) {
+					std::scoped_lock lk(mutex_);
+					if (ruler_.points != 1) {
+						ruler_.a = r.cursorPos;
+						ruler_.points = 1;
+					} else {
+						ruler_.b = r.cursorPos;
+						ruler_.points = 2;
+					}
+				}
+			} else {
+				RequestPlace();
+			}
 			consumed = true;
 		}
 		if (a_canInteract && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) {

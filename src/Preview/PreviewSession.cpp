@@ -1745,10 +1745,14 @@ namespace Krypton::Preview
 		Runtime::TransformRule norm = a_cfg;
 		RE::ObjectRefHandle    handle;
 		RE::FormID             refID = 0;
+		std::optional<std::string> placedId;  // placed in build mode: a finished move goes to its build set
 		{
 			std::scoped_lock lock(mutex_);
 			if (!active_) {
 				return;
+			}
+			if (!a_isLiveDrag) {
+				placedId = Building::PlacementStore::GetSingleton()->FindByRef(report_.refFormID);
 			}
 			norm.refSpec = Runtime::NormalizeSpecKey(report_.refBosSpec);
 			norm.refFormID = report_.refFormID;
@@ -1768,7 +1772,7 @@ namespace Krypton::Preview
 					       a.rotZ == b.rotZ && a.scale == b.scale && a.staticLock == b.staticLock &&
 					       a.disableCollision == b.disableCollision && a.enabled == b.enabled && a.hasTransform == b.hasTransform;
 				};
-				if (before.refFormID == refID && !same(before, norm)) {
+				if (!placedId && before.refFormID == refID && !same(before, norm)) {
 					History::EditStep step;
 					step.label = std::format("Moved: {}", norm.displayName);
 					step.mergeKey = std::format("move:{:08X}", refID);
@@ -1781,6 +1785,20 @@ namespace Krypton::Preview
 			transActive_ = norm.enabled && norm.HasAnyEffect();
 			transDirty_ = true;
 			hasSavedTransForTarget_ = Runtime::TransformOverrideEngine::GetSingleton()->FindPersistentRecord(norm.refSpec).has_value();
+		}
+		if (placedId) {
+			// The build set records the move (unsaved build edits, with its own undo step).
+			Core::QueueMainTask([this, handle, refID, norm, id = *placedId]() {
+				const bool ok = norm.hasTransform && Building::PlacementStore::GetSingleton()->SetTransform(id, { norm.posX, norm.posY, norm.posZ },
+					{ norm.rotX, norm.rotY, norm.rotZ }, norm.scale);
+				Runtime::TransformOverrideEngine::GetSingleton()->ClearPreviewRule(refID);
+				std::scoped_lock lock(mutex_);
+				if (active_ && report_.refFormID == refID) {
+					transDirty_ = !ok;
+					UpdateTargetWorldPosLocked(handle.get().get());
+				}
+			});
+			return;
 		}
 		Core::QueueMainTask([this, handle, refID, norm, a_isLiveDrag]() {
 			auto* eng = Runtime::TransformOverrideEngine::GetSingleton();

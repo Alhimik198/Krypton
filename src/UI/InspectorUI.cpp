@@ -1165,10 +1165,11 @@ namespace Krypton::UI
 			if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false) && DirtyCount(a_snap) > 0) {
 				Queue([]() { Session()->SaveAllDirty(); });
 			}
-			if (io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false) && a_snap.canUndoEdit) {
+			const bool buildKeys = Building::BuildMode::GetSingleton()->IsActive();  // build mode handles undo itself
+			if (!buildKeys && io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false) && a_snap.canUndoEdit) {
 				Queue([]() { Session()->UndoEdit(); });
 			}
-			if (io.KeyCtrl && (ImGui::IsKeyPressed(ImGuiKey_Y, false) || (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false))) &&
+			if (!buildKeys && io.KeyCtrl && (ImGui::IsKeyPressed(ImGuiKey_Y, false) || (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false))) &&
 				a_snap.canRedoEdit) {
 				Queue([]() { Session()->RedoEdit(); });
 			}

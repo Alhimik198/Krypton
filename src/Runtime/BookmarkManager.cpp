@@ -346,6 +346,19 @@ namespace Krypton::Runtime
 		return true;
 	}
 
+	bool BookmarkManager::RemoveBookmark(std::string_view a_key)
+	{
+		{
+			std::unique_lock lock(mutex_);
+			if (byKey_.erase(NormalizeBookmarkKey(a_key)) == 0) {
+				return false;
+			}
+		}
+		std::string msg;
+		SaveConfig(msg);
+		return true;
+	}
+
 	bool BookmarkManager::TeleportPlayerToKey(std::string_view a_key, bool& a_outCrossCell, std::string& a_outMessage)
 	{
 		const auto bmOpt = FindBookmark(a_key);

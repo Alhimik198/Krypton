@@ -157,6 +157,11 @@ namespace Krypton::Building
 				a_out.items.push_back(std::move(*p));
 			}
 		}
+		for (const auto& o : j->value("worldEdits", nlohmann::json::array())) {
+			if (auto e = WorldEdits::FromJson(o); e) {
+				a_out.edits.push_back(std::move(*e));
+			}
+		}
 		return true;
 	}
 
@@ -172,6 +177,12 @@ namespace Krypton::Building
 		auto& objs = j["objects"] = nlohmann::json::array();
 		for (const auto& p : a_set.items) {
 			objs.push_back(WriteObject(p, false));
+		}
+		if (!a_set.edits.empty()) {
+			auto& edits = j["worldEdits"] = nlohmann::json::array();
+			for (const auto& e : a_set.edits) {
+				edits.push_back(WorldEdits::ToJson(e));
+			}
 		}
 		return WriteJson(WritePath(a_name + ".json"), j);
 	}

@@ -145,6 +145,34 @@ namespace Krypton::Building::Esl
 				return FindTop(Tag("WRLD"), [](const Header&) { return false; }, Tag("WRLD"), a_worldID);
 			}
 
+			// A REFR inside its cell's children; a_persistent gets whether it sits in the persistent group.
+			// Exterior: a_x / a_y pick the grid blocks to look in (not used for the persistent cell).
+			std::optional<Bytes> FindRef(std::uint32_t a_refID, std::uint32_t a_cellID, bool a_interior, std::uint32_t a_worldID, bool a_persistentCell,
+				std::int32_t a_x, std::int32_t a_y, bool& a_persistent)
+			{
+				const auto grid = [](std::int32_t a_cx, std::int32_t a_cy, int a_shift) {
+					return static_cast<std::uint32_t>(static_cast<std::uint16_t>(a_cy >> a_shift)) |
+					       (static_cast<std::uint32_t>(static_cast<std::uint16_t>(a_cx >> a_shift)) << 16);
+				};
+				foundIn_ = 0;
+				auto rec = FindTop(a_interior ? Tag("CELL") : Tag("WRLD"), [&](const Header& a_g) {
+					switch (a_g.formIDOrType) {
+					case 1: return !a_interior && a_g.flagsOrLabel == a_worldID;
+					case 2:
+					case 3: return a_interior;
+					case 4: return !a_interior && !a_persistentCell && a_g.flagsOrLabel == grid(a_x, a_y, 5);
+					case 5: return !a_interior && !a_persistentCell && a_g.flagsOrLabel == grid(a_x, a_y, 3);
+					case 6:
+					case 8:
+					case 9:
+					case 10: return a_g.flagsOrLabel == a_cellID;
+					default: return false;
+					}
+				}, Tag("REFR"), a_refID);
+				a_persistent = foundIn_ == 8;
+				return rec;
+			}
+
 		private:
 			bool ReadAt(std::uint64_t a_at, void* a_dst, std::size_t a_n)
 			{
@@ -191,6 +219,9 @@ namespace Krypton::Building::Esl
 						}
 						if (a_descend(h)) {
 							if (auto found = Scan(at + 24, at + h.size, a_descend, a_recType, a_formID); found) {
+								if (foundIn_ == 0) {
+									foundIn_ = static_cast<std::int32_t>(h.formIDOrType);  // the innermost group
+								}
 								return found;
 							}
 						}
@@ -243,6 +274,7 @@ namespace Krypton::Building::Esl
 			std::string              name_;
 			std::vector<std::string> masters_;
 			bool                     localized_{ false };
+			std::int32_t             foundIn_{ 0 };  // type of the group the last found record sat in
 		};
 
 		// ---- the new plugin ----
@@ -307,13 +339,37 @@ namespace Krypton::Building::Esl
 		enum class IdField
 		{
 			None,
-			First,       // one form id at the start
-			All,         // an array of form ids
-			LargeRefs    // WRLD RNAM: grid (4), count (4), then {ref id, grid} x count
+			First,      // one form id at the start
+			All,        // an array of form ids
+			LargeRefs,  // WRLD RNAM: grid (4), count (4), then {ref id, grid} x count
+			Second,     // one form id after 4 bytes (REFR XLOC key)
+			Topic,      // REFR PDTO: type (4), then a form id when the type is 0
+			Scripts     // VMAD: object properties hold form ids
 		};
 
 		IdField FieldKind(std::uint32_t a_rec, std::uint32_t a_field)
 		{
+			if (a_rec == Tag("REFR")) {
+				for (const auto t : { Tag("NAME"), Tag("XLRM"), Tag("LNAM"), Tag("INAM"), Tag("XEMI"), Tag("XTEL"), Tag("XTNM"), Tag("XMBR"),
+						 Tag("XCZR"), Tag("XCZC"), Tag("XSPC"), Tag("XAPR"), Tag("XLIB"), Tag("XLCN"), Tag("XEZN"), Tag("XNDP"), Tag("XLRL"),
+						 Tag("XESP"), Tag("XOWN"), Tag("XPWR"), Tag("XATR"), Tag("XHOR"), Tag("XLTW") }) {
+					if (a_field == t) {
+						return IdField::First;
+					}
+				}
+				for (const auto t : { Tag("XPOD"), Tag("XLRT"), Tag("XLKR") }) {
+					if (a_field == t) {
+						return IdField::All;
+					}
+				}
+				if (a_field == Tag("XLOC")) {
+					return IdField::Second;
+				}
+				if (a_field == Tag("PDTO")) {
+					return IdField::Topic;
+				}
+				return a_field == Tag("VMAD") ? IdField::Scripts : IdField::None;
+			}
 			if (a_rec == Tag("CELL")) {
 				for (const auto t : { Tag("LTMP"), Tag("XLCN"), Tag("XCWT"), Tag("XOWN"), Tag("XILL"), Tag("XCCM"), Tag("XCAS"), Tag("XEZN"),
 						 Tag("XCMO"), Tag("XCIM") }) {
@@ -333,6 +389,112 @@ namespace Krypton::Building::Esl
 
 		// Plugin name -> its index in the new master list.
 		using MapFn = std::function<std::uint32_t(const std::string& a_file, std::uint32_t a_local)>;
+
+		// Rewrites the form ids of a reference's script properties (VMAD, no fragments on references).
+		// False when the layout is not understood (the record is then not written).
+		bool RemapScripts(Bytes& a_v, const std::function<std::uint32_t(std::uint32_t)>& a_remap)
+		{
+			std::size_t at = 0;
+			const auto  need = [&](std::size_t a_n) { return at + a_n <= a_v.size(); };
+			const auto  u16 = [&]() { const auto v = Get<std::uint16_t>(a_v.data() + at); at += 2; return v; };
+			const auto  u32 = [&]() { const auto v = Get<std::uint32_t>(a_v.data() + at); at += 4; return v; };
+			const auto  skipStr = [&]() {
+				if (!need(2)) {
+					return false;
+				}
+				const auto n = u16();
+				if (!need(n)) {
+					return false;
+				}
+				at += n;
+				return true;
+			};
+			if (!need(6)) {
+				return false;
+			}
+			const auto version = static_cast<std::int16_t>(u16());
+			const auto objFormat = static_cast<std::int16_t>(u16());
+			const auto object = [&]() {
+				if (!need(8)) {
+					return false;
+				}
+				const std::size_t idAt = at + (objFormat == 1 ? 0 : 4);
+				PutAt(a_v, idAt, a_remap(Get<std::uint32_t>(a_v.data() + idAt)));
+				at += 8;
+				return true;
+			};
+			const auto scripts = u16();
+			for (std::uint16_t s = 0; s < scripts; ++s) {
+				if (!skipStr()) {
+					return false;
+				}
+				if (version >= 4) {
+					if (!need(1)) {
+						return false;
+					}
+					++at;
+				}
+				if (!need(2)) {
+					return false;
+				}
+				const auto props = u16();
+				for (std::uint16_t p = 0; p < props; ++p) {
+					if (!skipStr() || !need(version >= 4 ? 2 : 1)) {
+						return false;
+					}
+					const auto type = a_v[at];
+					at += version >= 4 ? 2 : 1;
+					const auto count = [&]() -> std::optional<std::uint32_t> {
+						if (!need(4)) {
+							return std::nullopt;
+						}
+						return u32();
+					};
+					bool ok = true;
+					switch (type) {
+					case 1: ok = object(); break;
+					case 2: ok = skipStr(); break;
+					case 3:
+					case 4: ok = need(4); at += 4; break;
+					case 5: ok = need(1); at += 1; break;
+					case 11:
+						if (const auto n = count(); n) {
+							for (std::uint32_t i = 0; ok && i < *n; ++i) {
+								ok = object();
+							}
+						} else {
+							ok = false;
+						}
+						break;
+					case 12:
+						if (const auto n = count(); n) {
+							for (std::uint32_t i = 0; ok && i < *n; ++i) {
+								ok = skipStr();
+							}
+						} else {
+							ok = false;
+						}
+						break;
+					case 13:
+					case 14:
+					case 15:
+						if (const auto n = count(); n) {
+							const std::size_t sz = static_cast<std::size_t>(*n) * (type == 15 ? 1 : 4);
+							ok = need(sz);
+							at += sz;
+						} else {
+							ok = false;
+						}
+						break;
+					default: ok = false; break;
+					}
+					if (!ok) {
+						return false;
+					}
+				}
+			}
+			return true;
+		}
 
 		// Copies a record from a_src with its form ids rewritten by a_map; decompresses it and, for a
 		// localized source, puts a_name in FULL (the source only holds a string-table id there).
@@ -365,6 +527,7 @@ namespace Krypton::Building::Esl
 			};
 			Bytes body;
 			bool  hadName = false;
+			bool  failed = false;
 			PluginFile::ForEachField(data, [&](std::uint32_t a_field, const std::uint8_t* a_p, std::size_t a_n) {
 				if (a_field == Tag("FULL") && a_src.Localized()) {
 					if (!a_name.empty()) {
@@ -375,6 +538,22 @@ namespace Krypton::Building::Esl
 				}
 				Bytes field(a_p, a_p + a_n);
 				switch (FieldKind(type, a_field)) {
+				case IdField::Second:
+					if (a_n >= 8) {
+						PutAt(field, 4, remap(Get<std::uint32_t>(a_p + 4)));
+					}
+					break;
+				case IdField::Topic:
+					if (a_n >= 8 && Get<std::uint32_t>(a_p) == 0) {
+						PutAt(field, 4, remap(Get<std::uint32_t>(a_p + 4)));
+					}
+					break;
+				case IdField::Scripts:
+					if (!RemapScripts(field, remap)) {
+						a_err = UI::TrF("The scripts of a reference in {} could not be read.", a_src.Name());
+						failed = true;
+					}
+					break;
 				case IdField::First:
 					if (a_n >= 4) {
 						PutAt(field, 0, remap(Get<std::uint32_t>(a_p)));
@@ -396,6 +575,9 @@ namespace Krypton::Building::Esl
 				PutField(body, a_field, field.data(), field.size());
 			});
 			(void)hadName;
+			if (failed) {
+				return std::nullopt;
+			}
 			Bytes out;
 			PutRecord(out, type, flags, remap(formID), body, version);
 			return out;
@@ -406,6 +588,45 @@ namespace Krypton::Building::Esl
 		std::uint32_t GridLabel(std::int32_t a_x, std::int32_t a_y)
 		{
 			return static_cast<std::uint32_t>(static_cast<std::uint16_t>(a_y)) | (static_cast<std::uint32_t>(static_cast<std::uint16_t>(a_x)) << 16);
+		}
+
+		// A copied reference with its pose replaced (unless kept) and "initially disabled" set if asked.
+		Bytes PatchRef(const Bytes& a_rec, const RefEntry& a_r)
+		{
+			const auto type = Get<std::uint32_t>(a_rec.data());
+			auto       flags = Get<std::uint32_t>(a_rec.data() + 8);
+			const auto formID = Get<std::uint32_t>(a_rec.data() + 12);
+			const auto version = Get<std::uint16_t>(a_rec.data() + 20);
+			const Bytes data(a_rec.begin() + 24, a_rec.end());
+			Bytes       body;
+			bool        wroteData = false;
+			const auto  putPose = [&]() {
+                if (std::abs(a_r.scale - 1.0f) > 1e-4f) {
+                    PutField(body, Tag("XSCL"), reinterpret_cast<const std::uint8_t*>(&a_r.scale), 4);
+                }
+                const float pose[6]{ a_r.pos.x, a_r.pos.y, a_r.pos.z, a_r.rotRad.x, a_r.rotRad.y, a_r.rotRad.z };
+                PutField(body, Tag("DATA"), reinterpret_cast<const std::uint8_t*>(pose), sizeof(pose));
+                wroteData = true;
+			};
+			PluginFile::ForEachField(data, [&](std::uint32_t a_field, const std::uint8_t* a_p, std::size_t a_n) {
+				if (!a_r.keepPose && a_field == Tag("XSCL")) {
+					return;
+				}
+				if (!a_r.keepPose && a_field == Tag("DATA")) {
+					putPose();
+					return;
+				}
+				PutField(body, a_field, a_p, a_n);
+			});
+			if (!a_r.keepPose && !wroteData) {
+				putPose();
+			}
+			if (a_r.disable) {
+				flags |= 0x800;  // initially disabled
+			}
+			Bytes out;
+			PutRecord(out, type, flags, formID, body, version);
+			return out;
 		}
 	}
 
@@ -462,6 +683,39 @@ namespace Krypton::Building::Esl
 			cellRecs[i] = { src, std::move(*rec) };
 		}
 
+		// Records of the references that are changed, from the plugin that wins each.
+		struct RefCopy
+		{
+			const PluginFile* src{ nullptr };
+			Bytes             rec;
+			bool              persistent{ false };
+		};
+		std::vector<std::vector<RefCopy>> refRecs(a_job.cells.size());
+		for (std::size_t i = 0; i < a_job.cells.size(); ++i) {
+			const auto& c = a_job.cells[i];
+			refRecs[i].resize(c.refs.size());
+			for (std::size_t j = 0; j < c.refs.size(); ++j) {
+				const auto& r = c.refs[j];
+				if (!r.isEdit) {
+					continue;
+				}
+				auto* src = open(r.source);
+				if (!src) {
+					return err;
+				}
+				const auto refID = src->ToFileID(r.ref);
+				const auto cellID = src->ToFileID(c.cell);
+				const auto world = c.interior ? std::optional<std::uint32_t>{ 0 } : src->ToFileID(c.world);
+				bool       persistent = false;
+				auto       rec = (refID && cellID && world) ? src->FindRef(*refID, *cellID, c.interior, *world, c.persistentCell, c.x, c.y, persistent) :
+				                                              std::nullopt;
+				if (!rec) {
+					return UI::TrF("The reference {:X}~{} was not found in {}.", r.ref.local, r.ref.file, r.source);
+				}
+				refRecs[i][j] = { src, std::move(*rec), persistent };
+			}
+		}
+
 		// Masters: every plugin a written form id points to, in load order.
 		const auto               self = Lower(a_job.fileName);
 		std::vector<std::string> masters;
@@ -480,8 +734,13 @@ namespace Krypton::Building::Esl
 			}
 			for (std::size_t i = 0; i < a_job.cells.size(); ++i) {
 				CopyRecord(cellRecs[i].rec, *cellRecs[i].src, note, a_job.cells[i].name, ignored);
-				for (const auto& r : a_job.cells[i].refs) {
-					note(r.base.file, 0);
+				for (std::size_t j = 0; j < a_job.cells[i].refs.size(); ++j) {
+					const auto& r = a_job.cells[i].refs[j];
+					if (r.isEdit) {
+						CopyRecord(refRecs[i][j].rec, *refRecs[i][j].src, note, r.name, ignored);
+					} else {
+						note(r.base.file, 0);
+					}
 				}
 			}
 			const auto order = [&](const std::string& a_name) {
@@ -524,8 +783,18 @@ namespace Krypton::Building::Esl
             ++records;
             const auto cellID = map(c.cell.file, c.cell.local);
             GroupScope children(body, cellID, 6, groups);
-            GroupScope temporary(body, cellID, 9, groups);
-            for (const auto& r : c.refs) {
+            const auto writeRef = [&](std::size_t a_j) -> bool {
+                const auto& r = c.refs[a_j];
+                if (r.isEdit) {
+                    auto copy = CopyRecord(refRecs[a_i][a_j].rec, *refRecs[a_i][a_j].src, map, r.name, err);
+                    if (!copy) {
+                        return false;
+                    }
+                    const auto out = PatchRef(*copy, r);
+                    body.insert(body.end(), out.begin(), out.end());
+                    ++records;
+                    return true;
+                }
                 Bytes data;
                 Put(data, map(r.base.file, r.base.local));
                 Bytes d;
@@ -537,6 +806,25 @@ namespace Krypton::Building::Esl
                 PutField(d, Tag("DATA"), reinterpret_cast<const std::uint8_t*>(pose), sizeof(pose));
                 PutRecord(body, Tag("REFR"), 0, (selfIndex << 24) | r.id, d);
                 ++records;
+                return true;
+            };
+            const auto persistentAt = [&](std::size_t a_j) { return c.refs[a_j].isEdit && refRecs[a_i][a_j].persistent; };
+            for (const bool persistent : { true, false }) {
+                std::vector<std::size_t> list;
+                for (std::size_t j = 0; j < c.refs.size(); ++j) {
+                    if (persistentAt(j) == persistent) {
+                        list.push_back(j);
+                    }
+                }
+                if (list.empty()) {
+                    continue;
+                }
+                GroupScope group(body, cellID, persistent ? 8 : 9, groups);
+                for (const auto j : list) {
+                    if (!writeRef(j)) {
+                        return false;
+                    }
+                }
             }
             return true;
 		};
@@ -580,11 +868,18 @@ namespace Krypton::Building::Esl
 				body.insert(body.end(), rec->begin(), rec->end());
 				++records;
 				GroupScope children(body, map(world.world.file, world.world.local), 1, groups);
+				const auto inWorld = [&](const CellEntry& a_c) { return Lower(a_c.world.file) == Lower(world.world.file) && a_c.world.local == world.world.local; };
+				// The persistent cell sits right in the world's group, outside the grid.
+				for (const auto i : exteriors) {
+					if (a_job.cells[i].persistentCell && inWorld(a_job.cells[i]) && !writeCell(i)) {
+						return err;
+					}
+				}
 				// Exterior cells: blocks of 32 x 32 cells, sub-blocks of 8 x 8.
 				std::map<std::tuple<std::int32_t, std::int32_t, std::int32_t, std::int32_t>, std::vector<std::size_t>> blocks;
 				for (const auto i : exteriors) {
 					const auto& c = a_job.cells[i];
-					if (Lower(c.world.file) == Lower(world.world.file) && c.world.local == world.world.local) {
+					if (!c.persistentCell && inWorld(c)) {
 						blocks[{ BlockOf(c.x, 5), BlockOf(c.y, 5), BlockOf(c.x, 3), BlockOf(c.y, 3) }].push_back(i);
 					}
 				}
@@ -616,7 +911,7 @@ namespace Krypton::Building::Esl
 			Put(hedr, a_job.nextID);
 			PutField(hdr, Tag("HEDR"), hedr.data(), hedr.size());
 			PutString(hdr, Tag("CNAM"), "Krypton");
-			PutString(hdr, Tag("SNAM"), "Objects placed in the game with Krypton.");
+			PutString(hdr, Tag("SNAM"), "Objects placed and changed in the game with Krypton.");
 			for (const auto& m : masters) {
 				PutString(hdr, Tag("MAST"), m);
 				const std::uint64_t zero = 0;

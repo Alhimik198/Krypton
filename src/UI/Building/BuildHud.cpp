@@ -238,10 +238,28 @@ namespace Krypton::UI
 			Key("C", Tr("take the same"));
 			Key("Shift+C", Tr("to favorites"));
 			Key("X", Tr("remove placed"));
+			Key("M", Tr("ruler"));
+			Key("Ctrl+Z / Y", Tr("undo / redo"));
 			Key("Esc", p.pinned ? Tr("release") : Tr("put away"));
 			ImGui::NewLine();
+			if (const auto ruler = bm->GetRuler(); ruler.on) {
+				ImGui::TextColored(Theme::kAccent, "%s", Tr("Ruler: click two points (M or Esc to stop)."));
+				if (ruler.points > 0) {
+					const RE::NiPoint3 end = ruler.points == 2 ? ruler.b : r.cursorPos;
+					const RE::NiPoint3 d = end - ruler.a;
+					const float        len = d.Length();
+					const float        flat = std::sqrt(d.x * d.x + d.y * d.y);
+					ImGui::SameLine();
+					ImGui::TextColored(Theme::kGood, "%s",
+						TrF("{:.0f} units ({:.2f} m) | flat {:.0f} | height {:+.0f}", len, len * 0.01428f, flat, d.z).c_str());
+				}
+			}
 			if (r.hoverRef != 0) {
 				ImGui::TextColored(Theme::kMuted, "%s", TrF("Under the cursor: {}{}", BuildLabel(r.hoverBase), r.hoverPlaced ? Tr(" (placed with Krypton)") : "").c_str());
+				if (r.hoverSize.x > 0.0f) {
+					ImGui::SameLine();
+					ImGui::TextColored(Theme::kMuted, "%s", TrF("{:.0f} x {:.0f} x {:.0f}", r.hoverSize.x, r.hoverSize.y, r.hoverSize.z).c_str());
+				}
 			}
 			ImGui::End();
 			DrawAdjust();

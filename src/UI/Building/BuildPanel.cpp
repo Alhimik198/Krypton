@@ -382,9 +382,11 @@ namespace Krypton::UI
 			DrawPreview();
 			BuildTiles::DrawFavorites(a_ctx);
 			DrawCatalog();
+			BuildTiles::DrawCellPalette();
 			DrawPlaced(a_ctx);
 			PluginHighlight::DrawSection();
 			WorldLayers::DrawSection(a_ctx);
+			BuildTiles::DrawPlaces();
 			DrawOptions();
 		}
 	}

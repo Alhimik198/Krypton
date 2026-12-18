@@ -61,6 +61,7 @@ namespace Krypton::Runtime
 			const RE::TESObjectREFR* a_deletedObjForOrigPos = nullptr);
 
 		std::optional<PlayerBookmark>                FindBookmark(std::string_view a_key) const;
+		bool                                         RemoveBookmark(std::string_view a_key);
 		std::unordered_map<std::string, PlayerBookmark> GetAllBookmarksMap() const;
 		std::size_t                                  GetBookmarkCount() const;
 

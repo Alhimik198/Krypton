@@ -23,6 +23,12 @@ namespace Krypton::UI::BuildSave
 			int         pick{ -1 };  // index into Sets()
 			std::string error;
 			bool        busy{ false };
+			bool        worldEdits{ true };  // ESL: also write changes of existing objects
+
+			// Check results (main thread -> render thread).
+			std::vector<B::CheckLine> check;
+			bool                      checking{ false };
+			std::string               checkedFor;  // request it was made for
 		};
 
 		State& S()
@@ -32,9 +38,27 @@ namespace Krypton::UI::BuildSave
 		}
 
 		// Result of the save task (main thread -> render thread).
-		std::mutex                 g_resultLock;
-		std::optional<std::string> g_result;
-		std::string                g_resultTarget;
+		std::mutex                               g_resultLock;
+		std::optional<std::string>               g_result;
+		std::string                              g_resultTarget;
+		std::optional<std::vector<B::CheckLine>> g_check;
+
+		std::string RequestKey(const B::SaveRequest& a_r)
+		{
+			return std::format("{}|{}|{}|{}", a_r.name, static_cast<int>(a_r.kind), a_r.isNew, a_r.worldEdits);
+		}
+
+		void StartCheck(const B::SaveRequest& a_req)
+		{
+			auto& s = S();
+			s.checking = true;
+			s.checkedFor = RequestKey(a_req);
+			Core::QueueMainTask([req = a_req]() {
+				auto lines = B::PlacementStore::GetSingleton()->Check(req);
+				std::scoped_lock lk(g_resultLock);
+				g_check = std::move(lines);
+			});
+		}
 
 		const char* KindLabel(B::SetKind a_kind) { return a_kind == B::SetKind::Esl ? "ESL" : "JSON"; }
 
@@ -75,6 +99,14 @@ namespace Krypton::UI::BuildSave
 				result.swap(g_result);
 				target = g_resultTarget;
 			}
+			{
+				std::scoped_lock lk(g_resultLock);
+				if (g_check) {
+					S().check = std::move(*g_check);
+					S().checking = false;
+					g_check.reset();
+				}
+			}
 			if (!result) {
 				return;
 			}
@@ -82,7 +114,9 @@ namespace Krypton::UI::BuildSave
 			s.busy = false;
 			if (result->empty()) {
 				s.open = false;
-				Widgets::Notify(TrF("Saved to {}.", target));
+				s.checkedFor.clear();
+				const auto note = B::PlacementStore::GetSingleton()->LastSaveNote();
+				Widgets::Notify(note.empty() ? TrF("Saved to {}.", target) : TrF("Saved to {}.", target) + "\n" + note);
 			} else {
 				s.error = Tr(result->c_str());
 			}
@@ -97,6 +131,15 @@ namespace Krypton::UI::BuildSave
 		const auto pending = store->Pending();
 		if (!pending.Any()) {
 			ImGui::TextColored(Theme::kMuted, "%s", Tr("All build edits are saved."));
+			if (const auto we = B::WorldEdits::Count(); we.Total() > 0) {
+				ImGui::SameLine();
+				if (ImGui::SmallButton(Tr("Save changes of existing objects to an ESL...##bsWE"))) {
+					Open();
+					S().esl = true;
+				}
+				Widgets::Tooltip(TrF("{} moved and {} deleted objects from plugins (Position tab, Delete object) can go into an ESL as overrides.",
+					we.moved, we.hidden).c_str());
+			}
 			return;
 		}
 		ImGui::TextColored(Theme::kWarn, "%s", TrF("Unsaved: {} new, {} moved, {} removed", pending.added, pending.moved, pending.removed).c_str());
@@ -206,6 +249,41 @@ namespace Krypton::UI::BuildSave
 			ImGui::PopTextWrapPos();
 		}
 
+		const bool eslTarget = req.kind == B::SetKind::Esl;
+		const auto we = B::WorldEdits::Count();
+		if (eslTarget) {
+			ImGui::Checkbox(TrF("Also write changes of existing objects ({} moved, {} deleted)##bsWE", we.moved, we.hidden).c_str(), &s.worldEdits);
+			Widgets::Tooltip(Tr("Objects from plugins moved with the Position tab or deleted with Delete object become overrides of their references "
+			                    "in this ESL (deleted ones are turned off, not removed). Krypton keeps applying its own rules too, so the game looks "
+			                    "the same with or without the ESL."));
+			req.worldEdits = s.worldEdits;
+		}
+		const bool hasWork = pending.Any() || (eslTarget && req.worldEdits && (we.Total() > 0 || !req.isNew));
+
+		// The check of what will be written.
+		ImGui::Separator();
+		if (s.checkedFor != RequestKey(req) && !s.checking && (store->ValidateSetName(req).empty() || !req.isNew)) {
+			StartCheck(req);
+		}
+		if (ImGui::SmallButton(Tr("Check again##bsChk"))) {
+			StartCheck(req);
+		}
+		if (s.checking) {
+			ImGui::SameLine();
+			ImGui::TextColored(Theme::kMuted, "%s", Tr("Checking..."));
+		}
+		if (!s.check.empty() && ImGui::BeginChild("##bsCheck", ImVec2(0.0f, std::min(220.0f, 22.0f * s.check.size() + 30.0f)), ImGuiChildFlags_Borders)) {
+			ImGui::PushTextWrapPos(0.0f);
+			for (const auto& line : s.check) {
+				const ImVec4 col = line.level == B::CheckLine::Level::Bad ? Theme::kBad : line.level == B::CheckLine::Level::Warn ? Theme::kWarn : Theme::kMuted;
+				ImGui::TextColored(col, "%s %s", line.level == B::CheckLine::Level::Info ? "-" : "!", line.text.c_str());
+			}
+			ImGui::PopTextWrapPos();
+		}
+		if (!s.check.empty()) {
+			ImGui::EndChild();
+		}
+
 		const auto check = store->ValidateSetName(req);
 		if (!check.empty() && !(s.existing && !sets.empty())) {
 			ImGui::TextColored(Theme::kWarn, "%s", Tr(check.c_str()));
@@ -216,7 +294,7 @@ namespace Krypton::UI::BuildSave
 			ImGui::PopTextWrapPos();
 		}
 		ImGui::Separator();
-		ImGui::BeginDisabled(s.busy || !check.empty() || !pending.Any());
+		ImGui::BeginDisabled(s.busy || !check.empty() || !hasWork);
 		if (Widgets::PrimaryButton(s.busy ? Tr("Saving...") : Tr("Save##bsDo"))) {
 			StartSave(req);
 		}

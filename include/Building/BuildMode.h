@@ -55,7 +55,21 @@ namespace Krypton::Building
 			RE::FormID   overlapRef{ 0 };   // an object its box runs into
 			RE::FormID   overlapBase{ 0 };
 			bool         onNavmesh{ false };  // NPCs walk where it stands
+			bool         cursorHit{ false };  // a surface is under the cursor (ruler points)
+			RE::NiPoint3 cursorPos{};
+			RE::NiPoint3 hoverSize{};  // width, depth, height of the object under the cursor (its bounds, scaled)
 		};
+
+		// Ruler (render thread): M turns it on; clicks then set its two ends instead of placing.
+		struct Ruler
+		{
+			bool         on{ false };
+			int          points{ 0 };  // 0: none yet, 1: first end set (the other follows the cursor), 2: both
+			RE::NiPoint3 a{};
+			RE::NiPoint3 b{};
+		};
+		Ruler GetRuler() const;
+		void  SetRuler(bool a_on);
 
 		Params GetParams() const;
 		Result GetResult() const;
@@ -93,6 +107,7 @@ namespace Krypton::Building
 		Params             params_;
 		Result             result_;
 		std::string        message_;
+		Ruler              ruler_;
 
 		void DropNow();
 

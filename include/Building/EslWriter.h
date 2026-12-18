@@ -1,6 +1,7 @@
 #pragma once
 
-// Writes a light plugin (.esl) holding placed objects as REFR records.
+// Writes a light plugin (.esl) holding placed objects as REFR records, and changes of existing
+// references (moved, scaled, turned off) as overrides of their records.
 //
 // A reference must sit in its cell's group, so the plugin also carries an override of each cell
 // (and, outdoors, of its worldspace). Those overrides are copied from the plugin that currently
@@ -24,6 +25,15 @@ namespace Krypton::Building::Esl
 		RE::NiPoint3  pos{};
 		RE::NiPoint3  rotRad{};
 		float         scale{ 1.0f };
+
+		// Change of an existing reference instead of a new one: its record is copied from the plugin
+		// that wins it (every field kept), then the pose and / or the "initially disabled" flag change.
+		bool        isEdit{ false };
+		FormKey     ref;
+		std::string source;
+		std::string name;              // map marker name in the game's language (localized sources)
+		bool        keepPose{ false };  // leave position, rotation and scale as the source has them
+		bool        disable{ false };
 	};
 
 	struct CellEntry
@@ -35,6 +45,7 @@ namespace Krypton::Building::Esl
 		FormKey               world;   // exterior only
 		std::int32_t          x{ 0 };
 		std::int32_t          y{ 0 };
+		bool                  persistentCell{ false };  // the worldspace's persistent cell (not in the grid)
 		std::vector<RefEntry> refs;
 	};
 

@@ -1,0 +1,224 @@
+#include "Building/WorldEdits.h"
+#include "Override/OverrideGenerator.h"
+#include "Runtime/TransformOverrideEngine.h"
+#include "Utils/FormUtils.h"
+
+#include <nlohmann/json.hpp>
+
+namespace Krypton::Building
+{
+	namespace FormKeys
+	{
+		std::optional<Esl::FormKey> KeyOf(const RE::TESForm* a_form)
+		{
+			auto* file = a_form && !a_form->IsDynamicForm() ? a_form->GetFile(0) : nullptr;
+			if (!file) {
+				return std::nullopt;
+			}
+			const auto id = a_form->GetFormID();
+			return Esl::FormKey{ std::string{ file->GetFilename() }, file->IsLight() ? (id & 0xFFF) : (id & 0x00FFFFFF) };
+		}
+
+		std::optional<Esl::FormKey> FromSpec(std::string_view a_spec)
+		{
+			const auto tilde = a_spec.find('~');
+			if (tilde == std::string_view::npos) {
+				return std::nullopt;
+			}
+			try {
+				return Esl::FormKey{ std::string{ FormUtils::Trim(a_spec.substr(tilde + 1)) },
+					static_cast<std::uint32_t>(std::stoul(std::string{ a_spec.substr(0, tilde) }, nullptr, 16)) };
+			} catch (...) {
+				return std::nullopt;
+			}
+		}
+
+		std::string Winner(const RE::TESForm* a_form)
+		{
+			auto* file = a_form ? a_form->GetFile(-1) : nullptr;
+			return file ? std::string{ file->GetFilename() } : std::string{};
+		}
+
+		std::string NameOf(const RE::TESForm* a_form)
+		{
+			const char* n = a_form ? a_form->GetName() : nullptr;
+			return n ? n : "";
+		}
+	}
+
+	namespace WorldEdits
+	{
+		namespace
+		{
+			// "Delete object" writes [Transforms] lines with flags(0x800) to Krypton's BOS ini.
+			std::vector<std::string> DeletedSpecs()
+			{
+				std::vector<std::string> out;
+				std::ifstream            in(Override::OverrideGenerator::GetOutputIniPath());
+				std::string              line;
+				bool                     inTransforms = false;
+				while (std::getline(in, line)) {
+					const auto t = FormUtils::Trim(line);
+					if (t.empty() || t[0] == ';' || t[0] == '#') {
+						continue;
+					}
+					if (t[0] == '[') {
+						inTransforms = FormUtils::IEquals(t, "[Transforms]");
+						continue;
+					}
+					const auto bar = t.find('|');
+					if (inTransforms && bar != std::string::npos && FormUtils::ToLower(t).find("flags(0x00000800)") != std::string::npos) {
+						out.push_back(FormUtils::Trim(std::string_view{ t }.substr(0, bar)));
+					}
+				}
+				return out;
+			}
+
+			std::mutex                            g_countLock;
+			Counts                                g_count;
+			std::chrono::steady_clock::time_point g_countAt{};
+		}
+
+		Counts Count()
+		{
+			std::scoped_lock lk(g_countLock);
+			const auto       now = std::chrono::steady_clock::now();
+			if (g_countAt.time_since_epoch().count() != 0 && now - g_countAt < std::chrono::seconds(3)) {
+				return g_count;
+			}
+			g_countAt = now;
+			Counts c;
+			for (const auto& r : Runtime::TransformOverrideEngine::GetSingleton()->GetAllRecords()) {
+				c.moved += (r.enabled && r.hasTransform && !r.refSpec.empty()) ? 1 : 0;
+			}
+			c.hidden = DeletedSpecs().size();
+			g_count = c;
+			return c;
+		}
+
+		std::vector<WorldEdit> Collect(const std::vector<WorldEdit>& a_previous, std::size_t& a_skipped)
+		{
+			a_skipped = 0;
+			std::map<std::string, WorldEdit> wanted;  // by lower-case spec
+			for (const auto& r : Runtime::TransformOverrideEngine::GetSingleton()->GetAllRecords()) {
+				if (!r.enabled || !r.hasTransform || r.refSpec.empty()) {
+					continue;
+				}
+				auto& e = wanted[FormUtils::ToLower(r.refSpec)];
+				e.refSpec = r.refSpec;
+				e.label = r.displayName;
+				e.moved = true;
+				e.pos = { r.posX, r.posY, r.posZ };
+				e.rotDeg = { r.rotX, r.rotY, r.rotZ };
+				e.scale = r.scale;
+			}
+			for (const auto& spec : DeletedSpecs()) {
+				auto& e = wanted[FormUtils::ToLower(spec)];
+				e.refSpec = spec;
+				e.disable = true;
+			}
+			std::map<std::string, const WorldEdit*> before;
+			for (const auto& e : a_previous) {
+				before[FormUtils::ToLower(e.refSpec)] = &e;
+			}
+
+			std::vector<WorldEdit> out;
+			for (auto& [key, e] : wanted) {
+				auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(FormUtils::ResolveFormSpec(e.refSpec));
+				auto* cell = ref ? ref->GetSaveParentCell() : nullptr;
+				if (ref && !cell) {
+					cell = ref->GetParentCell();
+				}
+				if (ref && cell && !ref->IsDynamicForm()) {
+					e.source = FormKeys::Winner(ref);
+					e.cellSpec = FormUtils::FormatBosFormSpec(cell);
+					auto* world = cell->IsInteriorCell() ? nullptr : cell->GetRuntimeData().worldSpace;
+					e.worldSpec = world ? FormUtils::FormatBosFormSpec(world) : std::string{};
+					e.persistentCell = world && world->persistentCell == cell;
+					if (const auto* mm = ref->extraList.GetByType<RE::ExtraMapMarker>(); mm && mm->mapData) {
+						e.name = mm->mapData->locationName.GetFullName();
+					}
+					if (e.label.empty()) {
+						e.label = FormUtils::GetDisplayName(ref->GetBaseObject() ? static_cast<const RE::TESForm*>(ref->GetBaseObject()) : ref);
+					}
+				} else if (const auto it = before.find(key); it != before.end()) {
+					const auto& b = *it->second;
+					e.source = b.source;
+					e.name = b.name;
+					e.cellSpec = b.cellSpec;
+					e.worldSpec = b.worldSpec;
+					e.persistentCell = b.persistentCell;
+					if (e.label.empty()) {
+						e.label = b.label;
+					}
+				} else {
+					++a_skipped;
+					logger::info("[ESL] {} is not loaded and was never saved before: left out (visit its cell and save again).", e.refSpec);
+					continue;
+				}
+				if (e.source.empty() || e.cellSpec.empty()) {
+					++a_skipped;
+					continue;
+				}
+				out.push_back(std::move(e));
+			}
+			return out;
+		}
+
+		nlohmann::json ToJson(const WorldEdit& a_e)
+		{
+			nlohmann::json j{ { "ref", a_e.refSpec }, { "source", a_e.source }, { "cell", a_e.cellSpec } };
+			if (!a_e.label.empty()) {
+				j["label"] = a_e.label;
+			}
+			if (!a_e.worldSpec.empty()) {
+				j["world"] = a_e.worldSpec;
+			}
+			if (a_e.persistentCell) {
+				j["persistentCell"] = true;
+			}
+			if (!a_e.name.empty()) {
+				j["name"] = a_e.name;
+			}
+			if (a_e.moved) {
+				j["pos"] = { a_e.pos.x, a_e.pos.y, a_e.pos.z };
+				j["rot"] = { a_e.rotDeg.x, a_e.rotDeg.y, a_e.rotDeg.z };
+				j["scale"] = a_e.scale;
+			}
+			if (a_e.disable) {
+				j["disable"] = true;
+			}
+			return j;
+		}
+
+		std::optional<WorldEdit> FromJson(const nlohmann::json& a_j)
+		{
+			if (!a_j.is_object()) {
+				return std::nullopt;
+			}
+			WorldEdit e;
+			e.refSpec = a_j.value("ref", std::string{});
+			e.source = a_j.value("source", std::string{});
+			e.cellSpec = a_j.value("cell", std::string{});
+			e.worldSpec = a_j.value("world", std::string{});
+			e.persistentCell = a_j.value("persistentCell", false);
+			e.label = a_j.value("label", std::string{});
+			e.name = a_j.value("name", std::string{});
+			e.disable = a_j.value("disable", false);
+			const auto vec = [&](const char* a_key, RE::NiPoint3& a_out) {
+				if (const auto it = a_j.find(a_key); it != a_j.end() && it->is_array() && it->size() == 3) {
+					a_out = { (*it)[0].get<float>(), (*it)[1].get<float>(), (*it)[2].get<float>() };
+					return true;
+				}
+				return false;
+			};
+			e.moved = vec("pos", e.pos);
+			vec("rot", e.rotDeg);
+			e.scale = a_j.value("scale", 1.0f);
+			if (e.refSpec.empty() || e.source.empty() || e.cellSpec.empty()) {
+				return std::nullopt;
+			}
+			return e;
+		}
+	}
+}
