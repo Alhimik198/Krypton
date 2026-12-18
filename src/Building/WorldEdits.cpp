@@ -125,9 +125,17 @@ namespace Krypton::Building
 			std::vector<WorldEdit> out;
 			for (auto& [key, e] : wanted) {
 				auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(FormUtils::ResolveFormSpec(e.refSpec));
-				auto* cell = ref ? ref->GetSaveParentCell() : nullptr;
+				// The cell its record sits in: the grid cell, or the worldspace's persistent cell for a
+				// persistent reference outdoors. (GetSaveParentCell() also answers the persistent cell
+				// for references the game made persistent while playing, which plugins keep in grid cells.)
+				auto* cell = ref ? ref->GetParentCell() : nullptr;
+				if (ref && ref->IsPersistent() && cell && !cell->IsInteriorCell()) {
+					if (auto* world = cell->GetRuntimeData().worldSpace; world && world->persistentCell) {
+						cell = world->persistentCell;
+					}
+				}
 				if (ref && !cell) {
-					cell = ref->GetParentCell();
+					cell = ref->GetSaveParentCell();
 				}
 				if (ref && cell && !ref->IsDynamicForm()) {
 					e.source = FormKeys::Winner(ref);

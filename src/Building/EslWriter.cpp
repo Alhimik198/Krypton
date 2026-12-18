@@ -169,6 +169,16 @@ namespace Krypton::Building::Esl
 					default: return false;
 					}
 				}, Tag("REFR"), a_refID);
+				if (!rec && !a_interior) {
+					// Not where the game has it now (another cell or block in this plugin): look through
+					// the whole worldspace.
+					foundIn_ = 0;
+					rec = FindTop(Tag("WRLD"), [&](const Header& a_g) {
+						return a_g.formIDOrType != 1 || a_g.flagsOrLabel == a_worldID;
+					}, Tag("REFR"), a_refID);
+					logger::info("[ESL] {:08X} in {}: not under cell {:08X} ({}, {}){}; search of the whole world {}.", a_refID, name_, a_cellID,
+						a_x, a_y, a_persistentCell ? " (persistent)" : "", rec ? "found it" : "did not find it either");
+				}
 				a_persistent = foundIn_ == 8;
 				return rec;
 			}
