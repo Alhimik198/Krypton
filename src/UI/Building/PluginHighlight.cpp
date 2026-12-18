@@ -303,7 +303,7 @@ namespace Krypton::UI::PluginHighlight
 	void DrawSection()
 	{
 		auto& o = Opt();
-		if (!ImGui::CollapsingHeader(Tr("Plugin colors###buildPluginColors"))) {
+		if (!ImGui::CollapsingHeader(Tr("Plugin colors###buildPluginColors"), ImGuiTreeNodeFlags_DefaultOpen)) {
 			return;
 		}
 		ImGui::Checkbox(Tr("Color objects by plugin"), &o.enabled);

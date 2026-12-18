@@ -46,6 +46,7 @@ namespace Krypton::UI::BuildTiles
 		}
 		if (ImGui::BeginPopupContextItem("##tileMenu")) {
 			FavoriteMenu(a_e.formID);
+			TileExtraMenu(a_e);
 			ImGui::EndPopup();
 		}
 		const bool hovered = ImGui::IsItemHovered();
@@ -102,30 +103,21 @@ namespace Krypton::UI::BuildTiles
 		return e;
 	}
 
-	void DrawTileGrid(const char* a_id, std::size_t a_count, float a_height, const std::function<void(std::size_t, float)>& a_tile)
+	namespace
 	{
-		if (!ImGui::BeginChild(a_id, ImVec2(0.0f, a_height), ImGuiChildFlags_Borders)) {
-			ImGui::EndChild();
-			return;
+		float g_tileScale{ 1.0f };
+	}
+
+	float TileScale() { return g_tileScale; }
+	void  SetTileScale(float a_scale) { g_tileScale = std::clamp(a_scale, 0.6f, 2.0f); }
+	float TileSide() { return std::round(ImGui::GetFontSize() * 6.0f * g_tileScale); }
+
+	void HandleTileZoom()
+	{
+		const auto& io = ImGui::GetIO();
+		if (io.KeyCtrl && io.MouseWheel != 0.0f && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) {
+			SetTileScale(g_tileScale + (io.MouseWheel > 0.0f ? 0.1f : -0.1f));
+			ImGui::SetScrollY(ImGui::GetScrollY());  // the wheel zooms instead of scrolling
 		}
-		const float side = std::round(ImGui::GetFontSize() * 6.5f);
-		const float gap = 6.0f;
-		const int   cols = std::max(1, static_cast<int>((ImGui::GetContentRegionAvail().x + gap) / (side + gap)));
-		const int   count = static_cast<int>(a_count);
-		ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
-		ImGuiListClipper clip;
-		clip.Begin((count + cols - 1) / cols, side + ImGui::GetTextLineHeight() + 6.0f + gap);
-		while (clip.Step()) {
-			for (int line = clip.DisplayStart; line < clip.DisplayEnd; ++line) {
-				for (int col = 0; col < cols && line * cols + col < count; ++col) {
-					if (col > 0) {
-						ImGui::SameLine();
-					}
-					a_tile(static_cast<std::size_t>(line * cols + col), side);
-				}
-			}
-		}
-		ImGui::PopStyleVar();
-		ImGui::EndChild();
 	}
 }

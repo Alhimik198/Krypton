@@ -29,8 +29,6 @@ namespace Krypton::UI::BuildTiles
 			std::vector<PaletteItem>              items;
 			std::atomic<bool>                     pending{ false };
 			std::chrono::steady_clock::time_point at{};
-			float                                 radius{ 3000.0f };
-			char                                  filter[64]{};
 		};
 
 		Palette& P()
@@ -96,65 +94,29 @@ namespace Krypton::UI::BuildTiles
 		}
 	}
 
-	void DrawCellPalette()
+	std::vector<std::pair<RE::FormID, std::size_t>> AroundHere(float a_radius)
 	{
-		auto& p = P();
-		if (!ImGui::CollapsingHeader(Tr("Used around here###buildPalette"))) {
-			return;
-		}
-		ImGui::TextColored(Theme::kMuted, "%s", Tr("Base objects already standing in this cell (indoors) or within the distance (outdoors), most used first."));
+		auto&      p = P();
 		const auto now = std::chrono::steady_clock::now();
 		if (now - p.at > std::chrono::milliseconds(1500) && !p.pending.exchange(true)) {
 			p.at = now;
-			Core::QueueMainTask([r = p.radius]() {
-				CollectPalette(r);
+			Core::QueueMainTask([a_radius]() {
+				CollectPalette(a_radius);
 				P().pending.store(false);
 			});
 		}
-		ImGui::SetNextItemWidth(160.0f);
-		ImGui::SliderFloat(Tr("Distance##pal"), &p.radius, 500.0f, 8000.0f, "%.0f");
-		ImGui::SameLine();
-		ImGui::SetNextItemWidth(-1.0f);
-		ImGui::InputTextWithHint("##palFilter", Tr("Filter"), p.filter, sizeof(p.filter));
-
-		std::vector<PaletteItem> items;
-		{
-			std::scoped_lock lk(p.lock);
-			items = p.items;
+		std::vector<std::pair<RE::FormID, std::size_t>> out;
+		std::scoped_lock                                lk(p.lock);
+		out.reserve(p.items.size());
+		for (const auto& it : p.items) {
+			out.emplace_back(it.base, it.count);
 		}
-		const auto filter = FormUtils::ToLower(p.filter);
-		auto*      catalog = B::BuildCatalog::GetSingleton();
-		std::vector<std::pair<const B::CatalogEntry*, std::size_t>> rows;
-		for (const auto& it : items) {
-			if (const auto* e = catalog->Find(it.base); e && (filter.empty() || e->haystack.find(filter) != std::string::npos)) {
-				rows.emplace_back(e, it.count);
-			}
-		}
-		if (rows.empty()) {
-			ImGui::TextColored(Theme::kMuted, "%s", catalog->IsReady() ? Tr("Nothing placeable around here.") : Tr("The catalog is still loading..."));
-			return;
-		}
-		const auto current = B::BuildMode::GetSingleton()->Base();
-		const auto favorites = FavoriteSet();
-		DrawTileGrid("##palTiles", rows.size(), 300.0f, [&](std::size_t a_i, float a_side) {
-			const auto& [e, n] = rows[a_i];
-			DrawTile(*e, a_side, e->formID == current, favorites.contains(e->formID), [n = n]() {
-				const ImVec2 at = ImGui::GetItemRectMin();
-				const auto   text = std::format("x{}", n);
-				const ImVec2 ts = ImGui::CalcTextSize(text.c_str());
-				auto*        dl = ImGui::GetWindowDrawList();
-				dl->AddRectFilled(ImVec2(at.x + 2.0f, at.y + 2.0f), ImVec2(at.x + ts.x + 8.0f, at.y + ts.y + 4.0f), IM_COL32(10, 12, 14, 200), 3.0f);
-				dl->AddText(ImVec2(at.x + 5.0f, at.y + 3.0f), IM_COL32(235, 235, 235, 255), text.c_str());
-			});
-		});
+		return out;
 	}
 
 	void DrawPlaces()
 	{
 		auto& pl = Pl();
-		if (!ImGui::CollapsingHeader(Tr("Places###buildPlaces"))) {
-			return;
-		}
 		{
 			std::scoped_lock lk(g_placeMsgLock);
 			if (!g_placeMsg.empty()) {

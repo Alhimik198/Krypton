@@ -399,7 +399,7 @@ namespace Krypton::Building
 		const float  step = io.KeyCtrl ? 1.0f : (p.snap ? kGrid : 8.0f);
 
 		// Keys (not while typing in a text field or while a dialog asks something).
-		if (!io.WantTextInput && !UI::Widgets::IsDialogOpen() && !UI::BuildSave::IsOpen()) {
+		if (!io.WantTextInput && !UI::Widgets::IsDialogOpen() && !UI::BuildSave::IsOpen() && !UI::BuildQuick::IsOpen()) {
 			// Undo / redo of edits, also while the Krypton window is closed.
 			if (io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false)) {
 				Preview::PreviewSession::GetSingleton()->UndoEdit();

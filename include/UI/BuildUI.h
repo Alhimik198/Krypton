@@ -14,6 +14,13 @@ namespace Krypton::UI
 		void Draw();  // render thread, while build mode is on
 	}
 
+	// Space in build mode: a search box at the mouse to take another object. Render thread.
+	namespace BuildQuick
+	{
+		void Draw();
+		bool IsOpen();
+	}
+
 	namespace BuildSave
 	{
 		// "Unsaved edits" line with Save / Revert, and the save window it opens. Render thread.

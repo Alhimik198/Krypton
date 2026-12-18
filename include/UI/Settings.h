@@ -18,6 +18,7 @@ namespace Krypton::UI
 		bool        leftDockOpen{ true };
 		bool        rightDockOpen{ true };
 		std::vector<std::string> recentRefs;  // most recent first, "spec|display name"
+		std::string buildUi;  // Build section state (tab, filters, tile size...), JSON text owned by BuildPanel
 	};
 
 	class Settings

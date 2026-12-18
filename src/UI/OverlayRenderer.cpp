@@ -479,6 +479,7 @@ namespace Krypton::UI
 				Building::BuildMode::GetSingleton()->Frame(io.MousePos.x, io.MousePos.y, io.DisplaySize.x, io.DisplaySize.y, canInteractScene,
 					visible && freeLook);
 				BuildHud::Draw();
+				BuildQuick::Draw();
 			}
 
 			const bool gizmoCaptured = !building && TransformGizmo::GetSingleton()->RenderAndHandleInput(

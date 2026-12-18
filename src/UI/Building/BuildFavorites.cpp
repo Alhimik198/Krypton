@@ -68,7 +68,7 @@ namespace Krypton::UI::BuildTiles
 
 		void DrawGrid(const B::FavoriteGroup& a_g, RE::FormID a_current)
 		{
-			const float side = std::round(ImGui::GetFontSize() * 5.5f);
+			const float side = TileSide();
 			const float gap = 6.0f;
 			const int   cols = std::max(1, static_cast<int>((ImGui::GetContentRegionAvail().x + gap) / (side + gap)));
 			ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
@@ -197,10 +197,6 @@ namespace Krypton::UI::BuildTiles
 		for (const auto& g : groups) {
 			total += g.items.size();
 		}
-		if (!ImGui::CollapsingHeader(TrF("Favorites ({})###buildFav", total).c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
-			return;
-		}
-
 		// Group chips: click shows the group, drop a tile on one to move it there, right-click for more.
 		if (Widgets::Chip(Tr("All##fav"), v.group.empty())) {
 			v.group.clear();

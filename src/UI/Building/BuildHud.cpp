@@ -238,6 +238,7 @@ namespace Krypton::UI
 			Key("C", Tr("take the same"));
 			Key("Shift+C", Tr("to favorites"));
 			Key("X", Tr("remove placed"));
+			Key(Tr("Space"), Tr("find an object"));
 			Key("M", Tr("ruler"));
 			Key("Ctrl+Z / Y", Tr("undo / redo"));
 			Key("Esc", p.pinned ? Tr("release") : Tr("put away"));

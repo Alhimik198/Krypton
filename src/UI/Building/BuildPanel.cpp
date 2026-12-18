@@ -10,12 +10,16 @@
 #include "UI/Localization.h"
 #include "UI/ModelPreview.h"
 #include "UI/PanelRegistry.h"
+#include "UI/Settings.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 #include "Utils/FormUtils.h"
 
-// "Build" section: search the catalog of placeable objects, take one into the hand, see and manage
-// the objects placed so far. The toolbar gets a Build switch.
+#include <nlohmann/json.hpp>
+
+// "Build" section, in tabs: Objects (one browser over the catalog, favorites, objects used around
+// here and recent ones, with the object in hand beside it), Placed, World view, Places, Options.
+// The toolbar gets a Build switch. The section's state is kept in the UI settings.
 
 namespace Krypton::UI
 {
@@ -30,20 +34,112 @@ namespace Krypton::UI
 		[[maybe_unused]] constexpr const char* kStatusPrefixes[] = { TrN("Placed object"), TrN("Removed placed object"),
 			TrN("Moved placed object"), TrN("Build edits were reverted since; nothing to do.") };
 
-		struct CatalogView
+		enum class Source : int { All, Favorites, Around, Recent };
+		enum class Sort : int { Default, Name, Plugin, Type, Size, Placed };
+
+		struct Row
 		{
-			char                     query[128]{};
-			int                      type{ -1 };  // index into BuildCatalog::Types(), -1 = all
-			std::string              lastQuery{ "\x01" };
-			int                      lastType{ -2 };
-			int                      plugin{ -1 };  // index into BuildCatalog::Plugins(), -1 = all
-			int                      lastPlugin{ -2 };
-			char                     pluginQuery[64]{};
-			std::vector<std::size_t> rows;
-			bool                     tiles{ true };
+			const B::CatalogEntry* e{ nullptr };
+			std::size_t            count{ 0 };  // "Around here": how many stand there
 		};
 
-		CatalogView g_view;
+		struct View
+		{
+			char   query[128]{};
+			char   pluginQuery[64]{};
+			int    type{ -1 };    // index into BuildCatalog::Types(), -1 = all
+			int    plugin{ -1 };  // index into BuildCatalog::Plugins(), -1 = all
+			Source source{ Source::All };
+			Sort   sort{ Sort::Default };
+			bool   tiles{ true };
+			float  radius{ 3000.0f };
+			int    tab{ 0 };
+			int    cursor{ -1 };  // keyboard selection in rows
+			bool   scrollToCursor{ false };
+			int    cols{ 1 };
+
+			// "All" rows are cached (the catalog can hold tens of thousands of objects).
+			std::string      lastQuery{ "\x01" };
+			int              lastType{ -2 };
+			int              lastPlugin{ -2 };
+			Sort             lastSort{ static_cast<Sort>(-1) };
+			std::vector<Row> allRows;
+			std::vector<int> typeCounts;  // per type, within the plugin filter
+			int              typeCountsPlugin{ -2 };
+
+			// Persistence.
+			bool                                  loaded{ false };
+			bool                                  tabPending{ false };
+			std::string                           pluginToRestore;
+			std::string                           saved;
+			std::chrono::steady_clock::time_point checkedAt{};
+		};
+
+		View g_view;
+
+		// ---- state kept between game starts ----
+
+		std::string StateJson(const View& a_v)
+		{
+			const auto& plugins = B::BuildCatalog::GetSingleton()->Plugins();
+			const auto  types = B::BuildCatalog::Types();
+			nlohmann::json j;
+			j["tab"] = a_v.tab;
+			j["source"] = static_cast<int>(a_v.source);
+			j["sort"] = static_cast<int>(a_v.sort);
+			j["tiles"] = a_v.tiles;
+			j["tileScale"] = BuildTiles::TileScale();
+			j["radius"] = a_v.radius;
+			j["type"] = a_v.type >= 0 ? static_cast<int>(types[a_v.type]) : -1;
+			j["plugin"] = a_v.plugin >= 0 && a_v.plugin < static_cast<int>(plugins.size()) ? plugins[a_v.plugin].name : a_v.pluginToRestore;
+			return j.dump();
+		}
+
+		void LoadState(View& a_v)
+		{
+			a_v.loaded = true;
+			const auto& text = Settings::GetSingleton()->Get().buildUi;
+			if (text.empty()) {
+				return;
+			}
+			try {
+				const auto j = nlohmann::json::parse(text);
+				a_v.tab = std::clamp(j.value("tab", 0), 0, 4);
+				a_v.tabPending = true;
+				a_v.source = static_cast<Source>(std::clamp(j.value("source", 0), 0, 3));
+				a_v.sort = static_cast<Sort>(std::clamp(j.value("sort", 0), 0, 5));
+				a_v.tiles = j.value("tiles", true);
+				BuildTiles::SetTileScale(j.value("tileScale", 1.0f));
+				a_v.radius = std::clamp(j.value("radius", 3000.0f), 500.0f, 8000.0f);
+				const int  type = j.value("type", -1);
+				const auto types = B::BuildCatalog::Types();
+				for (int i = 0; i < static_cast<int>(types.size()); ++i) {
+					if (static_cast<int>(types[i]) == type) {
+						a_v.type = i;
+					}
+				}
+				a_v.pluginToRestore = j.value("plugin", std::string{});
+			} catch (...) {
+			}
+			a_v.saved = text;
+		}
+
+		void KeepState(View& a_v)
+		{
+			const auto now = std::chrono::steady_clock::now();
+			if (now - a_v.checkedAt < std::chrono::seconds(1)) {
+				return;
+			}
+			a_v.checkedAt = now;
+			auto state = StateJson(a_v);
+			if (state != a_v.saved) {
+				a_v.saved = state;
+				Settings::GetSingleton()->Edit().buildUi = std::move(state);
+				Settings::GetSingleton()->SaveAsync();
+			}
+		}
+
+		// ---- filters ----
 
 		void ShowPlugin(const std::string& a_plugin)
 		{
@@ -53,137 +149,167 @@ namespace Krypton::UI
 					g_view.plugin = i;
 					g_view.type = -1;
 					g_view.query[0] = '\0';
+					g_view.source = Source::All;
+					g_view.tab = 0;
+					g_view.tabPending = true;
 					return;
 				}
 			}
 		}
 
-		void DrawTiles(const CatalogView& a_v, RE::FormID a_current)
+		bool Passes(const View& a_v, const B::CatalogEntry& a_e, const std::string& a_needle)
 		{
-			const auto& all = B::BuildCatalog::GetSingleton()->Entries();
-			if (!ImGui::BeginChild("##buildTiles", ImVec2(0.0f, 360.0f), ImGuiChildFlags_Borders)) {
-				ImGui::EndChild();
-				return;
+			if (a_v.type >= 0 && a_e.type != B::BuildCatalog::Types()[a_v.type]) {
+				return false;
 			}
-			const float side = std::round(ImGui::GetFontSize() * 6.5f);
-			const float gap = 6.0f;
-			const int   cols = std::max(1, static_cast<int>((ImGui::GetContentRegionAvail().x + gap) / (side + gap)));
-			const int   count = static_cast<int>(a_v.rows.size());
-			const int   lines = (count + cols - 1) / cols;
-			const auto  favorites = BuildTiles::FavoriteSet();
-			ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
-			ImGuiListClipper clip;
-			clip.Begin(lines, side + ImGui::GetTextLineHeight() + 6.0f + gap);
-			while (clip.Step()) {
-				for (int line = clip.DisplayStart; line < clip.DisplayEnd; ++line) {
-					for (int col = 0; col < cols; ++col) {
-						const int i = line * cols + col;
-						if (i >= count) {
-							break;
-						}
-						if (col > 0) {
-							ImGui::SameLine();
-						}
-						const auto& e = all[a_v.rows[i]];
-						DrawTile(e, side, e.formID == a_current, favorites.contains(e.formID));
+			if (a_v.plugin >= 0 && a_e.pluginIndex != a_v.plugin) {
+				return false;
+			}
+			return a_needle.empty() || a_e.haystack.find(a_needle) != std::string::npos;
+		}
+
+		bool Filtering(const View& a_v)
+		{
+			return a_v.type >= 0 || a_v.plugin >= 0 || !FormUtils::Trim(a_v.query).empty();
+		}
+
+		void SortRows(std::vector<Row>& a_rows, Sort a_sort)
+		{
+			const auto name = [](const Row& r) -> const std::string& { return r.e->editorID.empty() ? r.e->name : r.e->editorID; };
+			const auto byName = [&](const Row& a, const Row& b) { return _stricmp(name(a).c_str(), name(b).c_str()) < 0; };
+			switch (a_sort) {
+			case Sort::Name:
+				std::ranges::stable_sort(a_rows, byName);
+				break;
+			case Sort::Plugin:
+				std::ranges::stable_sort(a_rows, [&](const Row& a, const Row& b) {
+					return a.e->pluginIndex != b.e->pluginIndex ? a.e->pluginIndex < b.e->pluginIndex : byName(a, b);
+				});
+				break;
+			case Sort::Type:
+				std::ranges::stable_sort(a_rows, [](const Row& a, const Row& b) { return static_cast<int>(a.e->type) < static_cast<int>(b.e->type); });
+				break;
+			case Sort::Size:
+				{
+					// Only models already looked at (thumbnail drawn) have a size; the rest go last.
+					std::unordered_map<RE::FormID, float> volume;
+					for (const auto& r : a_rows) {
+						const auto info = ModelPreview::GetInfo(r.e->formID);
+						volume[r.e->formID] = info.ready && !info.failed ? info.size.x * info.size.y * info.size.z : -1.0f;
 					}
+					std::ranges::stable_sort(a_rows, [&](const Row& a, const Row& b) { return volume[a.e->formID] > volume[b.e->formID]; });
+					break;
 				}
+			case Sort::Placed:
+				{
+					std::unordered_map<RE::FormID, int> placed;
+					for (const auto& row : B::PlacementStore::GetSingleton()->Rows()) {
+						++placed[row.data.baseID];
+					}
+					std::ranges::stable_sort(a_rows, [&](const Row& a, const Row& b) { return placed[a.e->formID] > placed[b.e->formID]; });
+					break;
+				}
+			default:
+				break;
 			}
-			ImGui::PopStyleVar();
-			ImGui::EndChild();
 		}
 
-		// The object in hand, turned around in 3D, with its size.
-		void DrawPreview()
+		void RefreshAll(View& a_v)
 		{
-			const auto base = B::BuildMode::GetSingleton()->Base();
-			if (!ImGui::CollapsingHeader(Tr("Preview###buildPreview"), ImGuiTreeNodeFlags_DefaultOpen)) {
-				return;
-			}
-			if (base == 0) {
-				ImGui::TextColored(Theme::kMuted, "%s", Tr("Pick an object below to see it here."));
-				return;
-			}
-			const float side = std::clamp(ImGui::GetContentRegionAvail().x * 0.45f, 160.0f, 300.0f);
-			ModelPreview::Viewer(base, side);
-			ImGui::SameLine();
-			ImGui::BeginGroup();
-			const auto* e = B::BuildCatalog::GetSingleton()->Find(base);
-			ImGui::TextColored(Theme::kAccent, "%s", BuildLabel(base).c_str());
-			if (e) {
-				if (!e->name.empty() && e->name != e->editorID) {
-					ImGui::TextUnformatted(e->name.c_str());
-				}
-				ImGui::TextColored(Theme::kMuted, "%s", std::format("{}  {:08X}", Tr(B::BuildCatalog::TypeLabel(e->type)), e->formID).c_str());
-				ImGui::TextColored(Theme::kMuted, "%s", e->plugin.c_str());
-				if (ImGui::IsItemHovered()) {
-					ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-				}
-				if (ImGui::IsItemClicked()) {
-					ShowPlugin(e->plugin);
-				}
-				Widgets::Tooltip(Tr("Click to list only the objects of this plugin in the catalog."));
-			}
-			if (const auto info = ModelPreview::GetInfo(base); info.ready && !info.failed) {
-				ImGui::TextUnformatted(TrF("Size: {:.0f} x {:.0f} x {:.0f}", info.size.x, info.size.y, info.size.z).c_str());
-				ImGui::TextColored(Theme::kMuted, "%s", TrF("{} triangles", info.triangles).c_str());
-			}
-			if (e) {
-				ImGui::PushTextWrapPos(0.0f);
-				ImGui::TextColored(Theme::kMuted, "%s", e->model.c_str());
-				ImGui::PopTextWrapPos();
-			}
-			const auto group = B::Favorites::GetSingleton()->GroupOf(base);
-			if (ImGui::SmallButton(group ? TrF("In favorites: {}##bpFav", *group).c_str() : Tr("Add to favorites...##bpFav"))) {
-				ImGui::OpenPopup("##bpFavMenu");
-			}
-			if (ImGui::BeginPopup("##bpFavMenu")) {
-				BuildTiles::FavoriteMenu(base);
-				ImGui::EndPopup();
-			}
-			ImGui::EndGroup();
-		}
-
-		void Refilter(CatalogView& a_v)
-		{
-			if (a_v.lastQuery == a_v.query && a_v.lastType == a_v.type && a_v.lastPlugin == a_v.plugin) {
+			if (a_v.lastQuery == a_v.query && a_v.lastType == a_v.type && a_v.lastPlugin == a_v.plugin && a_v.lastSort == a_v.sort) {
 				return;
 			}
 			a_v.lastQuery = a_v.query;
 			a_v.lastType = a_v.type;
 			a_v.lastPlugin = a_v.plugin;
-			a_v.rows.clear();
-			const auto& all = B::BuildCatalog::GetSingleton()->Entries();
-			const auto  types = B::BuildCatalog::Types();
+			a_v.lastSort = a_v.sort;
+			a_v.allRows.clear();
 			const auto  needle = FormUtils::ToLower(FormUtils::Trim(a_v.query));
-			for (std::size_t i = 0; i < all.size(); ++i) {
-				if (a_v.type >= 0 && all[i].type != types[a_v.type]) {
-					continue;
+			for (const auto& e : B::BuildCatalog::GetSingleton()->Entries()) {
+				if (Passes(a_v, e, needle)) {
+					a_v.allRows.push_back({ &e, 0 });
 				}
-				if (a_v.plugin >= 0 && all[i].pluginIndex != a_v.plugin) {
-					continue;
-				}
-				if (!needle.empty() && all[i].haystack.find(needle) == std::string::npos) {
-					continue;
-				}
-				a_v.rows.push_back(i);
 			}
+			SortRows(a_v.allRows, a_v.sort);  // Default = the catalog's name order
+			a_v.cursor = a_v.allRows.empty() ? -1 : std::min(a_v.cursor, static_cast<int>(a_v.allRows.size()) - 1);
 		}
 
-		// "Plugin: All" button with a searchable list of plugins in load order.
-		void DrawPluginPicker(CatalogView& a_v)
+		// Rows of the current source (pointer to the cached list for "All").
+		const std::vector<Row>& CurrentRows(View& a_v, std::vector<Row>& a_scratch)
+		{
+			auto* cat = B::BuildCatalog::GetSingleton();
+			if (a_v.source == Source::All) {
+				RefreshAll(a_v);
+				return a_v.allRows;
+			}
+			const auto needle = FormUtils::ToLower(FormUtils::Trim(a_v.query));
+			const auto add = [&](RE::FormID a_id, std::size_t a_count) {
+				if (const auto* e = cat->Find(a_id); e && Passes(a_v, *e, needle)) {
+					a_scratch.push_back({ e, a_count });
+				}
+			};
+			switch (a_v.source) {
+			case Source::Favorites:
+				for (const auto& g : B::Favorites::GetSingleton()->Groups()) {
+					for (const auto id : g.items) {
+						add(id, 0);
+					}
+				}
+				break;
+			case Source::Around:
+				for (const auto& [id, n] : BuildTiles::AroundHere(a_v.radius)) {
+					add(id, n);
+				}
+				break;
+			case Source::Recent:
+				for (const auto id : B::PlacementStore::GetSingleton()->Recent()) {
+					add(id, 0);
+				}
+				break;
+			default:
+				break;
+			}
+			if (a_v.sort != Sort::Default) {
+				SortRows(a_scratch, a_v.sort);
+			}
+			return a_scratch;
+		}
+
+		const std::vector<int>& TypeCounts(View& a_v)
+		{
+			if (a_v.typeCountsPlugin == a_v.plugin && !a_v.typeCounts.empty()) {
+				return a_v.typeCounts;
+			}
+			a_v.typeCountsPlugin = a_v.plugin;
+			const auto types = B::BuildCatalog::Types();
+			a_v.typeCounts.assign(types.size() + 1, 0);  // last = all
+			for (const auto& e : B::BuildCatalog::GetSingleton()->Entries()) {
+				if (a_v.plugin >= 0 && e.pluginIndex != a_v.plugin) {
+					continue;
+				}
+				++a_v.typeCounts.back();
+				for (std::size_t i = 0; i < types.size(); ++i) {
+					if (types[i] == e.type) {
+						++a_v.typeCounts[i];
+						break;
+					}
+				}
+			}
+			return a_v.typeCounts;
+		}
+
+		// ---- filter bar ----
+
+		void DrawPluginPicker(View& a_v, float a_width)
 		{
 			const auto& plugins = B::BuildCatalog::GetSingleton()->Plugins();
 			if (a_v.plugin >= static_cast<int>(plugins.size())) {
 				a_v.plugin = -1;
 			}
-			const auto current = a_v.plugin < 0 ? std::string(Tr("All plugins")) :
-			                                      std::format("{} ({})", plugins[a_v.plugin].name, plugins[a_v.plugin].count);
+			const auto  current = a_v.plugin < 0 ? std::string(Tr("All plugins")) :
+			                                       std::format("{} ({})", plugins[a_v.plugin].name, plugins[a_v.plugin].count);
 			const float clearW = a_v.plugin >= 0 ? ImGui::GetFrameHeight() + 4.0f : 0.0f;
-			ImGui::AlignTextToFramePadding();
-			ImGui::TextUnformatted(Tr("Plugin:"));
-			ImGui::SameLine();
-			if (ImGui::Button(std::format("{}  v###bpPlugin", current).c_str(), ImVec2(ImGui::GetContentRegionAvail().x - clearW, 0.0f))) {
+			if (ImGui::Button(std::format("{}  v###bpPlugin", current).c_str(), ImVec2(std::max(60.0f, a_width - clearW), 0.0f))) {
 				a_v.pluginQuery[0] = '\0';
 				ImGui::OpenPopup("##bpPluginList");
 			}
@@ -205,12 +331,11 @@ namespace Krypton::UI
 			ImGui::SetNextItemWidth(-1.0f);
 			ImGui::InputTextWithHint("##bpPluginFind", Tr("Find a plugin"), a_v.pluginQuery, sizeof(a_v.pluginQuery));
 			const auto needle = FormUtils::ToLower(FormUtils::Trim(a_v.pluginQuery));
+			int        pick = -2;
 			if (ImGui::BeginChild("##bpPluginRows", ImVec2(0.0f, 360.0f))) {
 				if (needle.empty() && ImGui::Selectable(TrF("All plugins ({})", B::BuildCatalog::GetSingleton()->Entries().size()).c_str(), a_v.plugin < 0)) {
-					a_v.plugin = -1;
-					ImGui::CloseCurrentPopup();
+					pick = -1;
 				}
-				int pick = -2;
 				for (int i = 0; i < static_cast<int>(plugins.size()); ++i) {
 					const auto& p = plugins[i];
 					if (!needle.empty() && p.lower.find(needle) == std::string::npos) {
@@ -225,7 +350,7 @@ namespace Krypton::UI
 					ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - ImGui::CalcTextSize(n.c_str()).x);
 					ImGui::TextColored(Theme::kMuted, "%s", n.c_str());
 				}
-				// Enter takes the only match.
+				// Enter takes the first match.
 				if (!needle.empty() && ImGui::IsKeyPressed(ImGuiKey_Enter)) {
 					for (int i = 0; i < static_cast<int>(plugins.size()); ++i) {
 						if (plugins[i].lower.find(needle) != std::string::npos) {
@@ -234,63 +359,135 @@ namespace Krypton::UI
 						}
 					}
 				}
-				if (pick >= -1) {
-					a_v.plugin = pick;
-					ImGui::CloseCurrentPopup();
-				}
 			}
 			ImGui::EndChild();
+			if (pick >= -1) {
+				a_v.plugin = pick;
+				ImGui::CloseCurrentPopup();
+			}
 			ImGui::EndPopup();
 		}
 
-		void DrawCatalog()
+		void DrawTypeCombo(View& a_v, float a_width)
 		{
-			auto&              v = g_view;
-			auto*              cat = B::BuildCatalog::GetSingleton();
-			cat->RequestBuild();
-			if (!cat->IsReady()) {
-				ImGui::TextColored(Theme::kMuted, "%s", Tr("Collecting placeable objects..."));
+			const auto  types = B::BuildCatalog::Types();
+			const auto& counts = TypeCounts(a_v);
+			const auto  label = [&](int i) {
+				return i < 0 ? TrF("All types ({})", counts.back()) : std::format("{} ({})", Tr(B::BuildCatalog::TypeLabel(types[i])), counts[i]);
+			};
+			ImGui::SetNextItemWidth(a_width);
+			if (ImGui::BeginCombo("##bpType", label(a_v.type).c_str(), ImGuiComboFlags_HeightLarge)) {
+				for (int i = -1; i < static_cast<int>(types.size()); ++i) {
+					if (i >= 0 && counts[i] == 0 && a_v.type != i) {
+						continue;  // nothing of this type in the plugin
+					}
+					ImGui::PushID(i);
+					if (ImGui::Selectable(label(i).c_str(), a_v.type == i)) {
+						a_v.type = i;
+					}
+					ImGui::PopID();
+				}
+				ImGui::EndCombo();
+			}
+			Widgets::Tooltip(Tr("Type of object"));
+		}
+
+		void DrawSortCombo(View& a_v, float a_width)
+		{
+			const char* names[] = { a_v.source == Source::Around ? TrN("Most used here") :
+			                        a_v.source == Source::Recent ? TrN("Newest first") :
+			                        a_v.source == Source::Favorites ? TrN("Favorites order") : TrN("Name"),
+				TrN("Name"), TrN("Plugin (load order)"), TrN("Type"), TrN("Size (models seen)"), TrN("Most placed by you") };
+			ImGui::SetNextItemWidth(a_width);
+			if (ImGui::BeginCombo("##bpSort", TrF("Sort: {}", Tr(names[static_cast<int>(a_v.sort)])).c_str())) {
+				for (int i = 0; i < 6; ++i) {
+					if (i == 1 && a_v.source == Source::All) {
+						continue;  // the default already is by name
+					}
+					if (ImGui::Selectable(Tr(names[i]), static_cast<int>(a_v.sort) == i)) {
+						a_v.sort = static_cast<Sort>(i);
+						a_v.lastSort = static_cast<Sort>(-1);
+					}
+				}
+				ImGui::EndCombo();
+			}
+			Widgets::Tooltip(Tr("Size is known for models whose picture was already drawn."));
+		}
+
+		// ---- grids ----
+
+		void Take(const B::CatalogEntry& a_e)
+		{
+			B::BuildMode::GetSingleton()->SelectBase(a_e.formID);
+		}
+
+		void CountBadge(std::size_t a_n)
+		{
+			const ImVec2 at = ImGui::GetItemRectMin();
+			const auto   text = std::format("x{}", a_n);
+			const ImVec2 ts = ImGui::CalcTextSize(text.c_str());
+			auto*        dl = ImGui::GetWindowDrawList();
+			dl->AddRectFilled(ImVec2(at.x + 2.0f, at.y + 2.0f), ImVec2(at.x + ts.x + 8.0f, at.y + ts.y + 4.0f), IM_COL32(10, 12, 14, 200), 3.0f);
+			dl->AddText(ImVec2(at.x + 5.0f, at.y + 3.0f), IM_COL32(235, 235, 235, 255), text.c_str());
+		}
+
+		void DrawTiles(View& a_v, const std::vector<Row>& a_rows, float a_height)
+		{
+			if (!ImGui::BeginChild("##bpTiles", ImVec2(0.0f, a_height), ImGuiChildFlags_Borders)) {
+				ImGui::EndChild();
 				return;
 			}
-			Refilter(v);
-
-			ImGui::SetNextItemWidth(-1.0f);
-			ImGui::InputTextWithHint("##buildSearch", Tr("Name, EditorID, model, plugin or FormID"), v.query, sizeof(v.query));
-			DrawPluginPicker(v);
-			if (Widgets::Chip(Tr("All##bt"), v.type < 0)) {
-				v.type = -1;
-			}
-			const auto types = B::BuildCatalog::Types();
-			for (int i = 0; i < static_cast<int>(types.size()); ++i) {
-				ImGui::SameLine(0.0f, 4.0f);
-				if (ImGui::GetContentRegionAvail().x < 90.0f) {
-					ImGui::NewLine();
+			BuildTiles::HandleTileZoom();
+			const float side = BuildTiles::TileSide();
+			const float gap = 6.0f;
+			const float rowH = side + ImGui::GetTextLineHeight() + 6.0f + gap;
+			const int   cols = std::max(1, static_cast<int>((ImGui::GetContentRegionAvail().x + gap) / (side + gap)));
+			const int   count = static_cast<int>(a_rows.size());
+			a_v.cols = cols;
+			if (a_v.scrollToCursor && a_v.cursor >= 0) {
+				const float y = static_cast<float>(a_v.cursor / cols) * rowH;
+				const float h = ImGui::GetWindowHeight();
+				if (y < ImGui::GetScrollY()) {
+					ImGui::SetScrollY(y);
+				} else if (y + rowH > ImGui::GetScrollY() + h) {
+					ImGui::SetScrollY(y + rowH - h + 8.0f);
 				}
-				ImGui::PushID(i);
-				if (Widgets::Chip(Tr(B::BuildCatalog::TypeLabel(types[i])), v.type == i)) {
-					v.type = v.type == i ? -1 : i;
+				a_v.scrollToCursor = false;
+			}
+			const auto current = B::BuildMode::GetSingleton()->Base();
+			const auto favorites = BuildTiles::FavoriteSet();
+			ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
+			ImGuiListClipper clip;
+			clip.Begin((count + cols - 1) / cols, rowH);
+			while (clip.Step()) {
+				for (int line = clip.DisplayStart; line < clip.DisplayEnd; ++line) {
+					for (int col = 0; col < cols && line * cols + col < count; ++col) {
+						const int i = line * cols + col;
+						if (col > 0) {
+							ImGui::SameLine();
+						}
+						const auto& r = a_rows[i];
+						DrawTile(*r.e, side, r.e->formID == current, favorites.contains(r.e->formID), [&]() {
+							if (r.count > 0) {
+								CountBadge(r.count);
+							}
+							if (i == a_v.cursor) {
+								ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+									ImGui::GetColorU32(Theme::kWarn), 4.0f, 0, 2.0f);
+							}
+						});
+					}
 				}
-				ImGui::PopID();
 			}
-			ImGui::TextColored(Theme::kMuted, "%s", TrF("{} of {} objects. Click one to take it into the hand.", v.rows.size(), cat->Entries().size()).c_str());
-			ImGui::SameLine();
-			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - 150.0f));
-			if (Widgets::Chip(Tr("Tiles##bv"), v.tiles)) {
-				v.tiles = true;
-			}
-			ImGui::SameLine(0.0f, 4.0f);
-			if (Widgets::Chip(Tr("List##bv"), !v.tiles)) {
-				v.tiles = false;
-			}
+			ImGui::PopStyleVar();
+			ImGui::EndChild();
+		}
 
-			const auto& all = cat->Entries();
-			const auto  current = B::BuildMode::GetSingleton()->Base();
-			if (v.tiles) {
-				DrawTiles(v, current);
-				return;
-			}
+		void DrawList(View& a_v, const std::vector<Row>& a_rows, float a_height)
+		{
+			a_v.cols = 1;
 			constexpr auto kFlags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable;
-			if (!ImGui::BeginTable("##buildCatalog", 3, kFlags, ImVec2(0.0f, 260.0f))) {
+			if (!ImGui::BeginTable("##bpList", 3, kFlags, ImVec2(0.0f, a_height))) {
 				return;
 			}
 			ImGui::TableSetupScrollFreeze(0, 1);
@@ -298,23 +495,39 @@ namespace Krypton::UI
 			ImGui::TableSetupColumn(Tr("Type"), ImGuiTableColumnFlags_WidthStretch, 0.8f);
 			ImGui::TableSetupColumn(Tr("Plugin"), ImGuiTableColumnFlags_WidthStretch, 1.4f);
 			ImGui::TableHeadersRow();
+			const auto current = B::BuildMode::GetSingleton()->Base();
+			if (a_v.scrollToCursor && a_v.cursor >= 0) {
+				const float rowH = ImGui::GetTextLineHeightWithSpacing();
+				const float y = static_cast<float>(a_v.cursor) * rowH;
+				const float h = ImGui::GetWindowHeight() - rowH * 2.0f;
+				if (y < ImGui::GetScrollY()) {
+					ImGui::SetScrollY(y);
+				} else if (y > ImGui::GetScrollY() + h) {
+					ImGui::SetScrollY(y - h);
+				}
+				a_v.scrollToCursor = false;
+			}
 			ImGuiListClipper clip;
-			clip.Begin(static_cast<int>(v.rows.size()));
+			clip.Begin(static_cast<int>(a_rows.size()));
 			while (clip.Step()) {
 				for (int row = clip.DisplayStart; row < clip.DisplayEnd; ++row) {
-					const auto& e = all[v.rows[row]];
+					const auto& e = *a_rows[row].e;
 					ImGui::TableNextRow();
 					ImGui::TableNextColumn();
 					ImGui::PushID(static_cast<int>(e.formID));
-					const auto label = EntryLabel(e);
-					if (ImGui::Selectable(label.c_str(), e.formID == current, ImGuiSelectableFlags_SpanAllColumns)) {
-						B::BuildMode::GetSingleton()->SelectBase(e.formID);
+					auto label = EntryLabel(e);
+					if (a_rows[row].count > 0) {
+						label = std::format("{}  x{}", label, a_rows[row].count);
+					}
+					if (ImGui::Selectable(label.c_str(), e.formID == current || row == a_v.cursor, ImGuiSelectableFlags_SpanAllColumns)) {
+						Take(e);
 					}
 					if (ImGui::IsItemHovered()) {
 						EntryTooltip(e, true);
 					}
 					if (ImGui::BeginPopupContextItem("##rowMenu")) {
 						BuildTiles::FavoriteMenu(e.formID);
+						BuildTiles::TileExtraMenu(e);
 						ImGui::EndPopup();
 					}
 					ImGui::PopID();
@@ -327,13 +540,67 @@ namespace Krypton::UI
 			ImGui::EndTable();
 		}
 
-		void DrawRecent()
+		// ---- the object in hand ----
+
+		void DrawPreviewBody(bool a_column)
+		{
+			const auto base = B::BuildMode::GetSingleton()->Base();
+			if (base == 0) {
+				ImGui::PushTextWrapPos(0.0f);
+				ImGui::TextColored(Theme::kMuted, "%s", Tr("Pick an object to see it here."));
+				ImGui::PopTextWrapPos();
+				return;
+			}
+			const float side = a_column ? std::min(ImGui::GetContentRegionAvail().x, 320.0f) :
+			                              std::clamp(ImGui::GetContentRegionAvail().x * 0.45f, 160.0f, 300.0f);
+			ModelPreview::Viewer(base, side);
+			if (!a_column) {
+				ImGui::SameLine();
+			}
+			ImGui::BeginGroup();
+			const auto* e = B::BuildCatalog::GetSingleton()->Find(base);
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextColored(Theme::kAccent, "%s", BuildLabel(base).c_str());
+			if (e) {
+				if (!e->name.empty() && e->name != e->editorID) {
+					ImGui::TextUnformatted(e->name.c_str());
+				}
+				ImGui::TextColored(Theme::kMuted, "%s", std::format("{}  {:08X}", Tr(B::BuildCatalog::TypeLabel(e->type)), e->formID).c_str());
+				ImGui::TextColored(Theme::kMuted, "%s", e->plugin.c_str());
+				if (ImGui::IsItemHovered()) {
+					ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+				}
+				if (ImGui::IsItemClicked()) {
+					ShowPlugin(e->plugin);
+				}
+				Widgets::Tooltip(Tr("Click to list only the objects of this plugin in the catalog."));
+			}
+			if (const auto info = ModelPreview::GetInfo(base); info.ready && !info.failed) {
+				ImGui::TextUnformatted(TrF("Size: {:.0f} x {:.0f} x {:.0f}", info.size.x, info.size.y, info.size.z).c_str());
+				ImGui::TextColored(Theme::kMuted, "%s", TrF("{} triangles", info.triangles).c_str());
+			}
+			if (e) {
+				ImGui::TextColored(Theme::kMuted, "%s", e->model.c_str());
+			}
+			ImGui::PopTextWrapPos();
+			const auto group = B::Favorites::GetSingleton()->GroupOf(base);
+			if (ImGui::SmallButton(group ? TrF("In favorites: {}##bpFav", *group).c_str() : Tr("Add to favorites...##bpFav"))) {
+				ImGui::OpenPopup("##bpFavMenu");
+			}
+			if (ImGui::BeginPopup("##bpFavMenu")) {
+				BuildTiles::FavoriteMenu(base);
+				ImGui::EndPopup();
+			}
+			ImGui::EndGroup();
+		}
+
+		void DrawRecentChips()
 		{
 			const auto recent = B::PlacementStore::GetSingleton()->Recent();
 			if (recent.empty()) {
 				return;
 			}
-			ImGui::TextColored(Theme::kAccent, "%s", Tr("Recent (keys 1-9 in build mode):"));
+			ImGui::TextColored(Theme::kMuted, "%s", Tr("Recent (keys 1-9 in build mode):"));
 			const auto current = B::BuildMode::GetSingleton()->Base();
 			for (std::size_t i = 0; i < recent.size(); ++i) {
 				if (i > 0) {
@@ -350,13 +617,169 @@ namespace Krypton::UI
 			}
 		}
 
+		// ---- the browser ----
+
+		void DrawBrowser(View& a_v, const PanelContext& a_ctx)
+		{
+			auto* cat = B::BuildCatalog::GetSingleton();
+			cat->RequestBuild();
+			if (!cat->IsReady()) {
+				ImGui::TextColored(Theme::kMuted, "%s", Tr("Collecting placeable objects..."));
+				return;
+			}
+			if (!a_v.pluginToRestore.empty()) {
+				const auto& plugins = cat->Plugins();
+				for (int i = 0; i < static_cast<int>(plugins.size()); ++i) {
+					if (plugins[i].name == a_v.pluginToRestore) {
+						a_v.plugin = i;
+					}
+				}
+				a_v.pluginToRestore.clear();
+			}
+
+			// Where the objects come from.
+			const struct
+			{
+				Source      source;
+				std::string label;
+			} sources[] = {
+				{ Source::All, TrF("All ({})##src", cat->Entries().size()) },
+				{ Source::Favorites, TrF("Favorites ({})##src", B::Favorites::GetSingleton()->Count()) },
+				{ Source::Around, Tr("Around here##src") },
+				{ Source::Recent, Tr("Recent##src") },
+			};
+			for (std::size_t i = 0; i < std::size(sources); ++i) {
+				if (i > 0) {
+					ImGui::SameLine(0.0f, 4.0f);
+				}
+				if (Widgets::Chip(sources[i].label.c_str(), a_v.source == sources[i].source)) {
+					a_v.source = sources[i].source;
+					a_v.cursor = -1;
+				}
+			}
+			if (a_v.source == Source::Around) {
+				Widgets::Tooltip(Tr("Base objects already standing in this cell (indoors) or within the distance (outdoors), most used first."));
+			}
+			ImGui::SameLine();
+			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - 130.0f));
+			if (Widgets::Chip(Tr("Tiles##bv"), a_v.tiles)) {
+				a_v.tiles = true;
+			}
+			ImGui::SameLine(0.0f, 4.0f);
+			if (Widgets::Chip(Tr("List##bv"), !a_v.tiles)) {
+				a_v.tiles = false;
+			}
+
+			// Search; Up/Down/PgUp/PgDn walk the results, Enter takes one.
+			ImGui::SetNextItemWidth(-1.0f);
+			const bool enter = ImGui::InputTextWithHint("##bpSearch", Tr("Search: name, EditorID, model, plugin or FormID (arrows + Enter)"), a_v.query,
+				sizeof(a_v.query), ImGuiInputTextFlags_EnterReturnsTrue);
+			const bool typing = ImGui::IsItemActive();
+			if (ImGui::IsItemEdited()) {
+				a_v.cursor = -1;
+			}
+
+			// Plugin, type, sort.
+			const float avail = ImGui::GetContentRegionAvail().x;
+			const float comboW = std::clamp(avail * 0.24f, 110.0f, 200.0f);
+			DrawPluginPicker(a_v, avail - comboW * 2.0f - 8.0f);
+			ImGui::SameLine(0.0f, 4.0f);
+			DrawTypeCombo(a_v, comboW);
+			ImGui::SameLine(0.0f, 4.0f);
+			DrawSortCombo(a_v, comboW);
+
+			if (a_v.source == Source::Around) {
+				ImGui::SetNextItemWidth(200.0f);
+				ImGui::SliderFloat(Tr("Distance outdoors##pal"), &a_v.radius, 500.0f, 8000.0f, "%.0f");
+			}
+
+			// Favorites without filters: the group view (drag and drop, group chips).
+			if (a_v.source == Source::Favorites && !Filtering(a_v) && a_v.sort == Sort::Default) {
+				if (ImGui::BeginChild("##bpFavs", ImVec2(0.0f, std::max(240.0f, ImGui::GetContentRegionAvail().y - 4.0f)), ImGuiChildFlags_Borders)) {
+					BuildTiles::HandleTileZoom();
+					BuildTiles::DrawFavorites(a_ctx);
+				}
+				ImGui::EndChild();
+				return;
+			}
+
+			std::vector<Row> scratch;
+			const auto&      rows = CurrentRows(a_v, scratch);
+			const int        count = static_cast<int>(rows.size());
+			if (a_v.cursor >= count) {
+				a_v.cursor = count - 1;
+			}
+			if (typing && count > 0) {
+				const int step = a_v.tiles ? a_v.cols : 1;
+				const int page = a_v.tiles ? a_v.cols * 3 : 10;
+				const auto move = [&](int a_delta) {
+					a_v.cursor = std::clamp(a_v.cursor < 0 ? 0 : a_v.cursor + a_delta, 0, count - 1);
+					a_v.scrollToCursor = true;
+				};
+				if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) move(step);
+				if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) move(-step);
+				if (ImGui::IsKeyPressed(ImGuiKey_PageDown)) move(page);
+				if (ImGui::IsKeyPressed(ImGuiKey_PageUp)) move(-page);
+				if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_RightArrow)) move(1);
+				if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) move(-1);
+			}
+			if (enter && count > 0) {
+				Take(*rows[std::max(0, a_v.cursor)].e);
+			}
+
+			const auto total = a_v.source == Source::All ? cat->Entries().size() : rows.size();
+			ImGui::TextColored(Theme::kMuted, "%s",
+				TrF("{} of {} objects. Click one to take it into the hand; Ctrl+wheel: tile size.", rows.size(), total).c_str());
+			if (rows.empty()) {
+				ImGui::TextColored(Theme::kMuted, "%s",
+					a_v.source == Source::Around    ? Tr("Nothing placeable around here.") :
+					a_v.source == Source::Recent    ? Tr("Nothing placed yet.") :
+					a_v.source == Source::Favorites ? Tr("No favorites match.") :
+					                                  Tr("Nothing matches."));
+				return;
+			}
+			const float h = std::max(240.0f, ImGui::GetContentRegionAvail().y - 4.0f);
+			if (a_v.tiles) {
+				DrawTiles(a_v, rows, h);
+			} else {
+				DrawList(a_v, rows, h);
+			}
+		}
+
+		void DrawObjectsTab(View& a_v, const PanelContext& a_ctx)
+		{
+			const float w = ImGui::GetContentRegionAvail().x;
+			const float h = std::max(460.0f, ImGui::GetContentRegionAvail().y);
+			if (w >= 720.0f) {
+				// Two columns: the browser, and the object in hand beside it.
+				const float right = std::clamp(w * 0.32f, 260.0f, 360.0f);
+				if (ImGui::BeginChild("##bpLeft", ImVec2(w - right - 8.0f, h))) {
+					DrawBrowser(a_v, a_ctx);
+				}
+				ImGui::EndChild();
+				ImGui::SameLine(0.0f, 8.0f);
+				if (ImGui::BeginChild("##bpRight", ImVec2(0.0f, h))) {
+					DrawPreviewBody(true);
+					ImGui::Separator();
+					DrawRecentChips();
+				}
+				ImGui::EndChild();
+				return;
+			}
+			DrawRecentChips();
+			if (ImGui::CollapsingHeader(Tr("Preview###buildPreview"), ImGuiTreeNodeFlags_DefaultOpen)) {
+				DrawPreviewBody(false);
+			}
+			if (ImGui::BeginChild("##bpBrowser", ImVec2(0.0f, h))) {
+				DrawBrowser(a_v, a_ctx);
+			}
+			ImGui::EndChild();
+		}
+
 		void DrawPlaced(const PanelContext& a_ctx)
 		{
 			auto*      store = B::PlacementStore::GetSingleton();
 			const auto rows = store->Rows();
-			if (!ImGui::CollapsingHeader(TrF("Placed objects ({})###buildPlaced", rows.size()).c_str())) {
-				return;
-			}
 			ImGui::TextColored(Theme::kMuted, "%s", TrF("Files: {}", FormUtils::PathToUtf8(B::PlacementStore::Folder())).c_str());
 			if (rows.empty()) {
 				ImGui::TextColored(Theme::kMuted, "%s", Tr("Nothing placed yet."));
@@ -413,9 +836,6 @@ namespace Krypton::UI
 		{
 			auto* bm = B::BuildMode::GetSingleton();
 			auto  p = bm->GetParams();
-			if (!ImGui::CollapsingHeader(Tr("Build options###buildOpts"))) {
-				return;
-			}
 			ImGui::PushTextWrapPos(0.0f);
 			ImGui::TextColored(Theme::kMuted, "%s",
 				Tr("Objects saved to JSON are created by Krypton when their cell loads. Objects saved to an ESL come from the plugin once it is "
@@ -469,6 +889,10 @@ namespace Krypton::UI
 
 		void Draw(const PanelContext& a_ctx)
 		{
+			auto& v = g_view;
+			if (!v.loaded) {
+				LoadState(v);
+			}
 			BuildSave::DrawBar();
 			auto* bm = B::BuildMode::GetSingleton();
 			if (bm->IsActive()) {
@@ -476,21 +900,75 @@ namespace Krypton::UI
 					bm->SetActive(false);
 				}
 				ImGui::SameLine();
-				ImGui::TextColored(Theme::kMuted, "%s", Tr("The object in hand follows the mouse; click in the world to place it."));
+				ImGui::TextColored(Theme::kMuted, "%s", Tr("Click in the world to place the object in hand. Space: find an object."));
 			} else {
-				ImGui::TextColored(Theme::kMuted, "%s", Tr("Pick an object below, then click in the world to place it."));
+				ImGui::TextColored(Theme::kMuted, "%s", Tr("Pick an object, then click in the world to place it."));
 			}
-			ImGui::Separator();
-			DrawRecent();
-			DrawPreview();
-			BuildTiles::DrawFavorites(a_ctx);
-			DrawCatalog();
-			BuildTiles::DrawCellPalette();
-			DrawPlaced(a_ctx);
-			PluginHighlight::DrawSection();
-			WorldLayers::DrawSection(a_ctx);
-			BuildTiles::DrawPlaces();
-			DrawOptions();
+
+			const auto placed = B::PlacementStore::GetSingleton()->Count();
+			const std::string tabs[] = { Tr("Objects###bpTab0"), TrF("Placed ({})###bpTab1", placed), Tr("World view###bpTab2"),
+				Tr("Places###bpTab3"), Tr("Options###bpTab4") };
+			if (ImGui::BeginTabBar("##bpTabs")) {
+				for (int i = 0; i < 5; ++i) {
+					const auto flags = v.tabPending && v.tab == i ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+					if (!ImGui::BeginTabItem(tabs[i].c_str(), nullptr, flags)) {
+						continue;
+					}
+					if (!v.tabPending) {
+						v.tab = i;
+					}
+					switch (i) {
+					case 0: DrawObjectsTab(v, a_ctx); break;
+					case 1: DrawPlaced(a_ctx); break;
+					case 2:
+						PluginHighlight::DrawSection();
+						WorldLayers::DrawSection(a_ctx);
+						break;
+					case 3: BuildTiles::DrawPlaces(); break;
+					default: DrawOptions(); break;
+					}
+					ImGui::EndTabItem();
+				}
+				ImGui::EndTabBar();
+			}
+			v.tabPending = false;
+			KeepState(v);
+		}
+	}
+
+	// Catalog items of a tile's right-click menu.
+	void BuildTiles::TileExtraMenu(const B::CatalogEntry& a_e)
+	{
+		ImGui::Separator();
+		if (!a_e.plugin.empty() && ImGui::MenuItem(TrF("Only objects from {}", a_e.plugin).c_str())) {
+			ShowPlugin(a_e.plugin);
+		}
+		if (!a_e.model.empty()) {
+			auto folder = FormUtils::ToLower(a_e.model);
+			if (const auto cut = folder.find_last_of("\\/"); cut != std::string::npos) {
+				folder.resize(cut + 1);
+				if (ImGui::MenuItem(Tr("Similar objects (same model folder)"))) {
+					std::snprintf(g_view.query, sizeof(g_view.query), "%s", folder.c_str());
+					g_view.source = Source::All;
+					g_view.plugin = -1;
+					g_view.type = -1;
+					g_view.tab = 0;
+					g_view.tabPending = true;
+				}
+				Widgets::Tooltip(folder.c_str());
+			}
+		}
+		if (ImGui::BeginMenu(Tr("Copy"))) {
+			if (ImGui::MenuItem("FormID")) {
+				ImGui::SetClipboardText(std::format("{:08X}", a_e.formID).c_str());
+			}
+			if (!a_e.editorID.empty() && ImGui::MenuItem("EditorID")) {
+				ImGui::SetClipboardText(a_e.editorID.c_str());
+			}
+			if (!a_e.model.empty() && ImGui::MenuItem(Tr("Model path"))) {
+				ImGui::SetClipboardText(a_e.model.c_str());
+			}
+			ImGui::EndMenu();
 		}
 	}
 

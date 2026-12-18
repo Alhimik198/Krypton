@@ -137,7 +137,7 @@ namespace Krypton::UI::WorldLayers
 	{
 		auto* layers = W::WorldLayers::GetSingleton();
 		auto  s = layers->Settings();
-		if (!ImGui::CollapsingHeader(Tr("World layers###buildLayers"))) {
+		if (!ImGui::CollapsingHeader(Tr("World layers###buildLayers"), ImGuiTreeNodeFlags_DefaultOpen)) {
 			return;
 		}
 		bool changed = false;
