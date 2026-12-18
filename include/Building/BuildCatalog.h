@@ -13,6 +13,15 @@ namespace Krypton::Building
 		std::string  plugin;
 		std::string  model;
 		std::string  haystack;  // lower-case "editorID name plugin model" for the search
+		int          pluginIndex{ -1 };  // into BuildCatalog::Plugins()
+	};
+
+	// A plugin that brings placeable objects, in load order.
+	struct CatalogPlugin
+	{
+		std::string name;
+		std::string lower;
+		int         count{ 0 };
 	};
 
 	class BuildCatalog
@@ -25,6 +34,7 @@ namespace Krypton::Building
 		bool IsReady() const { return ready_.load(std::memory_order_acquire); }
 		const std::vector<CatalogEntry>& Entries() const { return entries_; }  // only once IsReady()
 		const CatalogEntry*              Find(RE::FormID a_id) const;          // null until ready / unknown
+		const std::vector<CatalogPlugin>& Plugins() const { return plugins_; }  // only once IsReady()
 
 		static std::span<const RE::FormType> Types();
 		static const char*                   TypeLabel(RE::FormType a_type);  // English, pass through Tr()
@@ -37,6 +47,7 @@ namespace Krypton::Building
 		void Build();
 
 		std::vector<CatalogEntry>                      entries_;
+		std::vector<CatalogPlugin>                     plugins_;
 		std::unordered_map<RE::FormID, std::size_t>    byID_;
 		std::atomic<bool>         ready_{ false };
 		std::atomic<bool>         requested_{ false };

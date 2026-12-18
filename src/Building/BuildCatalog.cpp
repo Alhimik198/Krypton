@@ -121,6 +121,38 @@ namespace Krypton::Building
 			const auto& kb = b.editorID.empty() ? b.name : b.editorID;
 			return _stricmp(ka.c_str(), kb.c_str()) < 0;
 		});
+		// Plugins in load order, then anything else (dynamic forms...) by name.
+		std::unordered_map<std::string, int> counts;
+		for (const auto& e : out) {
+			++counts[e.plugin];
+		}
+		std::vector<CatalogPlugin> plugins;
+		for (auto* file : dh->files) {
+			if (!file) {
+				continue;
+			}
+			std::string name(file->GetFilename());
+			if (const auto it = counts.find(name); it != counts.end()) {
+				plugins.push_back({ name, FormUtils::ToLower(name), it->second });
+				counts.erase(it);
+			}
+		}
+		std::vector<std::string> rest;
+		for (const auto& [name, n] : counts) {
+			rest.push_back(name);
+		}
+		std::ranges::sort(rest);
+		for (auto& name : rest) {
+			plugins.push_back({ name, FormUtils::ToLower(name), counts[name] });
+		}
+		std::unordered_map<std::string, int> index;
+		for (int i = 0; i < static_cast<int>(plugins.size()); ++i) {
+			index.emplace(plugins[i].name, i);
+		}
+		for (auto& e : out) {
+			e.pluginIndex = index[e.plugin];
+		}
+		plugins_ = std::move(plugins);
 		entries_ = std::move(out);
 		byID_.clear();
 		for (std::size_t i = 0; i < entries_.size(); ++i) {

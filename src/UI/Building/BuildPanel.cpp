@@ -36,9 +36,27 @@ namespace Krypton::UI
 			int                      type{ -1 };  // index into BuildCatalog::Types(), -1 = all
 			std::string              lastQuery{ "\x01" };
 			int                      lastType{ -2 };
+			int                      plugin{ -1 };  // index into BuildCatalog::Plugins(), -1 = all
+			int                      lastPlugin{ -2 };
+			char                     pluginQuery[64]{};
 			std::vector<std::size_t> rows;
 			bool                     tiles{ true };
 		};
+
+		CatalogView g_view;
+
+		void ShowPlugin(const std::string& a_plugin)
+		{
+			const auto& plugins = B::BuildCatalog::GetSingleton()->Plugins();
+			for (int i = 0; i < static_cast<int>(plugins.size()); ++i) {
+				if (plugins[i].name == a_plugin) {
+					g_view.plugin = i;
+					g_view.type = -1;
+					g_view.query[0] = '\0';
+					return;
+				}
+			}
+		}
 
 		void DrawTiles(const CatalogView& a_v, RE::FormID a_current)
 		{
@@ -98,6 +116,13 @@ namespace Krypton::UI
 				}
 				ImGui::TextColored(Theme::kMuted, "%s", std::format("{}  {:08X}", Tr(B::BuildCatalog::TypeLabel(e->type)), e->formID).c_str());
 				ImGui::TextColored(Theme::kMuted, "%s", e->plugin.c_str());
+				if (ImGui::IsItemHovered()) {
+					ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+				}
+				if (ImGui::IsItemClicked()) {
+					ShowPlugin(e->plugin);
+				}
+				Widgets::Tooltip(Tr("Click to list only the objects of this plugin in the catalog."));
 			}
 			if (const auto info = ModelPreview::GetInfo(base); info.ready && !info.failed) {
 				ImGui::TextUnformatted(TrF("Size: {:.0f} x {:.0f} x {:.0f}", info.size.x, info.size.y, info.size.z).c_str());
@@ -121,17 +146,21 @@ namespace Krypton::UI
 
 		void Refilter(CatalogView& a_v)
 		{
-			if (a_v.lastQuery == a_v.query && a_v.lastType == a_v.type) {
+			if (a_v.lastQuery == a_v.query && a_v.lastType == a_v.type && a_v.lastPlugin == a_v.plugin) {
 				return;
 			}
 			a_v.lastQuery = a_v.query;
 			a_v.lastType = a_v.type;
+			a_v.lastPlugin = a_v.plugin;
 			a_v.rows.clear();
 			const auto& all = B::BuildCatalog::GetSingleton()->Entries();
 			const auto  types = B::BuildCatalog::Types();
 			const auto  needle = FormUtils::ToLower(FormUtils::Trim(a_v.query));
 			for (std::size_t i = 0; i < all.size(); ++i) {
 				if (a_v.type >= 0 && all[i].type != types[a_v.type]) {
+					continue;
+				}
+				if (a_v.plugin >= 0 && all[i].pluginIndex != a_v.plugin) {
 					continue;
 				}
 				if (!needle.empty() && all[i].haystack.find(needle) == std::string::npos) {
@@ -141,9 +170,82 @@ namespace Krypton::UI
 			}
 		}
 
+		// "Plugin: All" button with a searchable list of plugins in load order.
+		void DrawPluginPicker(CatalogView& a_v)
+		{
+			const auto& plugins = B::BuildCatalog::GetSingleton()->Plugins();
+			if (a_v.plugin >= static_cast<int>(plugins.size())) {
+				a_v.plugin = -1;
+			}
+			const auto current = a_v.plugin < 0 ? std::string(Tr("All plugins")) :
+			                                      std::format("{} ({})", plugins[a_v.plugin].name, plugins[a_v.plugin].count);
+			const float clearW = a_v.plugin >= 0 ? ImGui::GetFrameHeight() + 4.0f : 0.0f;
+			ImGui::AlignTextToFramePadding();
+			ImGui::TextUnformatted(Tr("Plugin:"));
+			ImGui::SameLine();
+			if (ImGui::Button(std::format("{}  v###bpPlugin", current).c_str(), ImVec2(ImGui::GetContentRegionAvail().x - clearW, 0.0f))) {
+				a_v.pluginQuery[0] = '\0';
+				ImGui::OpenPopup("##bpPluginList");
+			}
+			Widgets::Tooltip(Tr("Show only the objects a plugin brings"));
+			if (a_v.plugin >= 0) {
+				ImGui::SameLine(0.0f, 4.0f);
+				if (ImGui::Button("x##bpPluginClear", ImVec2(ImGui::GetFrameHeight(), 0.0f))) {
+					a_v.plugin = -1;
+				}
+				Widgets::Tooltip(Tr("All plugins"));
+			}
+			ImGui::SetNextWindowSizeConstraints(ImVec2(320.0f, 0.0f), ImVec2(560.0f, 480.0f));
+			if (!ImGui::BeginPopup("##bpPluginList")) {
+				return;
+			}
+			if (ImGui::IsWindowAppearing()) {
+				ImGui::SetKeyboardFocusHere();
+			}
+			ImGui::SetNextItemWidth(-1.0f);
+			ImGui::InputTextWithHint("##bpPluginFind", Tr("Find a plugin"), a_v.pluginQuery, sizeof(a_v.pluginQuery));
+			const auto needle = FormUtils::ToLower(FormUtils::Trim(a_v.pluginQuery));
+			if (ImGui::BeginChild("##bpPluginRows", ImVec2(0.0f, 360.0f))) {
+				if (needle.empty() && ImGui::Selectable(TrF("All plugins ({})", B::BuildCatalog::GetSingleton()->Entries().size()).c_str(), a_v.plugin < 0)) {
+					a_v.plugin = -1;
+					ImGui::CloseCurrentPopup();
+				}
+				int pick = -2;
+				for (int i = 0; i < static_cast<int>(plugins.size()); ++i) {
+					const auto& p = plugins[i];
+					if (!needle.empty() && p.lower.find(needle) == std::string::npos) {
+						continue;
+					}
+					ImGui::PushID(i);
+					if (ImGui::Selectable(p.name.c_str(), a_v.plugin == i)) {
+						pick = i;
+					}
+					ImGui::PopID();
+					const auto n = std::to_string(p.count);
+					ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - ImGui::CalcTextSize(n.c_str()).x);
+					ImGui::TextColored(Theme::kMuted, "%s", n.c_str());
+				}
+				// Enter takes the only match.
+				if (!needle.empty() && ImGui::IsKeyPressed(ImGuiKey_Enter)) {
+					for (int i = 0; i < static_cast<int>(plugins.size()); ++i) {
+						if (plugins[i].lower.find(needle) != std::string::npos) {
+							pick = i;
+							break;
+						}
+					}
+				}
+				if (pick >= -1) {
+					a_v.plugin = pick;
+					ImGui::CloseCurrentPopup();
+				}
+			}
+			ImGui::EndChild();
+			ImGui::EndPopup();
+		}
+
 		void DrawCatalog()
 		{
-			static CatalogView v;
+			auto&              v = g_view;
 			auto*              cat = B::BuildCatalog::GetSingleton();
 			cat->RequestBuild();
 			if (!cat->IsReady()) {
@@ -154,6 +256,7 @@ namespace Krypton::UI
 
 			ImGui::SetNextItemWidth(-1.0f);
 			ImGui::InputTextWithHint("##buildSearch", Tr("Name, EditorID, model, plugin or FormID"), v.query, sizeof(v.query));
+			DrawPluginPicker(v);
 			if (Widgets::Chip(Tr("All##bt"), v.type < 0)) {
 				v.type = -1;
 			}
