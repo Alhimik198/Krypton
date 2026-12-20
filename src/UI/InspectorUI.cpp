@@ -420,15 +420,25 @@ namespace Krypton::UI
 			ImGui::BeginDisabled(!canDelete);
 			if (Widgets::DangerButton(Tr("Delete object##globalDel"))) {
 				const auto name = a_snap.report.objectDisplayName;
-				Widgets::Confirm(Tr("Delete this object?"),
-					TrF("\"{}\" will disappear from the world. Krypton writes a Base Object Swapper rule that hides it on every load.\n\n"
-						"You can bring it back with \"Restore deleted\" or by removing the rule in the Changes tab.",
-						name),
-					Tr("Delete"), []() { Queue([]() { Session()->DeleteTarget(); }); });
+				if (placed) {
+					// Placed in build mode: it only leaves the build (no rule is written).
+					Widgets::Confirm(Tr("Remove this placed object?"),
+						TrF("\"{}\" was placed in build mode. It is removed from the build; no Base Object Swapper rule is written.\n\n"
+							"Ctrl+Z in build mode brings it back.",
+							name),
+						Tr("Remove"), []() { Queue([]() { Session()->DeleteTarget(); }); });
+				} else {
+					Widgets::Confirm(Tr("Delete this object?"),
+						TrF("\"{}\" will disappear from the world. Krypton writes a Base Object Swapper rule that hides it on every load.\n\n"
+							"You can bring it back with \"Restore deleted\" or by removing the rule in the Changes tab.",
+							name),
+						Tr("Delete"), []() { Queue([]() { Session()->DeleteTarget(); }); });
+				}
 			}
 			ImGui::EndDisabled();
-			Widgets::Tooltip(canDelete ? Tr("Remove the object from the world (reversible).") :
-			                             Tr("This object cannot be deleted (player, actor or a temporary object)."));
+			Widgets::Tooltip(!canDelete ? Tr("This object cannot be deleted (player, actor or a temporary object).") :
+			                 placed     ? Tr("Remove the placed object from the build (Ctrl+Z brings it back).") :
+			                              Tr("Remove the object from the world (reversible)."));
 		}
 
 		// ------------------------------------------------------------------------------------------
@@ -1557,7 +1567,7 @@ namespace Krypton::UI
 					DrawTargetHeader(snap);
 					ImGui::Separator();
 				}
-				reg->DrawAccordion(ctx);
+				reg->DrawSection(ctx, ui.leftDockOpen);
 			}
 			ImGui::End();
 		}

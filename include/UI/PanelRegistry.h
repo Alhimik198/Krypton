@@ -3,13 +3,12 @@
 #include "Preview/PreviewSession.h"
 
 // Layout: top bar (menus + toolbar), left dock (find an object + the section navigator), right dock
-// (the sections as an accordion: the one picked on the left is open, the others are folded to a
-// header line), bottom bar (Save / Discard / status). The middle of the screen stays free for the
+// (only the section picked on the left), bottom bar (Save / Discard / status). The middle of the screen stays free for the
 // game, so objects can be clicked and the gizmo dragged.
 //
 // Every section is registered here, so a new feature is one Add() call: an id, a group (heading in
 // the navigator), an order, when it is offered and a draw function. It then shows up in the
-// navigator (with its count and unsaved mark) and in the accordion.
+// navigator (with its count and unsaved mark) and in the right dock.
 //
 //   PanelRegistry::GetSingleton()->Add({ .id = "MyTool", .group = TrN(<group>), .title = TrN(<title>),
 //       .order = 650, .needs = PanelNeeds::Target, .draw = [](const PanelContext& c) { ... } });
@@ -83,8 +82,9 @@ namespace Krypton::UI
 
 		// Left dock: grouped list of sections with counts and unsaved marks.
 		void DrawNavigator(const PanelContext& a_ctx);
-		// Right dock: every section as a header; the selected one is open and fills the free height.
-		void DrawAccordion(const PanelContext& a_ctx);
+		// Right dock: the selected section only, filling the free height. Its title line is a picker
+		// of the sections when the navigator (left dock) is hidden.
+		void DrawSection(const PanelContext& a_ctx, bool a_navigatorShown);
 
 		// Tab with a count badge, "*" for unsaved changes and a tooltip (for tab bars inside sections).
 		static bool BeginStyledTab(const char* a_label, const char* a_id, int a_count, bool a_dirty, const char* a_tooltip = nullptr);

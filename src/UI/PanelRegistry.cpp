@@ -121,46 +121,53 @@ namespace Krypton::UI
 		}
 	}
 
-	void PanelRegistry::DrawAccordion(const PanelContext& a_ctx)
+	void PanelRegistry::DrawSection(const PanelContext& a_ctx, bool a_navigatorShown)
 	{
 		const auto vis = Visible(a_ctx);
 		const auto selIt = std::ranges::find_if(vis, [&](const PanelDesc* p) { return p->id == selected_; });
-		const int  selIdx = selIt == vis.end() ? -1 : static_cast<int>(selIt - vis.begin());
-		const float headerH = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y;
-
-		for (int i = 0; i < static_cast<int>(vis.size()); ++i) {
-			const auto* p = vis[i];
-			const int   count = p->badge ? p->badge(a_ctx) : -1;
-			const bool  dirty = p->dirty ? p->dirty(a_ctx) : false;
-			const bool  isSel = i == selIdx;
-
-			ImGui::SetNextItemOpen(isSel, ImGuiCond_Always);
-			ImGui::PushStyleColor(ImGuiCol_Text, dirty ? Theme::kWarn : (isSel ? Theme::kTabTextActive : Theme::kTabTextIdle));
-			if (isSel) {
-				ImGui::PushStyleColor(ImGuiCol_Header, Theme::kTabCountedBg);
-			}
-			const std::string label = SectionLabel(*p, count, dirty) + "###acc_" + p->id;
-			const bool        open = ImGui::CollapsingHeader(label.c_str());
-			ImGui::PopStyleColor(isSel ? 2 : 1);
-			SectionTooltip(*p, count, dirty);
-
-			if (open && !isSel) {
-				Select(p->id);  // opened by a click: it becomes the section shown next frame
-				continue;
-			}
-			if (!isSel || !open) {
-				continue;
-			}
-			// The open section gets the height left after the headers below it, so its lists and
-			// tables size themselves as in a window of their own.
-			const float reserve = static_cast<float>(vis.size() - 1 - i) * headerH;
-			const float bodyH = std::max(160.0f, ImGui::GetContentRegionAvail().y - reserve);
-			ImGui::BeginChild(("##accBody_" + p->id).c_str(), ImVec2(0.0f, bodyH));
-			if (p->draw) {
-				p->draw(a_ctx);
-			}
-			ImGui::EndChild();
+		if (selIt == vis.end()) {
+			return;
 		}
+		const auto* p = *selIt;
+		const int   count = p->badge ? p->badge(a_ctx) : -1;
+		const bool  dirty = p->dirty ? p->dirty(a_ctx) : false;
+
+		// Title line: just the name while the navigator lists the sections on the left; a picker
+		// when the left panel is hidden.
+		ImGui::PushStyleColor(ImGuiCol_Text, dirty ? Theme::kWarn : Theme::kTabTextActive);
+		if (a_navigatorShown) {
+			ImGui::AlignTextToFramePadding();
+			ImGui::TextUnformatted(SectionLabel(*p, count, dirty).c_str());
+			ImGui::PopStyleColor();
+			SectionTooltip(*p, count, dirty);
+		} else {
+			ImGui::SetNextItemWidth(-1.0f);
+			const bool open = ImGui::BeginCombo("##sectionPick", SectionLabel(*p, count, dirty).c_str(), ImGuiComboFlags_HeightLarge);
+			ImGui::PopStyleColor();
+			if (open) {
+				const char* group = nullptr;
+				for (const auto* q : vis) {
+					if (!group || std::string_view(group) != q->group) {
+						group = q->group;
+						if (group && group[0] != '\0') {
+							ImGui::SeparatorText(Tr(group));
+						}
+					}
+					const int  n = q->badge ? q->badge(a_ctx) : -1;
+					const bool d = q->dirty ? q->dirty(a_ctx) : false;
+					if (ImGui::Selectable((SectionLabel(*q, n, d) + "##pick_" + q->id).c_str(), q == p)) {
+						Select(q->id);
+					}
+				}
+				ImGui::EndCombo();
+			}
+		}
+		ImGui::Separator();
+		ImGui::BeginChild(("##section_" + p->id).c_str(), ImVec2(0.0f, std::max(160.0f, ImGui::GetContentRegionAvail().y)));
+		if (p->draw) {
+			p->draw(a_ctx);
+		}
+		ImGui::EndChild();
 	}
 
 	bool PanelRegistry::BeginStyledTab(const char* a_label, const char* a_id, int a_count, bool a_dirty, const char* a_tooltip)
