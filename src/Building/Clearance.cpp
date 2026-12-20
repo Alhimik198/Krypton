@@ -23,9 +23,8 @@ namespace Krypton::Building
 
 		bool IsMarker(RE::TESBoundObject* a_base)
 		{
-			auto* model = a_base ? a_base->As<RE::TESModel>() : nullptr;
-			const char* path = model ? model->GetModel() : nullptr;
-			return !path || !*path || FormUtils::ToLower(path).find("marker") != std::string::npos;
+			const auto path = FormUtils::GetModelPath(a_base);
+			return path.empty() || FormUtils::ToLower(path).find("marker") != std::string::npos;
 		}
 
 		bool Upright(const RE::NiPoint3& a_ang)

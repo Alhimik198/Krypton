@@ -302,6 +302,14 @@ namespace Krypton::FormUtils
 				return path;
 			}
 		}
+		// Armor has no TESModel: its model on the ground is the world model (male, else female).
+		if (const auto* armor = a_form->As<RE::TESObjectARMO>(); armor) {
+			for (const auto& world : armor->worldModels) {
+				if (const char* path = world.GetModel(); path && path[0] != '\0') {
+					return path;
+				}
+			}
+		}
 		return {};
 	}
 

@@ -19,6 +19,16 @@ namespace Krypton::Building
 			RE::FormType::Flora,
 			RE::FormType::Activator,
 			RE::FormType::Misc,
+			// Items, for shelves, racks and tables.
+			RE::FormType::Weapon,
+			RE::FormType::Armor,
+			RE::FormType::Book,
+			RE::FormType::AlchemyItem,
+			RE::FormType::Ingredient,
+			RE::FormType::KeyMaster,
+			RE::FormType::Ammo,
+			RE::FormType::SoulGem,
+			RE::FormType::Scroll,
 			RE::FormType::Sound,  // sound markers: no model, heard around the spot
 		};
 	}
@@ -48,6 +58,15 @@ namespace Krypton::Building
 		case RE::FormType::Flora: return UI::TrN("Flora");
 		case RE::FormType::Activator: return UI::TrN("Activator");
 		case RE::FormType::Misc: return UI::TrN("Clutter");
+		case RE::FormType::Weapon: return UI::TrN("Weapon");
+		case RE::FormType::Armor: return UI::TrN("Armor");
+		case RE::FormType::Book: return UI::TrN("Book");
+		case RE::FormType::AlchemyItem: return UI::TrN("Potion / food");
+		case RE::FormType::Ingredient: return UI::TrN("Ingredient");
+		case RE::FormType::KeyMaster: return UI::TrN("Key");
+		case RE::FormType::Ammo: return UI::TrN("Ammo");
+		case RE::FormType::SoulGem: return UI::TrN("Soul gem");
+		case RE::FormType::Scroll: return UI::TrN("Scroll");
 		case RE::FormType::Sound: return UI::TrN("Sound");
 		default: return UI::TrN("Other");
 		}

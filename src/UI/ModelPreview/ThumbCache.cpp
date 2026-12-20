@@ -116,12 +116,12 @@ namespace Krypton::UI::ModelPreview::Detail
 	std::string ThumbKey(RE::FormID a_base)
 	{
 		auto*      form = RE::TESForm::LookupByID(a_base);
-		auto*      model = form ? form->As<RE::TESModel>() : nullptr;
+		const auto model = FormUtils::GetModelPath(form);
 		const auto spec = FormUtils::FormatBosFormSpec(form);
-		if (!model || spec.empty() || !model->GetModel()) {
+		if (model.empty() || spec.empty()) {
 			return {};
 		}
-		return std::format("{:016x}", Fnv(FormUtils::ToLower(std::format("{}|{}", spec, model->GetModel()))));
+		return std::format("{:016x}", Fnv(FormUtils::ToLower(std::format("{}|{}", spec, model))));
 	}
 
 	std::optional<CachedThumb> LoadThumb(const std::string& a_key, std::uint32_t a_side)

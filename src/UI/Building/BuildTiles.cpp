@@ -3,6 +3,7 @@
 #include "UI/Localization.h"
 #include "UI/ModelPreview.h"
 #include "UI/Theme.h"
+#include "Utils/FormUtils.h"
 
 // Catalog pieces shared by the Build section's catalog and favourites.
 
@@ -96,9 +97,7 @@ namespace Krypton::UI::BuildTiles
 			if (auto* file = form->GetFile(0); file) {
 				e.plugin = file->GetFilename();
 			}
-			if (auto* model = form->As<RE::TESModel>(); model && model->GetModel()) {
-				e.model = model->GetModel();
-			}
+			e.model = FormUtils::GetModelPath(form);
 		}
 		return e;
 	}

@@ -104,6 +104,11 @@ namespace Krypton::UI::ModelPreview
 			Renderer::View   view;
 			bool             autoTurn{ true };
 			Target           viewer;
+			// What the viewer image holds: drawn again only when the view or the model changes, or
+			// textures were still loading (auto-turn at most ~30 times a second).
+			Renderer::View                        drawnView;
+			bool                                  viewerFinal{ false };
+			std::chrono::steady_clock::time_point drawnAt{};
 
 			ComPtr<ID3D11Texture2D> staging;  // reads finished thumbnails back for the disk cache
 
@@ -368,8 +373,17 @@ namespace Krypton::UI::ModelPreview
 		if (viewerOn) {
 			const auto it = c.entries.find(c.viewerBase);
 			if (it != c.entries.end() && it->second.mesh && c.viewer.Ensure(a_device, kViewerSize)) {
-				c.renderer.Draw(a_device, a_ctx, *it->second.mesh, c.viewer.rtv.Get(), kViewerSize, c.view);
-				c.viewerShown = c.viewerBase;
+				const auto now = std::chrono::steady_clock::now();
+				const auto& v = c.view;
+				const auto& d = c.drawnView;
+				const bool moved = v.yawDeg != d.yawDeg || v.pitchDeg != d.pitchDeg || v.zoom != d.zoom;
+				const bool due = !c.autoTurn || now - c.drawnAt >= std::chrono::milliseconds(33);
+				if (c.viewerShown != c.viewerBase || !c.viewerFinal || (moved && due)) {
+					c.viewerFinal = c.renderer.Draw(a_device, a_ctx, *it->second.mesh, c.viewer.rtv.Get(), kViewerSize, c.view);
+					c.viewerShown = c.viewerBase;
+					c.drawnView = c.view;
+					c.drawnAt = now;
+				}
 			}
 		}
 		Evict();
