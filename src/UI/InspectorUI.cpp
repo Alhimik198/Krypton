@@ -30,6 +30,7 @@
 #include "UI/TransformGizmo.h"
 #include "UI/Widgets.h"
 #include "Utils/FormUtils.h"
+#include "UI/ItemPanel.h"
 #include "KryptonVersion.h"
 
 namespace Krypton::UI
@@ -1354,6 +1355,7 @@ namespace Krypton::UI
 				.badge = [](const PanelContext&) { return s_frame.totalSaved; },
 				.draw = [](const PanelContext& c) { DrawChangesTab(c.snap); } });
 
+			ItemPanel::Register();                    // Item: stats, clones, loot lists, recipes
 			Diagnostics::RegisterDiagnosticsPanels();  // Files, Mod rules, Cell check
 			RegisterBuildPanels();                    // Build (place new objects) + toolbar switch
 

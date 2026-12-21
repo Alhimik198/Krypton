@@ -1,3 +1,5 @@
+#include "Items/ItemForge.h"
+#include "UI/ItemPanel.h"
 #include "Building/BuildCatalog.h"
 #include "Building/BuildMode.h"
 #include "Building/BuildOutput.h"
@@ -940,6 +942,9 @@ namespace Krypton::UI
 	void BuildTiles::TileExtraMenu(const B::CatalogEntry& a_e)
 	{
 		ImGui::Separator();
+		if (Items::IsEditableItem(RE::TESForm::LookupByID(a_e.formID)) && ImGui::MenuItem(Tr("Item stats, clone, loot lists..."))) {
+			ItemPanel::Open(a_e.formID);
+		}
 		if (!a_e.plugin.empty() && ImGui::MenuItem(TrF("Only objects from {}", a_e.plugin).c_str())) {
 			ShowPlugin(a_e.plugin);
 		}

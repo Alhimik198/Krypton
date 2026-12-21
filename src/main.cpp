@@ -27,6 +27,7 @@
 #include "UI/OverlayRenderer.h"
 #include "UI/Settings.h"
 #include "Utils/FormUtils.h"
+#include "Items/ItemForge.h"
 
 #include <cstdlib>
 
@@ -128,6 +129,7 @@ namespace
 				Krypton::Building::PlacementStore::GetSingleton()->Load();  // objects placed in build mode
 				Krypton::Building::PlacementStore::GetSingleton()->InstallCellEvents();
 				Krypton::Building::Favorites::GetSingleton()->Load();
+				Krypton::Items::ItemForge::GetSingleton()->OnDataLoaded();  // item stats, clones, loot lists, recipes
 				Krypton::Frameworks::FrameworkRules::GetSingleton()->LoadAsync();  // SPID / KID / SkyPatcher... configs, worker thread
 				Krypton::UI::Settings::GetSingleton()->ApplyLanguage();
 				logger::info("[Lifecycle] Step 5/6: Activating the overlay (hook installed at plugin load)...");
