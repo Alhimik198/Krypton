@@ -263,22 +263,18 @@ namespace Krypton::UI::EffectsTabs
 						ImGui::TextColored(it.builtin ? kMuted : kGood, "%s", it.sourceMod.c_str());
 						ImGui::TableNextColumn();
 						if (ImGui::SmallButton(Tr("Attach"))) attachNif(it.name, it.nifPath);
-						if (!it.builtin) {
-							ImGui::SameLine(0.0f, 3.0f);
-							if (ImGui::SmallButton("x")) {
-								std::string msg;
-								LibResult(lib->RemoveVfxItem(it.nifPath, msg), msg);
-							}
-							Widgets::Tooltip(Tr("Remove from your library"));
-						} else {
-							ImGui::SameLine(0.0f, 3.0f);
-							ImGui::TextColored(kMuted, "%s", Tr("built-in"));
-							Widgets::Tooltip(Tr("Comes with Krypton and cannot be removed."));
+						ImGui::SameLine(0.0f, 3.0f);
+						if (ImGui::SmallButton("x")) {
+							std::string msg;
+							LibResult(lib->RemoveVfxItem(it.nifPath, msg), msg);
 						}
+						Widgets::Tooltip(it.builtin ? Tr("Comes with Krypton: hide it from the list (it can be brought back).") :
+						                              Tr("Remove from your library"));
 						ImGui::PopID();
 					}
 					ImGui::EndTable();
 				}
+				RestoreBuiltinsButton("vfx");
 				ImGui::EndTabItem();
 			}
 

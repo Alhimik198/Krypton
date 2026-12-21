@@ -247,6 +247,21 @@ namespace Krypton::UI::EffectsTabs::Detail
 			Queue([]() { Session()->StopAllAuditions(); });
 		}
 
+		// "Bring back hidden built-ins (N)" under a library list; nothing while none is hidden.
+		inline void RestoreBuiltinsButton(const char* a_id)
+		{
+			auto*      lib = Assets::EffectLibrary::GetSingleton();
+			const auto n = lib->HiddenBuiltinCount();
+			if (n == 0) {
+				return;
+			}
+			if (ImGui::SmallButton(TrF("Bring back hidden built-in entries ({})##{}", n, a_id).c_str())) {
+				std::string msg;
+				LibResult(lib->RestoreBuiltins(msg), msg);
+			}
+			Widgets::Tooltip(Tr("Shows again the built-in VFX, light and material entries you removed."));
+		}
+
 		// Library star: "+" adds to the personal library, "*" (highlighted) removes.
 		inline bool LibraryStar(bool a_inLib)
 		{

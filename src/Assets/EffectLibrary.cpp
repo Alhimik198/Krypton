@@ -419,7 +419,17 @@ namespace Krypton::Assets
 				}
 			}
 
+			std::set<std::string> hidden;
+			if (const auto h = j.find("hiddenBuiltins"); h != j.end() && h->is_array()) {
+				for (const auto& v : *h) {
+					if (v.is_string()) {
+						hidden.insert(FormUtils::ToLower(v.get<std::string>()));
+					}
+				}
+			}
+
 			std::unique_lock lock(mutex_);
+			hiddenBuiltins_ = std::move(hidden);
 			userVfx_ = std::move(newVfx);
 			userShaders_ = std::move(newShaders);
 			userSounds_ = std::move(newSounds);
@@ -444,6 +454,7 @@ namespace Krypton::Assets
 
 		{
 			std::shared_lock lock(mutex_);
+			root["hiddenBuiltins"] = std::vector<std::string>(hiddenBuiltins_.begin(), hiddenBuiltins_.end());
 			for (const auto& v : userVfx_) {
 				root["vfx"].push_back({
 					{ "name", v.name },
@@ -529,7 +540,11 @@ namespace Krypton::Assets
 	{
 		std::shared_lock lock(mutex_);
 		std::vector<VfxLibraryItem> out = userVfx_;
-		out.insert(out.end(), builtinVfx_.begin(), builtinVfx_.end());
+		for (const auto& v : builtinVfx_) {
+			if (!hiddenBuiltins_.contains("vfx:" + FormUtils::ToLower(Runtime::NormalizeModelKey(v.nifPath)))) {
+				out.push_back(v);
+			}
+		}
 		return out;
 	}
 
@@ -583,6 +598,9 @@ namespace Krypton::Assets
 		{
 			std::unique_lock lock(mutex_);
 			erased = std::erase_if(userVfx_, [&](const VfxLibraryItem& v) { return v.nifPath == norm; }) > 0;
+			if (!erased && std::ranges::any_of(builtinVfx_, [&](const VfxLibraryItem& v) { return FormUtils::IEquals(Runtime::NormalizeModelKey(v.nifPath), norm); })) {
+				erased = hiddenBuiltins_.insert("vfx:" + FormUtils::ToLower(norm)).second;
+			}
 		}
 		if (!erased) {
 			a_outMsg = "Item not found in user VFX Library.";
@@ -738,7 +756,11 @@ namespace Krypton::Assets
 	{
 		std::shared_lock             lock(mutex_);
 		std::vector<LightPresetItem> out = userLights_;
-		out.insert(out.end(), builtinLights_.begin(), builtinLights_.end());
+		for (const auto& l : builtinLights_) {
+			if (!hiddenBuiltins_.contains("light:" + FormUtils::ToLower(l.name))) {
+				out.push_back(l);
+			}
+		}
 		return out;
 	}
 
@@ -782,6 +804,9 @@ namespace Krypton::Assets
 		{
 			std::unique_lock lock(mutex_);
 			erased = std::erase_if(userLights_, [&](const LightPresetItem& p) { return FormUtils::IEquals(p.name, name); }) > 0;
+			if (!erased && std::ranges::any_of(builtinLights_, [&](const LightPresetItem& p) { return FormUtils::IEquals(p.name, name); })) {
+				erased = hiddenBuiltins_.insert("light:" + FormUtils::ToLower(name)).second;
+			}
 		}
 		if (!erased) {
 			a_outMsg = "Light preset not found.";
@@ -796,7 +821,11 @@ namespace Krypton::Assets
 	{
 		std::shared_lock                lock(mutex_);
 		std::vector<MaterialPresetItem> out = userMaterials_;
-		out.insert(out.end(), builtinMaterials_.begin(), builtinMaterials_.end());
+		for (const auto& m : builtinMaterials_) {
+			if (!hiddenBuiltins_.contains("material:" + FormUtils::ToLower(m.name))) {
+				out.push_back(m);
+			}
+		}
 		return out;
 	}
 
@@ -839,6 +868,9 @@ namespace Krypton::Assets
 		{
 			std::unique_lock lock(mutex_);
 			erased = std::erase_if(userMaterials_, [&](const MaterialPresetItem& p) { return FormUtils::IEquals(p.name, name); }) > 0;
+			if (!erased && std::ranges::any_of(builtinMaterials_, [&](const MaterialPresetItem& p) { return FormUtils::IEquals(p.name, name); })) {
+				erased = hiddenBuiltins_.insert("material:" + FormUtils::ToLower(name)).second;
+			}
 		}
 		if (!erased) {
 			a_outMsg = "Material preset not found.";
@@ -846,6 +878,31 @@ namespace Krypton::Assets
 		}
 		if (!Save(a_outMsg)) return false;
 		a_outMsg = std::format("Removed material preset '{}'.", name);
+		return true;
+	}
+
+	std::size_t EffectLibrary::HiddenBuiltinCount() const
+	{
+		std::shared_lock lock(mutex_);
+		return hiddenBuiltins_.size();
+	}
+
+	bool EffectLibrary::RestoreBuiltins(std::string& a_outMsg)
+	{
+		std::size_t n = 0;
+		{
+			std::unique_lock lock(mutex_);
+			n = hiddenBuiltins_.size();
+			hiddenBuiltins_.clear();
+		}
+		if (n == 0) {
+			a_outMsg = "No built-in entries are hidden.";
+			return true;
+		}
+		if (!Save(a_outMsg)) {
+			return false;
+		}
+		a_outMsg = std::format("Brought back {} built-in entries.", n);
 		return true;
 	}
 

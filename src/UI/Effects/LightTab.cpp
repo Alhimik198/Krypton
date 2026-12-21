@@ -297,21 +297,22 @@ namespace Krypton::UI::EffectsTabs
 							}
 							Widgets::Tooltip(Tr("Replace the settings of the selected light (keeps its position)."));
 						}
-						if (!pr.builtin) {
-							ImGui::SameLine(0.0f, 3.0f);
-							if (ImGui::SmallButton("x")) {
-								Widgets::Confirm(Tr("Delete preset?"), TrF("\"{}\" is removed from your presets.", pr.name), Tr("Delete"),
-									[name = pr.name]() {
-										std::string msg;
-										LibResult(Assets::EffectLibrary::GetSingleton()->RemoveLightPreset(name, msg), msg);
-									});
-							}
-							Widgets::Tooltip(Tr("Delete this preset."));
+						ImGui::SameLine(0.0f, 3.0f);
+						if (ImGui::SmallButton("x")) {
+							Widgets::Confirm(Tr("Delete preset?"),
+								pr.builtin ? TrF("\"{}\" comes with Krypton: it is hidden from the list (it can be brought back).", pr.name) :
+								             TrF("\"{}\" is removed from your presets.", pr.name),
+								Tr("Delete"), [name = pr.name]() {
+									std::string msg;
+									LibResult(Assets::EffectLibrary::GetSingleton()->RemoveLightPreset(name, msg), msg);
+								});
 						}
+						Widgets::Tooltip(pr.builtin ? Tr("Hide this built-in preset.") : Tr("Delete this preset."));
 						ImGui::PopID();
 					}
 					ImGui::EndTable();
 				}
+				RestoreBuiltinsButton("light");
 				ImGui::EndTabItem();
 			}
 			ImGui::EndTabBar();

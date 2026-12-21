@@ -386,20 +386,22 @@ namespace Krypton::UI::EffectsTabs
 						if (ImGui::SmallButton(Tr("All parts"))) {
 							for (const auto& sm : a_snap.subMeshes) applyPresetToInfo(sm, mp.props);
 						}
-						if (!mp.builtin) {
-							ImGui::SameLine(0.0f, 3.0f);
-							if (ImGui::SmallButton("x")) {
-								Widgets::Confirm(Tr("Delete preset?"), TrF("\"{}\" is removed from your presets.", mp.name), Tr("Delete"),
-									[name = mp.name]() {
-										std::string msg;
-										LibResult(Assets::EffectLibrary::GetSingleton()->RemoveMaterialPreset(name, msg), msg);
-									});
-							}
+						ImGui::SameLine(0.0f, 3.0f);
+						if (ImGui::SmallButton("x")) {
+							Widgets::Confirm(Tr("Delete preset?"),
+								mp.builtin ? TrF("\"{}\" comes with Krypton: it is hidden from the list (it can be brought back).", mp.name) :
+								             TrF("\"{}\" is removed from your presets.", mp.name),
+								Tr("Delete"), [name = mp.name]() {
+									std::string msg;
+									LibResult(Assets::EffectLibrary::GetSingleton()->RemoveMaterialPreset(name, msg), msg);
+								});
 						}
+						Widgets::Tooltip(mp.builtin ? Tr("Hide this built-in preset.") : Tr("Delete this preset."));
 						ImGui::PopID();
 					}
 					ImGui::EndTable();
 				}
+				RestoreBuiltinsButton("mat");
 				ImGui::EndTabItem();
 			}
 

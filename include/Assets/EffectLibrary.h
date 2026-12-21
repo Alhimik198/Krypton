@@ -120,6 +120,11 @@ namespace Krypton::Assets
 		bool                            AddMaterialPreset(const MaterialPresetItem& a_item, std::string& a_outMsg);
 		bool                            RemoveMaterialPreset(std::string_view a_name, std::string& a_outMsg);
 
+		// Built-in entries can't be deleted, but Remove* hides them (kept in the library file);
+		// these count and bring back the hidden ones.
+		std::size_t HiddenBuiltinCount() const;
+		bool        RestoreBuiltins(std::string& a_outMsg);
+
 		// --- In-world Collectors & Catalog Search ---
 		// ScanNearby* / ScanTargetFx require the Skyrim main thread.
 		// SearchGameVfxNifs queries pre-indexed forms + BsaIndex and is safe from any thread.
@@ -152,6 +157,7 @@ namespace Krypton::Assets
 		std::vector<MaterialPresetItem>  builtinMaterials_;
 		std::vector<MaterialPresetItem>  userMaterials_;
 		std::vector<FormVfxCatalogEntry> formVfxCatalog_;
+		std::set<std::string>            hiddenBuiltins_;  // "vfx:<nif>", "light:<name>", "material:<name>" (lower case)
 		bool                             formVfxBuilt_{ false };
 	};
 }
