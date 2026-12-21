@@ -179,8 +179,10 @@ namespace Krypton::Preview
 			refID = report_.refFormID;
 			A::RuleOf(*this) = norm;
 			A::ActiveOf(*this) = A::IsOn(norm);
-			A::DirtyOf(*this) = true;
 			A::SavedOf(*this) = A::Engine::GetSingleton()->FindPersistentRecord(norm.scope, norm.key).has_value();
+			// An empty list with no saved rule is nothing to save (e.g. the scope switched before
+			// anything was added): the preview is cleared, the tab is not marked unsaved.
+			A::DirtyOf(*this) = A::HasItems(norm) || A::SavedOf(*this);
 		}
 		Core::QueueMainTask([handle, refID, norm]() {
 			auto* eng = A::Engine::GetSingleton();
