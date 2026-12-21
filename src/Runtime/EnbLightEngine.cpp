@@ -1190,6 +1190,12 @@ namespace Krypton::Runtime
 			normalized.formID = FormUtils::ResolveFormSpec(normalized.key);
 		}
 		if (normalized.emitters.empty()) {
+			// Nothing in it and nothing saved before: there is nothing to remove either.
+			if (!FindPersistentRecord(normalized.scope, normalized.key)) {
+				a_outMessage = "Nothing to save: the list is empty and there is no saved rule.";
+				logger::info("[Save] {} ({})", a_outMessage, normalized.key);
+				return true;
+			}
 			return RemoveRecord(normalized.scope, normalized.key, a_outMessage);
 		}
 

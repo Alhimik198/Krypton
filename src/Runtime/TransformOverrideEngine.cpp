@@ -1085,6 +1085,12 @@ namespace Krypton::Runtime
 			norm.refFormID = FormUtils::ResolveFormSpec(norm.refSpec);
 		}
 		if (!norm.HasAnyEffect()) {
+			// Nothing in it and nothing saved before: there is nothing to remove either.
+			if (!FindPersistentRecord(norm.refSpec)) {
+				a_outMessage = "Nothing to save: the list is empty and there is no saved rule.";
+				logger::info("[Save] {} ({})", a_outMessage, norm.refSpec);
+				return true;
+			}
 			return RemoveRecord(norm.refSpec, a_outMessage);
 		}
 

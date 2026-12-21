@@ -758,6 +758,12 @@ namespace Krypton::Runtime
 			norm.formID = FormUtils::ResolveFormSpec(norm.key);
 		}
 		if (norm.attachments.empty()) {
+			// Nothing in it and nothing saved before: there is nothing to remove either.
+			if (!FindPersistentRecord(norm.scope, norm.key)) {
+				a_outMessage = "Nothing to save: the list is empty and there is no saved rule.";
+				logger::info("[Save] {} ({})", a_outMessage, norm.key);
+				return true;
+			}
 			return RemoveRecord(norm.scope, norm.key, a_outMessage);
 		}
 		for (auto& att : norm.attachments) {

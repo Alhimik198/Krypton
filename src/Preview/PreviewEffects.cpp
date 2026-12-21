@@ -217,6 +217,8 @@ namespace Krypton::Preview
 			std::string msg;
 			const auto  normKey = rec.scope == Runtime::EffectScope::ModelPath ? Runtime::NormalizeModelKey(rec.key) : Runtime::NormalizeSpecKey(rec.key);
 			auto        before = eng->FindPersistentRecord(rec.scope, normKey);
+			logger::info("[PreviewSession] {}: scope {}, key '{}', {}, saved rule before: {}.", A::kSavedLabel, Runtime::ScopeToString(rec.scope),
+				normKey, A::HasItems(rec) ? "has items" : "EMPTY", before ? "yes" : "no");
 			if (!eng->SaveRecord(rec, msg)) {
 				std::scoped_lock lock(mutex_);
 				statusMessage_ = "Save failed: " + msg;
