@@ -220,6 +220,7 @@ namespace Krypton::Preview
 			if (!eng->SaveRecord(rec, msg)) {
 				std::scoped_lock lock(mutex_);
 				statusMessage_ = "Save failed: " + msg;
+				logger::error("[PreviewSession] {}", statusMessage_);
 				return;
 			}
 			PushAxisStep<A>(std::format("{}: {}", A::kSavedLabel, rec.displayName.empty() ? normKey : rec.displayName),

@@ -93,10 +93,12 @@ namespace Krypton::Building
 					std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
 					out << a_j.dump(1, '\t');
 					if (!out) {
+						logger::error("[Placements] Could not write {} (disk full or no access?).", FormUtils::PathToUtf8(tmp));
 						return false;
 					}
 				}
 				std::filesystem::rename(tmp, a_path);
+				logger::info("[Save] Wrote '{}' ({} bytes).", FormUtils::PathToUtf8(a_path), std::filesystem::file_size(a_path));
 				return true;
 			} catch (const std::exception& e) {
 				logger::error("[Placements] Could not write {}: {}", FormUtils::PathToUtf8(a_path), e.what());

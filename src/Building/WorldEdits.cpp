@@ -166,10 +166,15 @@ namespace Krypton::Building
 				}
 				if (e.source.empty() || e.cellSpec.empty()) {
 					++a_skipped;
+					logger::warn("[ESL] {} left out: no source plugin or cell (source '{}', cell '{}').", e.refSpec, e.source, e.cellSpec);
 					continue;
 				}
+				logger::info("[ESL] Edit {} '{}': {}{} | record from {} | cell {}{}{} | {}", e.refSpec, e.label, e.disable ? "deleted" : "moved",
+					ref ? "" : " (not loaded: from the last save)", e.source, e.cellSpec, e.worldSpec.empty() ? "" : " in ", e.worldSpec,
+					e.persistentCell ? "persistent cell" : "grid cell");
 				out.push_back(std::move(e));
 			}
+			logger::info("[ESL] Changes of existing objects: {} to write, {} left out.", out.size(), a_skipped);
 			return out;
 		}
 

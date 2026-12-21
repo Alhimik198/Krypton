@@ -688,8 +688,11 @@ namespace Krypton::Building::Esl
 			const auto world = c.interior ? std::optional<std::uint32_t>{ 0 } : src->ToFileID(c.world);
 			auto       rec = (id && world) ? src->FindCell(*id, c.interior, *world) : std::nullopt;
 			if (!rec) {
+				logger::error("[ESL] Cell {:X}~{} not found in {} ({}, {}).", c.cell.local, c.cell.file, c.source, c.interior ? "interior" : "exterior",
+					c.persistentCell ? "persistent cell" : std::format("at {}, {}", c.x, c.y));
 				return UI::TrF("The cell {:X}~{} was not found in {}.", c.cell.local, c.cell.file, c.source);
 			}
+			logger::info("[ESL] Cell {:X}~{} '{}' copied from {} ({} object(s) in it to write).", c.cell.local, c.cell.file, c.name, c.source, c.refs.size());
 			cellRecs[i] = { src, std::move(*rec) };
 		}
 
@@ -720,8 +723,13 @@ namespace Krypton::Building::Esl
 				auto       rec = (refID && cellID && world) ? src->FindRef(*refID, *cellID, c.interior, *world, c.persistentCell, c.x, c.y, persistent) :
 				                                              std::nullopt;
 				if (!rec) {
+					logger::error("[ESL] {:X}~{} not found in {} (file ids: ref {}, cell {}, world {}; cell {:X}~{} at ({}, {}){}).", r.ref.local,
+						r.ref.file, r.source, refID ? std::format("{:08X}", *refID) : "-", cellID ? std::format("{:08X}", *cellID) : "-",
+						world ? std::format("{:08X}", *world) : "-", c.cell.local, c.cell.file, c.x, c.y, c.persistentCell ? ", persistent cell" : "");
 					return UI::TrF("The reference {:X}~{} was not found in {}.", r.ref.local, r.ref.file, r.source);
 				}
+				logger::info("[ESL] Copying {:X}~{} from {} ({} bytes, {} group){}.", r.ref.local, r.ref.file, r.source, rec->size(),
+					persistent ? "persistent" : "temporary", r.disable ? ", initially disabled" : (r.keepPose ? ", pose kept" : ", new pose"));
 				refRecs[i][j] = { src, std::move(*rec), persistent };
 			}
 		}

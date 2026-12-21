@@ -473,7 +473,7 @@ namespace Krypton::Runtime
 		return true;
 	}
 
-	bool WriteTextAtomicWithBackup(
+	static bool WriteTextAtomicImpl(
 		const std::filesystem::path& a_path,
 		const std::filesystem::path& a_backupDir,
 		std::string_view             a_backupPrefix,
@@ -526,6 +526,25 @@ namespace Krypton::Runtime
 			a_outError = std::format("Atomic replace failed for '{}' (Win32 error {}).", FormUtils::PathToUtf8(a_path), err);
 			return false;
 		}
+		return true;
+	}
+
+	// Every rule / config file Krypton saves goes through here: one log line per write.
+	bool WriteTextAtomicWithBackup(
+		const std::filesystem::path& a_path,
+		const std::filesystem::path& a_backupDir,
+		std::string_view             a_backupPrefix,
+		std::string_view             a_content,
+		std::string&                 a_outError)
+	{
+		std::error_code ec;
+		const bool      existed = std::filesystem::exists(a_path, ec);
+		if (!WriteTextAtomicImpl(a_path, a_backupDir, a_backupPrefix, a_content, a_outError)) {
+			logger::error("[Save] FAILED to write '{}': {}", FormUtils::PathToUtf8(a_path), a_outError);
+			return false;
+		}
+		logger::info("[Save] Wrote '{}' ({} bytes{}).", FormUtils::PathToUtf8(a_path), a_content.size(),
+			existed ? (a_backupDir.empty() ? ", replaced" : ", previous version backed up") : ", new file");
 		return true;
 	}
 

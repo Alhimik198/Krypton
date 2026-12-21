@@ -394,6 +394,27 @@ namespace Krypton::Building
 
 	std::string PlacementStore::Save(const SaveRequest& a_req)
 	{
+		const auto pending = Pending();
+		std::string touched;
+		for (const auto& n : pending.touchedSets) {
+			touched += (touched.empty() ? "" : ", ") + n;
+		}
+		logger::info("[Placements] Save requested: target '{}' ({}, {} file), changes of existing objects: {}. Unsaved: {} new, {} moved, {} removed{}{}.",
+			a_req.name, a_req.kind == SetKind::Esl ? "ESL" : "JSON", a_req.isNew ? "new" : "existing", a_req.worldEdits ? "yes" : "no",
+			pending.added, pending.moved, pending.removed, touched.empty() ? "" : "; sets touched: ", touched);
+		const auto t0 = std::chrono::steady_clock::now();
+		auto       err = SaveImpl(a_req);
+		const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+		if (err.empty()) {
+			logger::info("[Placements] Save finished in {} ms.{}", ms, LastSaveNote().empty() ? std::string{} : " Note: " + LastSaveNote());
+		} else {
+			logger::error("[Placements] Save FAILED after {} ms, nothing was written: {}", ms, err);
+		}
+		return err;
+	}
+
+	std::string PlacementStore::SaveImpl(const SaveRequest& a_req)
+	{
 		if (auto err = ValidateSetName(a_req); !err.empty()) {
 			return err;
 		}
@@ -473,6 +494,8 @@ namespace Krypton::Building
 		{
 			std::scoped_lock lk(mutex_);
 			for (auto& [name, set] : sets) {
+				logger::info("[Placements]   set '{}' ({}): {} object(s){}.", name, set.kind == SetKind::Esl ? "ESL" : "JSON", set.items.size(),
+					set.edits.empty() ? std::string{} : std::format(", {} change(s) of existing objects", set.edits.size()));
 				for (auto& p : set.items) {
 					ResolveLocked(p);
 				}

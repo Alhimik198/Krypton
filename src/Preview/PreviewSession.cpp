@@ -1280,6 +1280,7 @@ namespace Krypton::Preview
 			if (!SaveMeshOverride(msg)) {
 				std::scoped_lock lock(mutex_);
 				statusMessage_ = "Save failed: " + msg;
+				logger::error("[PreviewSession] {}", statusMessage_);
 			}
 			return;
 		}
@@ -1321,6 +1322,7 @@ namespace Krypton::Preview
 		} else {
 			std::scoped_lock lock(mutex_);
 			statusMessage_ = "Save failed: " + msg;
+				logger::error("[PreviewSession] {}", statusMessage_);
 		}
 	}
 
@@ -1521,6 +1523,7 @@ namespace Krypton::Preview
 			if (!Override::OverrideGenerator::SaveDisableTransform(ref, msg)) {
 				std::scoped_lock lock(mutex_);
 				statusMessage_ = "Delete failed: " + msg;
+				logger::error("[PreviewSession] {}", statusMessage_);
 				return;
 			}
 
@@ -1692,6 +1695,7 @@ namespace Krypton::Preview
 			if (!eng->WritePatchFile(msg)) {
 				std::scoped_lock lock(mutex_);
 				statusMessage_ = "Save failed: " + msg;
+				logger::error("[PreviewSession] {}", statusMessage_);
 				return;
 			}
 
@@ -1854,6 +1858,7 @@ namespace Krypton::Preview
 			if (!eng->SaveRecord(rec, msg)) {
 				std::scoped_lock lock(mutex_);
 				statusMessage_ = "Save failed: " + msg;
+				logger::error("[PreviewSession] {}", statusMessage_);
 				return;
 			}
 			PushTransformSaveStep(std::format("Saved position: {}", rec.displayName), rec.refSpec, refID,
@@ -2210,11 +2215,14 @@ namespace Krypton::Preview
 	{
 		StopAllAuditions();
 		bool f = false, m = false, t = false, l = false, v = false, mat = false, sh = false, snd = false;
+		std::string name, spec;
 		{
 			std::scoped_lock lock(mutex_);
 			if (!active_) {
 				return;
 			}
+			name = report_.objectDisplayName;
+			spec = report_.refBosSpec;
 			f = isDirty_;
 			m = meshDirty_;
 			t = transDirty_;
@@ -2224,6 +2232,9 @@ namespace Krypton::Preview
 			sh = shaderDirty_;
 			snd = soundDirty_;
 		}
+		logger::info("[PreviewSession] Save requested for '{}' ({}):{}{}{}{}{}{}{}.", name, spec,
+			f ? " base swap" : "", m ? " mesh" : "", t ? " position" : "", l ? " light" : "", v ? " vfx" : "", mat ? " material" : "",
+			sh ? " shader" : "", snd ? " sound" : "");
 		if (f || m) ConfirmAndSave();
 		if (t) SaveActiveTransform();
 		if (l) SaveActiveLight();
@@ -2237,11 +2248,14 @@ namespace Krypton::Preview
 	{
 		StopAllAuditions();
 		bool f = false, m = false, t = false, l = false, v = false, mat = false, sh = false, snd = false;
+		std::string name, spec;
 		{
 			std::scoped_lock lock(mutex_);
 			if (!active_) {
 				return;
 			}
+			name = report_.objectDisplayName;
+			spec = report_.refBosSpec;
 			f = isDirty_;
 			m = meshDirty_;
 			t = transDirty_;

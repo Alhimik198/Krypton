@@ -40,6 +40,15 @@ namespace
 				return;
 			}
 
+			// Keep the logs of the two previous game starts (Krypton.1.log, Krypton.2.log): a bug seen
+			// last time is not lost when the game is started again to look at it.
+			{
+				const auto      dir = *path;
+				std::error_code ec;
+				std::filesystem::remove(dir / "Krypton.2.log", ec);
+				std::filesystem::rename(dir / "Krypton.1.log", dir / "Krypton.2.log", ec);
+				std::filesystem::rename(dir / "Krypton.log", dir / "Krypton.1.log", ec);
+			}
 			*path /= "Krypton.log"sv;
 			auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(Krypton::FormUtils::PathToUtf8(*path), true);
 			auto log = std::make_shared<spdlog::logger>("global log"s, std::move(sink));

@@ -158,6 +158,7 @@ namespace Krypton::Building
 
 	private:
 		PlacementStore() = default;
+		std::string SaveImpl(const SaveRequest& a_req);
 
 		struct SetData
 		{

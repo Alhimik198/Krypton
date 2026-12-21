@@ -82,15 +82,18 @@ namespace Krypton::UI
 				{
 					std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
 					if (!out) {
+						logger::error("[Settings] Could not open {} for writing.", FormUtils::PathToUtf8(tmp));
 						return;
 					}
 					out << text;
 				}
 				std::filesystem::rename(tmp, path, ec);
 				if (ec) {
+					logger::error("[Settings] Could not replace {}: {}", FormUtils::PathToUtf8(path), ec.message());
 					std::filesystem::remove(tmp, ec);
 				}
-			} catch (...) {
+			} catch (const std::exception& e) {
+				logger::error("[Settings] Could not save: {}", e.what());
 			}
 		}).detach();
 	}

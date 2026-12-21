@@ -65,8 +65,13 @@ namespace Krypton::Building
 			{
 				std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
 				out << j.dump(1, '\t');
+				if (!out) {
+					logger::error("[Favorites] Could not write {}.", FormUtils::PathToUtf8(tmp));
+					return;
+				}
 			}
 			std::filesystem::rename(tmp, path);
+			logger::info("[Save] Wrote '{}' ({} group(s)).", FormUtils::PathToUtf8(path), groups_.size());
 		} catch (const std::exception& e) {
 			logger::error("[Favorites] Could not write {}: {}", FormUtils::PathToUtf8(path), e.what());
 		}
