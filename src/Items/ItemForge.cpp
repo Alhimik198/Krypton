@@ -198,6 +198,11 @@ namespace Krypton::Items
 	std::span<const FieldInfo> Fields() { return kFields; }
 	const FieldInfo&           Info(Field a_field) { return kFields[static_cast<std::size_t>(a_field)]; }
 
+	std::span<const RE::FormType> ItemTypes()
+	{
+		return kItemTypes;
+	}
+
 	bool IsEditableItem(const RE::TESForm* a_form)
 	{
 		return a_form && std::ranges::find(kItemTypes, a_form->GetFormType()) != kItemTypes.end();

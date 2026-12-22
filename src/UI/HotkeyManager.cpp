@@ -1,4 +1,5 @@
 #include "UI/HotkeyManager.h"
+#include "Building/BuildMode.h"
 #include "Core/PerfMonitor.h"
 #include "Core/MainTask.h"
 #include "Preview/PreviewSession.h"
@@ -229,6 +230,19 @@ namespace Krypton::UI
 						overlay->SetFreeLook(true);
 					} else if (btn->IsUp()) {
 						overlay->SetFreeLook(false);
+					}
+					suppress = true;
+				} else if (overlayVisible && dev == RE::INPUT_DEVICE::kMouse && overlay->IsFreeLook() &&
+						   Building::BuildMode::GetSingleton()->IsActive() &&
+						   (code == RE::BSWin32MouseDevice::Key::kLeftButton || code == RE::BSWin32MouseDevice::Key::kWheelUp ||
+							   code == RE::BSWin32MouseDevice::Key::kWheelDown)) {
+					// Building while walking: the click places instead of attacking, the wheel turns the object.
+					if (btn->IsDown()) {
+						if (code == RE::BSWin32MouseDevice::Key::kLeftButton) {
+							Building::BuildMode::GetSingleton()->FreeLookClick();
+						} else {
+							overlay->AddMouseWheel(code == RE::BSWin32MouseDevice::Key::kWheelUp ? 1.0f : -1.0f);
+						}
 					}
 					suppress = true;
 				} else if (overlayVisible && dev == RE::INPUT_DEVICE::kMouse && btn->IsDown() && !overlay->IsFreeLook()) {

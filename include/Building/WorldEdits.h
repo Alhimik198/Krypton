@@ -35,6 +35,7 @@ namespace Krypton::Building
 		std::optional<Esl::FormKey> KeyOf(const RE::TESForm* a_form);  // defining plugin + object id
 		std::optional<Esl::FormKey> FromSpec(std::string_view a_spec);  // "0x123~Plugin.esp"
 		std::string                 Winner(const RE::TESForm* a_form);  // plugin whose version wins
+		std::vector<std::string>    Others(const RE::TESForm* a_form);  // the other plugins holding it, last loaded first
 		std::string                 NameOf(const RE::TESForm* a_form);
 	}
 

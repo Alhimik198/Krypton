@@ -172,8 +172,8 @@ namespace Krypton::Building
 		}
 		for (const auto& p : target) {
 			if (auto* base = RE::TESForm::LookupByID(p.baseID); base) {
-				if (auto* f = base->GetFile(0); f) {
-					masters.insert(std::string{ f->GetFilename() });
+				if (const auto key = FormKeys::KeyOf(base); key) {
+					masters.insert(key->file);
 				}
 			}
 		}

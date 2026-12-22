@@ -271,6 +271,11 @@ namespace Krypton::Building
 		AfterEdit();
 		if (auto* cell = FindLoadedCell(a_p); cell) {
 			SyncOne(a_p, cell);
+			if (!suspended_.load() && !LiveRef(a_p.id, a_p.baseID) && !PluginRef(a_p)) {
+				logger::error("[Placements] The game did not create a reference for {} '{}'.", a_p.id, a_p.label);
+			}
+		} else {
+			logger::warn("[Placements] {} '{}': its cell is not loaded, the object appears when it is.", a_p.id, a_p.label);
 		}
 		if (a_recordUndo) {
 			History::EditStep step;

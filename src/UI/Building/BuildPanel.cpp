@@ -904,6 +904,11 @@ namespace Krypton::UI
 				ImGui::SameLine();
 				ImGui::TextColored(Theme::kMuted, "%s", Tr("Click in the world to place the object in hand. Space: find an object."));
 			} else {
+				if (ImGui::Button(Tr("Move placed objects##bp"))) {
+					bm->StartMoving();
+				}
+				Widgets::Tooltip(Tr("Click an object placed with Krypton to pick it up, then click where it should stand. Esc leaves it where it was."));
+				ImGui::SameLine();
 				ImGui::TextColored(Theme::kMuted, "%s", Tr("Pick an object, then click in the world to place it."));
 			}
 

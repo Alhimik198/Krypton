@@ -86,7 +86,7 @@ namespace Krypton::Building
 					return UI::TrF("The worldspace of '{}' is not part of any plugin.", a_what);
 				}
 				if (worldIndex.try_emplace(KeyText(*worldKey), job.worlds.size()).second) {
-					job.worlds.push_back({ *worldKey, Winner(a_world), NameOf(a_world) });
+					job.worlds.push_back({ *worldKey, Winner(a_world), NameOf(a_world), FormKeys::Others(a_world) });
 				}
 			}
 			auto [it, added] = cellIndex.try_emplace(KeyText(*cellKey), job.cells.size());
@@ -94,6 +94,7 @@ namespace Krypton::Building
 				Esl::CellEntry c;
 				c.cell = *cellKey;
 				c.source = Winner(a_cell);
+				c.fallbacks = FormKeys::Others(a_cell);
 				c.name = NameOf(a_cell);
 				c.interior = a_world == nullptr;
 				if (worldKey) {
@@ -171,6 +172,20 @@ namespace Krypton::Building
 			r.scale = w.scale;
 			job.cells[std::get<std::size_t>(e)].refs.push_back(std::move(r));
 		}
+		job.describeCell = [](const Esl::FormKey& a_key) -> std::optional<Esl::CellEntry> {
+			auto* cell = RE::TESForm::LookupByID<RE::TESObjectCELL>(FormUtils::ResolveFormSpec(std::format("0x{:X}~{}", a_key.local, a_key.file)));
+			auto* xy = cell && !cell->IsInteriorCell() ? cell->GetCoordinates() : nullptr;
+			if (!cell || !xy) {
+				return std::nullopt;
+			}
+			Esl::CellEntry c;
+			c.source = Winner(cell);
+			c.fallbacks = FormKeys::Others(cell);
+			c.name = NameOf(cell);
+			c.x = xy->cellX;
+			c.y = xy->cellY;
+			return c;
+		};
 		return Esl::Write(job);
 	}
 }

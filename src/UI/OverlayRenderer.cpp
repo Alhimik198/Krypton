@@ -447,7 +447,10 @@ namespace Krypton::UI
 					io.AddMouseWheelEvent(0.0f, wheel);
 				}
 			} else {
-				pendingWheel_.store(0.0f);
+				const float wheel = pendingWheel_.exchange(0.0f);
+				if (wheel != 0.0f && visible && freeLook && Building::BuildMode::GetSingleton()->IsActive()) {
+					io.AddMouseWheelEvent(0.0f, wheel);  // turns the object in hand
+				}
 				io.AddMouseButtonEvent(0, false);
 				io.AddMouseButtonEvent(1, false);
 				io.AddMouseButtonEvent(2, false);
@@ -465,16 +468,19 @@ namespace Krypton::UI
 				BuildSave::DrawDialog();
 			}
 
+			// A text field that still has the focus (the catalog's search) must not block the scene while
+			// building: the object in hand would not follow the mouse and the first click would be lost.
+			const bool building = Building::BuildMode::GetSingleton()->IsActive();
+			const bool typingOnly = building && io.WantTextInput && !ImGui::IsMouseDown(ImGuiMouseButton_Left);
 			const bool overUi = io.WantCaptureMouse ||
 			                    ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) ||
 			                    ImGui::IsAnyItemHovered() ||
-			                    ImGui::IsAnyItemActive() ||
+			                    (ImGui::IsAnyItemActive() && !typingOnly && !(building && ImGui::IsMouseClicked(ImGuiMouseButton_Left))) ||
 			                    Widgets::IsDialogOpen();
 			mouseOverUi_.store(overUi);
 			const bool canInteractScene = visible && hasFocus && !overUi;
 
 			// Build mode owns the scene's clicks and wheel while it is on (no gizmo, no picking).
-			const bool building = Building::BuildMode::GetSingleton()->IsActive();
 			if (building) {
 				Building::BuildMode::GetSingleton()->Frame(io.MousePos.x, io.MousePos.y, io.DisplaySize.x, io.DisplaySize.y, canInteractScene,
 					visible && freeLook);

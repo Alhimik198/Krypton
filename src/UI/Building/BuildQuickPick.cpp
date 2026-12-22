@@ -6,6 +6,7 @@
 #include "UI/BuildUI.h"
 #include "UI/Localization.h"
 #include "UI/ModelPreview.h"
+#include "UI/OverlayRenderer.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 #include "Utils/FormUtils.h"
@@ -120,7 +121,7 @@ namespace Krypton::UI::BuildQuick
 			return;
 		}
 		if (!s.open) {
-			if (!io.WantTextInput && !Widgets::IsDialogOpen() && !BuildSave::IsOpen() && ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
+			if (!OverlayRenderer::GetSingleton()->IsFreeLook() && !io.WantTextInput && !Widgets::IsDialogOpen() && !BuildSave::IsOpen() && ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
 				B::BuildCatalog::GetSingleton()->RequestBuild();
 				s.open = true;
 				s.focus = true;

@@ -11,7 +11,9 @@ namespace Krypton::Building
 	{
 		std::optional<Esl::FormKey> KeyOf(const RE::TESForm* a_form)
 		{
-			auto* file = a_form && !a_form->IsDynamicForm() ? a_form->GetFile(0) : nullptr;
+			// By the form id, not by the form's file list: for cells the first file listed can be a plugin
+			// that only overrides it (seen with 0001A27A: AI Overhaul.esp instead of Skyrim.esm).
+			const auto* file = a_form && !a_form->IsDynamicForm() ? FormUtils::GetMasterFile(a_form) : nullptr;
 			if (!file) {
 				return std::nullopt;
 			}
@@ -37,6 +39,26 @@ namespace Krypton::Building
 		{
 			auto* file = a_form ? a_form->GetFile(-1) : nullptr;
 			return file ? std::string{ file->GetFilename() } : std::string{};
+		}
+
+		std::vector<std::string> Others(const RE::TESForm* a_form)
+		{
+			std::vector<std::string> out;
+			const auto               winner = Winner(a_form);
+			const auto               add = [&](const std::string& a_name) {
+                if (!a_name.empty() && !FormUtils::IEquals(a_name, winner) &&
+                    std::ranges::none_of(out, [&](const std::string& o) { return FormUtils::IEquals(o, a_name); })) {
+                    out.push_back(a_name);
+                }
+			};
+			auto chain = FormUtils::GetFormOverrideChain(a_form);
+			for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+				add(*it);
+			}
+			if (const auto key = KeyOf(a_form); key) {
+				add(key->file);
+			}
+			return out;
 		}
 
 		std::string NameOf(const RE::TESForm* a_form)

@@ -33,6 +33,40 @@ namespace Krypton::UI
 			}
 		}
 
+		// The bounds of the object in hand, over everything: shows where it is also when the model is
+		// behind a wall, too dark, or the object has none. False: it is outside the view.
+		bool DrawBox(const Building::BuildMode::Result& a_r)
+		{
+			auto* cam = RE::Main::WorldRootCamera();
+			if (!cam) {
+				return true;
+			}
+			const auto&          b = a_r.box;
+			const auto&          size = ImGui::GetIO().DisplaySize;
+			std::array<ImVec2, 8> p{};
+			std::array<bool, 8>   ok{};
+			bool                  seen = false;
+			for (int i = 0; i < 8; ++i) {
+				const auto c = b.center + b.axis[0] * ((i & 1) ? b.half.x : -b.half.x) + b.axis[1] * ((i & 2) ? b.half.y : -b.half.y) +
+				               b.axis[2] * ((i & 4) ? b.half.z : -b.half.z);
+				float x = 0, y = 0, z = 0;
+				ok[i] = RE::NiCamera::WorldPtToScreenPt3(cam->GetRuntimeData().worldToCam, cam->GetRuntimeData2().port, c, x, y, z, 1e-5f) && z > 0.0f;
+				p[i] = ImVec2(x * size.x, (1.0f - y) * size.y);
+				seen |= ok[i] && x >= 0.0f && x <= 1.0f && y >= 0.0f && y <= 1.0f;
+			}
+			const ImU32 col = a_r.onSurface && a_r.overlapRef == 0 ? IM_COL32(110, 230, 140, 200) : IM_COL32(255, 170, 70, 220);
+			auto*       dl = ImGui::GetBackgroundDrawList();
+			for (int i = 0; i < 8; ++i) {
+				for (const int bit : { 1, 2, 4 }) {
+					if (!(i & bit) && ok[i] && ok[i | bit]) {
+						// The edges it stands on are thicker.
+						dl->AddLine(p[i], p[i | bit], col, (i & 4) == 0 && bit != 4 ? 2.5f : 1.2f);
+					}
+				}
+			}
+			return seen;
+		}
+
 		// Fine-tuning of the object in hand: exact turn / tilt / size / height and, once pinned, its
 		// offset from the pinned spot.
 		void DrawAdjust()
@@ -165,10 +199,18 @@ namespace Krypton::UI
 
 			// Line 1: what is in hand and where it goes.
 			if (base == 0) {
-				ImGui::TextColored(Theme::kWarn, "%s", Tr("Pick an object in the Build section (or press C over an object)."));
+				ImGui::TextColored(Theme::kWarn, "%s", Tr("Empty hand: click a placed object to pick it up, C takes a copy of any object, Space finds a new one."));
 			} else {
+				if (bm->IsMoving()) {
+					ImGui::TextColored(Theme::kGood, "%s", Tr("Moving:"));
+					ImGui::SameLine();
+				}
 				ImGui::TextColored(Theme::kAccent, "%s", BuildLabel(base).c_str());
 				ImGui::SameLine();
+				if (r.hasPose && !DrawBox(r)) {
+					ImGui::TextColored(Theme::kBad, "%s", p.pinned ? Tr("Out of view: F brings it back to the mouse") : Tr("Out of view"));
+					ImGui::SameLine();
+				}
 				const char* where = !r.hasPose ? Tr("Point at the world") : (r.onSurface ? Tr("On a surface") : Tr("In the air"));
 				ImGui::TextColored(r.onSurface ? Theme::kGood : Theme::kWarn, "%s", where);
 				ImGui::SameLine();
@@ -217,19 +259,17 @@ namespace Krypton::UI
 			}
 
 			// Lines 3-4: controls.
-			Key(Tr("LMB / Enter"), Tr("place"));
+			Key(Tr("LMB / Enter"), base == 0 ? Tr("pick up") : Tr("place"));
+			Key(Tr("LMB + drag"), Tr("turn, then place"));
+			Key(Tr("Wheel"), Tr("turn"));
+			Key(Tr("Shift+Wheel"), Tr("up / down"));
+			Key(Tr("Alt+Wheel"), Tr("farther / closer"));
 			Key(Tr("F / MMB"), p.pinned ? Tr("release") : Tr("pin in place"));
 			Key(Tr("Arrows, PgUp/PgDn"), Tr("move"));
-			if (p.pinned) {
-				Key(Tr("Wheel"), Tr("up / down"));
-			} else {
-				Key(Tr("Wheel"), Tr("farther / closer"));
-				Key(Tr("Alt+Wheel"), Tr("up / down"));
-			}
-			Key(Tr("Shift+Wheel"), Tr("turn"));
 			Key("+ / -", Tr("size"));
 			Key("Ctrl", Tr("fine steps"));
 			ImGui::NewLine();
+			Key("E", Tr("move a placed object"));
 			Key("V", Tr("grid"));
 			Key("N", Tr("follow slope"));
 			Key("B", p.snapToObjects ? Tr("line up: on") : Tr("line up: off"));
@@ -241,7 +281,8 @@ namespace Krypton::UI
 			Key(Tr("Space"), Tr("find an object"));
 			Key("M", Tr("ruler"));
 			Key("Ctrl+Z / Y", Tr("undo / redo"));
-			Key("Esc", p.pinned ? Tr("release") : Tr("put away"));
+			Key(Tr("Hold RMB"), Tr("walk; LMB still places"));
+			Key("Esc", bm->IsMoving() ? Tr("leave it where it was") : (p.pinned ? Tr("release") : Tr("put away")));
 			ImGui::NewLine();
 			if (const auto ruler = bm->GetRuler(); ruler.on) {
 				ImGui::TextColored(Theme::kAccent, "%s", Tr("Ruler: click two points (M or Esc to stop)."));

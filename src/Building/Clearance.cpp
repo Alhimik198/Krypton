@@ -34,6 +34,38 @@ namespace Krypton::Building
 		}
 	}
 
+	namespace
+	{
+		std::shared_mutex                           g_measuredLock;
+		std::unordered_map<RE::FormID, LocalBounds> g_measured;
+	}
+
+	bool HasPluginBounds(const RE::TESBoundObject* a_base)
+	{
+		const auto& b = a_base->boundData;
+		return std::max({ std::abs(b.boundMax.x - b.boundMin.x), std::abs(b.boundMax.y - b.boundMin.y), std::abs(b.boundMax.z - b.boundMin.z) }) > 1;
+	}
+
+	void SetMeasuredBounds(RE::FormID a_base, const LocalBounds& a_bounds)
+	{
+		std::unique_lock lk(g_measuredLock);
+		g_measured[a_base] = a_bounds;
+	}
+
+	LocalBounds BoundsOf(const RE::TESBoundObject* a_base)
+	{
+		if (HasPluginBounds(a_base)) {
+			const auto& b = a_base->boundData;
+			return { { static_cast<float>(b.boundMin.x), static_cast<float>(b.boundMin.y), static_cast<float>(b.boundMin.z) },
+				{ static_cast<float>(b.boundMax.x), static_cast<float>(b.boundMax.y), static_cast<float>(b.boundMax.z) } };
+		}
+		std::shared_lock lk(g_measuredLock);
+		if (const auto it = g_measured.find(a_base->GetFormID()); it != g_measured.end()) {
+			return it->second;
+		}
+		return { { -8.0f, -8.0f, 0.0f }, { 8.0f, 8.0f, 16.0f } };
+	}
+
 	float Box::Bottom() const { return center.z - Extent(*this, 2); }
 	float Box::Top() const { return center.z + Extent(*this, 2); }
 
@@ -49,9 +81,7 @@ namespace Krypton::Building
 			b.center = a_pos;
 			return b;
 		}
-		const auto&        bd = a_base->boundData;
-		const RE::NiPoint3 mn{ static_cast<float>(bd.boundMin.x), static_cast<float>(bd.boundMin.y), static_cast<float>(bd.boundMin.z) };
-		const RE::NiPoint3 mx{ static_cast<float>(bd.boundMax.x), static_cast<float>(bd.boundMax.y), static_cast<float>(bd.boundMax.z) };
+		const auto [mn, mx] = BoundsOf(a_base);
 		const RE::NiPoint3 lc = (mn + mx) * (0.5f * a_scale);
 		b.half = { std::abs(mx.x - mn.x) * 0.5f * a_scale, std::abs(mx.y - mn.y) * 0.5f * a_scale, std::abs(mx.z - mn.z) * 0.5f * a_scale };
 		b.center = a_pos + b.axis[0] * lc.x + b.axis[1] * lc.y + b.axis[2] * lc.z;
@@ -141,12 +171,12 @@ namespace Krypton::Building
 	}
 
 	SnapResult SnapToNeighbors(const RE::TESBoundObject* a_base, const RE::NiPoint3& a_pos, float a_yawDeg, float a_scale,
-		const std::vector<Neighbor>& a_nearby, float a_reach)
+		const std::vector<Neighbor>& a_nearby, float a_reach, RE::FormID a_ignoreRef)
 	{
 		SnapResult best;
 		float      bestCost = std::numeric_limits<float>::max();
 		for (const auto& n : a_nearby) {
-			if (!n.upright) {
+			if (!n.upright || (a_ignoreRef != 0 && n.refID == a_ignoreRef)) {
 				continue;
 			}
 			const float nYaw = RE::rad_to_deg(n.yawRad);
@@ -208,14 +238,14 @@ namespace Krypton::Building
 		return best;
 	}
 
-	std::optional<float> SupportBelow(const Box& a_box)
+	std::optional<float> SupportBelow(const Box& a_box, RE::FormID a_ignoreRef)
 	{
 		const float top = a_box.Top() + 2.0f;
 		std::optional<float> best;
 		for (const auto [u, v] : { std::pair{ 0.0f, 0.0f }, { 0.85f, 0.85f }, { 0.85f, -0.85f }, { -0.85f, 0.85f }, { -0.85f, -0.85f } }) {
 			RE::NiPoint3 p = a_box.center + a_box.axis[0] * (a_box.half.x * u) + a_box.axis[1] * (a_box.half.y * v);
 			p.z = top;
-			const auto hit = CastSurfaceRay(p, { 0.0f, 0.0f, -1.0f }, 8192.0f);
+			const auto hit = CastSurfaceRay(p, { 0.0f, 0.0f, -1.0f }, 8192.0f, a_ignoreRef);
 			if (hit.hit && (!best || hit.pos.z > *best)) {
 				best = hit.pos.z;
 			}

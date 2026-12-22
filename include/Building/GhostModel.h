@@ -19,6 +19,7 @@ namespace Krypton::Building
 
 		RE::NiPointer<RE::NiNode>                   node_;
 		RE::FormID                                  baseID_{ 0 };
+		bool                                        failed_{ false };  // no model for baseID_: do not try again every frame
 		RE::BSTSmartPointer<RE::BSEffectShaderData> okShader_;
 		RE::BSTSmartPointer<RE::BSEffectShaderData> badShader_;
 		int                                         tint_{ -1 };

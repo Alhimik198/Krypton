@@ -25,7 +25,26 @@ namespace Krypton::UI::ItemPanel
 			std::int32_t  count{ 0 };
 			I::TargetKind kind{ I::TargetKind::Container };
 			bool          merchant{ false };
+			RE::FormType  type{ RE::FormType::None };
+			int           plugin{ -1 };  // into Index::plugins
+			std::string   note;          // plugin name, shown on the right
 		};
+
+		// Every item of the load order, by the plugin that brings it. Built once on the main thread,
+		// then only read.
+		struct Index
+		{
+			struct Plugin
+			{
+				std::string name;
+				std::string lower;
+				int         count{ 0 };
+			};
+			std::vector<Row>    rows;
+			std::vector<Plugin> plugins;  // load order
+		};
+
+		enum class Source : int { Mods, Inventory, Clones };
 
 		struct State
 		{
@@ -36,6 +55,8 @@ namespace Krypton::UI::ItemPanel
 			std::mutex                     m;  // guards the lists filled on the main thread
 			std::vector<Row>               inventory;
 			bool                           inventoryBusy{ false };
+			std::shared_ptr<const Index>   index;
+			bool                           indexBusy{ false };
 			std::vector<Row>               targets;
 			bool                           targetsBusy{ false };
 			bool                           targetsReady{ false };
@@ -47,6 +68,14 @@ namespace Krypton::UI::ItemPanel
 			std::map<RE::FormID, std::string> labels;  // target / ingredient names from the scan
 
 			char search[128]{};
+			Source       source{ Source::Mods };
+			std::string  plugin;  // filter: lower-case name, empty: all
+			RE::FormType type{ RE::FormType::None };
+			char         pluginQuery[64]{};
+			// The list as filtered last (rebuilt when a filter changes; render thread).
+			std::string                  shownKey;
+			std::shared_ptr<const Index> shownIndex;
+			std::vector<Row>             shown;
 			char targetSearch[128]{};
 			int  targetFilter{ 0 };  // 0 all, 1 leveled lists, 2 merchants, 3 containers, 4 NPCs
 			int  addLevel{ 1 };
@@ -160,6 +189,60 @@ namespace Krypton::UI::ItemPanel
 			});
 		}
 
+		void BuildIndex()
+		{
+			{
+				std::scoped_lock lk(g.m);
+				if (g.indexBusy || g.index) {
+					return;
+				}
+				g.indexBusy = true;
+			}
+			Core::QueueMainTask([] {
+				const auto t0 = std::chrono::steady_clock::now();
+				auto       out = std::make_shared<Index>();
+				if (auto* dh = RE::TESDataHandler::GetSingleton()) {
+					std::unordered_map<std::string, int> at;
+					for (auto* file : dh->files) {
+						if (file) {
+							std::string name{ file->GetFilename() };
+							at.emplace(name, static_cast<int>(out->plugins.size()));
+							out->plugins.push_back({ name, FormUtils::ToLower(name) });
+						}
+					}
+					for (const auto type : I::ItemTypes()) {
+						for (auto* form : dh->GetFormArray(type)) {
+							if (!form || form->IsDeleted() || form->IsDynamicForm() || I::ItemForge::GetSingleton()->IsClone(form->GetFormID())) {
+								continue;
+							}
+							const char* name = form->GetName();
+							const auto  edid = FormUtils::GetEditorID(form);
+							if ((!name || !*name) && edid.empty()) {
+								continue;
+							}
+							Row r;
+							r.id = form->GetFormID();
+							r.label = !name || !*name ? edid : (edid.empty() ? std::string{ name } : std::format("{} [{}]", name, edid));
+							r.type = type;
+							r.note = FormUtils::GetPluginName(form);
+							if (const auto it = at.find(r.note); it != at.end()) {
+								r.plugin = it->second;
+								++out->plugins[it->second].count;
+							}
+							r.hay = FormUtils::ToLower(std::format("{} {} {:08x}", r.label, r.note, r.id));
+							out->rows.push_back(std::move(r));
+						}
+					}
+					std::ranges::sort(out->rows, [](const Row& a, const Row& b) { return _stricmp(a.label.c_str(), b.label.c_str()) < 0; });
+				}
+				logger::info("[Items] Item index: {} items in {} ms.", out->rows.size(),
+					std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+				std::scoped_lock lk(g.m);
+				g.index = std::move(out);
+				g.indexBusy = false;
+			});
+		}
+
 		void BuildTargets()
 		{
 			{
@@ -253,91 +336,208 @@ namespace Krypton::UI::ItemPanel
 
 		// ---- pickers ----
 
+		// Plugin filter: a button that opens a searchable list of the plugins that bring items.
+		void DrawPluginFilter(const Index& a_index, float a_width)
+		{
+			std::string current = Tr("All plugins");
+			for (const auto& p : a_index.plugins) {
+				if (p.lower == g.plugin) {
+					current = std::format("{} ({})", p.name, p.count);
+				}
+			}
+			if (ImGui::Button(std::format("{}  v###itPlugin", current).c_str(), ImVec2(a_width, 0.0f))) {
+				g.pluginQuery[0] = '\0';
+				ImGui::OpenPopup("##itPluginList");
+			}
+			Widgets::Tooltip(Tr("Show only the items a plugin brings"));
+			ImGui::SetNextWindowSizeConstraints(ImVec2(320.0f, 0.0f), ImVec2(560.0f, 480.0f));
+			if (!ImGui::BeginPopup("##itPluginList")) {
+				return;
+			}
+			if (ImGui::IsWindowAppearing()) {
+				ImGui::SetKeyboardFocusHere();
+			}
+			ImGui::SetNextItemWidth(-1.0f);
+			const bool enter = ImGui::InputTextWithHint("##itPluginFind", Tr("Find a plugin"), g.pluginQuery, sizeof(g.pluginQuery),
+				ImGuiInputTextFlags_EnterReturnsTrue);
+			const auto needle = FormUtils::ToLower(FormUtils::Trim(g.pluginQuery));
+			if (ImGui::BeginChild("##itPlugins", ImVec2(420.0f, 380.0f))) {
+				if (needle.empty() && ImGui::Selectable(TrF("All plugins ({})", a_index.rows.size()).c_str(), g.plugin.empty())) {
+					g.plugin.clear();
+					ImGui::CloseCurrentPopup();
+				}
+				bool first = true;
+				for (const auto& p : a_index.plugins) {
+					if (p.count == 0 || (!needle.empty() && p.lower.find(needle) == std::string::npos)) {
+						continue;
+					}
+					const bool take = enter && !needle.empty() && std::exchange(first, false);
+					if (ImGui::Selectable(p.name.c_str(), p.lower == g.plugin) || take) {
+						g.plugin = p.lower;
+						ImGui::CloseCurrentPopup();
+					}
+					const auto n = std::to_string(p.count);
+					ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - ImGui::CalcTextSize(n.c_str()).x);
+					ImGui::TextColored(Theme::kMuted, "%s", n.c_str());
+				}
+			}
+			ImGui::EndChild();
+			ImGui::EndPopup();
+		}
+
+		void DrawTypeFilter(float a_width)
+		{
+			using B = Building::BuildCatalog;
+			ImGui::SetNextItemWidth(a_width);
+			if (ImGui::BeginCombo("##itType", g.type == RE::FormType::None ? Tr("All types") : Tr(B::TypeLabel(g.type)))) {
+				if (ImGui::Selectable(Tr("All types"), g.type == RE::FormType::None)) {
+					g.type = RE::FormType::None;
+				}
+				for (const auto t : I::ItemTypes()) {
+					if (ImGui::Selectable(Tr(B::TypeLabel(t)), g.type == t)) {
+						g.type = t;
+					}
+				}
+				ImGui::EndCombo();
+			}
+		}
+
+		// The list of items to pick from: any mod's, the inventory's or the clones. True: one was picked.
+		bool DrawBrowser(const ImVec2& a_size)
+		{
+			const auto chip = [](Source a_s, const char* a_label) {
+				if (Widgets::Chip(a_label, g.source == a_s)) {
+					g.source = a_s;
+					if (a_s == Source::Inventory) {
+						RefreshInventory();
+					}
+				}
+			};
+			chip(Source::Mods, Tr("From mods"));
+			ImGui::SameLine();
+			chip(Source::Inventory, Tr("Inventory"));
+			ImGui::SameLine();
+			chip(Source::Clones, Tr("Clones"));
+
+			std::shared_ptr<const Index> index;
+			{
+				std::scoped_lock lk(g.m);
+				index = g.index;
+			}
+			if (g.source == Source::Mods) {
+				BuildIndex();
+				if (!index) {
+					ImGui::TextColored(Theme::kMuted, "%s", Tr("Building the list of items..."));
+					return false;
+				}
+				const float avail = a_size.x > 0.0f ? a_size.x : ImGui::GetContentRegionAvail().x;
+				DrawPluginFilter(*index, avail * 0.62f);
+				ImGui::SameLine();
+				DrawTypeFilter(avail - avail * 0.62f - ImGui::GetStyle().ItemSpacing.x);
+			}
+			Widgets::SearchBox("##itemSearch", g.search, sizeof(g.search), Tr("Search items..."), a_size.x > 0.0f ? a_size.x : -1.0f);
+			const auto q = Widgets::ParseQuery(g.search);
+
+			const auto filter = [&](const std::vector<Row>& a_rows, bool a_mods, int a_plugin) {
+				std::vector<std::pair<int, const Row*>> hits;
+				for (const auto& r : a_rows) {
+					if (a_mods && ((g.type != RE::FormType::None && r.type != g.type) || (!g.plugin.empty() && r.plugin != a_plugin))) {
+						continue;
+					}
+					if (const int s = q.Empty() ? 0 : Widgets::MatchScore(r.hay, q); s >= 0) {
+						hits.emplace_back(s, &r);
+					}
+				}
+				if (!q.Empty()) {
+					std::ranges::stable_sort(hits, [](const auto& a, const auto& b) { return a.first > b.first; });
+				}
+				std::vector<Row> out;
+				out.reserve(hits.size());
+				for (const auto& [s, r] : hits) {
+					out.push_back(*r);
+				}
+				return out;
+			};
+			if (g.source == Source::Mods) {
+				const auto key = std::format("{}|{}|{}", g.plugin, static_cast<int>(g.type), g.search);
+				if (g.shownKey != key || g.shownIndex != index) {
+					int plugin = -1;
+					for (std::size_t i = 0; i < index->plugins.size(); ++i) {
+						if (index->plugins[i].lower == g.plugin) {
+							plugin = static_cast<int>(i);
+						}
+					}
+					g.shown = filter(index->rows, true, plugin);
+					g.shownKey = key;
+					g.shownIndex = index;
+				}
+			} else {
+				g.shownIndex.reset();
+				if (g.source == Source::Inventory) {
+					std::scoped_lock lk(g.m);
+					g.shown = filter(g.inventory, false, -1);
+				} else {
+					std::vector<Row> rows;
+					for (const auto& c : I::ItemForge::GetSingleton()->Clones()) {
+						Row r{ c.formID, ItemLabel(c.formID) };
+						r.hay = FormUtils::ToLower(r.label);
+						rows.push_back(std::move(r));
+					}
+					g.shown = filter(rows, false, -1);
+				}
+			}
+
+			ImGui::TextColored(Theme::kMuted, "%s", TrF("{} item(s)", g.shown.size()).c_str());
+			RE::FormID picked = 0;
+			if (ImGui::BeginChild("##pickList", a_size, ImGuiChildFlags_Borders)) {
+				ImGuiListClipper clip;
+				clip.Begin(static_cast<int>(g.shown.size()));
+				while (clip.Step()) {
+					for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+						const auto& r = g.shown[i];
+						ImGui::PushID(static_cast<int>(r.id));
+						const auto text = r.count > 1 ? std::format("{}  x{}", r.label, r.count) : r.label;
+						if (ImGui::Selectable("##row", r.id == g.current)) {
+							picked = r.id;
+						}
+						// The name is cut where the plugin's name starts.
+						const ImVec2 p0 = ImGui::GetItemRectMin(), p1 = ImGui::GetItemRectMax();
+						const float  noteW = r.note.empty() || !g.plugin.empty() ? 0.0f : ImGui::CalcTextSize(r.note.c_str()).x + 12.0f;
+						auto*        dl = ImGui::GetWindowDrawList();
+						dl->PushClipRect(p0, ImVec2(p1.x - noteW, p1.y), true);
+						dl->AddText(p0, ImGui::GetColorU32(ImGuiCol_Text), text.c_str());
+						dl->PopClipRect();
+						if (noteW > 0.0f) {
+							dl->AddText(ImVec2(p1.x - noteW + 8.0f, p0.y), ImGui::GetColorU32(Theme::kMuted), r.note.c_str());
+						}
+						if (ImGui::IsItemHovered()) {
+							ImGui::SetTooltip("%s\n%s %08X", text.c_str(), r.note.c_str(), r.id);
+						}
+						ImGui::PopID();
+					}
+				}
+				if (g.shown.empty()) {
+					ImGui::TextColored(Theme::kMuted, "%s", g.source == Source::Clones ? Tr("No clones yet.") : Tr("Nothing found."));
+				}
+			}
+			ImGui::EndChild();
+			if (picked != 0) {
+				Select(picked);
+			}
+			return picked != 0;
+		}
+
 		void DrawPickPopup()
 		{
 			if (!ImGui::BeginPopup("itemPick")) {
 				return;
 			}
-			static int s_src = 0;  // 0 inventory, 1 all items, 2 clones
-			if (Widgets::Chip(Tr("Inventory"), s_src == 0)) {
-				s_src = 0;
+			if (ImGui::IsWindowAppearing() && g.source == Source::Inventory) {
 				RefreshInventory();
 			}
-			ImGui::SameLine();
-			if (Widgets::Chip(Tr("All items"), s_src == 1)) {
-				s_src = 1;
-				Building::BuildCatalog::GetSingleton()->RequestBuild();
+			if (DrawBrowser(ImVec2(620.0f, 400.0f))) {
+				ImGui::CloseCurrentPopup();
 			}
-			ImGui::SameLine();
-			if (Widgets::Chip(Tr("Clones"), s_src == 2)) {
-				s_src = 2;
-			}
-			if (ImGui::IsWindowAppearing()) {
-				ImGui::SetKeyboardFocusHere();
-				if (s_src == 0) {
-					RefreshInventory();
-				}
-			}
-			Widgets::SearchBox("##itemSearch", g.search, sizeof(g.search), Tr("Search items..."), 420.0f);
-			const auto q = Widgets::ParseQuery(g.search);
-
-			std::vector<Row> rows;
-			if (s_src == 0) {
-				std::scoped_lock lk(g.m);
-				rows = g.inventory;
-			} else if (s_src == 1) {
-				auto* cat = Building::BuildCatalog::GetSingleton();
-				if (!cat->IsReady()) {
-					cat->RequestBuild();
-					ImGui::TextColored(Theme::kMuted, "%s", Tr("Building the list of items..."));
-				} else if (!q.Empty()) {
-					for (const auto& e : cat->Entries()) {
-						auto* form = RE::TESForm::LookupByID(e.formID);
-						if (I::IsEditableItem(form)) {
-							rows.push_back({ e.formID, e.name.empty() ? e.editorID : std::format("{} [{}]", e.name, e.editorID), e.haystack });
-						}
-					}
-				}
-			} else {
-				for (const auto& c : I::ItemForge::GetSingleton()->Clones()) {
-					Row r{ c.formID, ItemLabel(c.formID) };
-					r.hay = FormUtils::ToLower(r.label);
-					rows.push_back(std::move(r));
-				}
-			}
-			std::vector<std::pair<int, const Row*>> shown;
-			for (const auto& r : rows) {
-				const int s = q.Empty() ? 0 : Widgets::MatchScore(r.hay, q);
-				if (s >= 0) {
-					shown.emplace_back(s, &r);
-				}
-			}
-			if (!q.Empty()) {
-				std::ranges::stable_sort(shown, [](const auto& a, const auto& b) { return a.first > b.first; });
-			}
-			if (s_src == 1 && q.Empty()) {
-				ImGui::TextColored(Theme::kMuted, "%s", Tr("Type to search every weapon, armor and item of the load order."));
-			}
-			if (ImGui::BeginChild("##pickList", ImVec2(560.0f, 360.0f), ImGuiChildFlags_Borders)) {
-				ImGuiListClipper clip;
-				clip.Begin(static_cast<int>(std::min<std::size_t>(shown.size(), 2000)));
-				while (clip.Step()) {
-					for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
-						const auto* r = shown[i].second;
-						ImGui::PushID(static_cast<int>(r->id));
-						const auto text = r->count > 1 ? std::format("{}  x{}", r->label, r->count) : r->label;
-						if (ImGui::Selectable(text.c_str(), r->id == g.current)) {
-							Select(r->id);
-							ImGui::CloseCurrentPopup();
-						}
-						ImGui::PopID();
-					}
-				}
-				if (shown.empty() && !(s_src == 1 && q.Empty())) {
-					ImGui::TextColored(Theme::kMuted, "%s", s_src == 2 ? Tr("No clones yet.") : Tr("Nothing found."));
-				}
-			}
-			ImGui::EndChild();
 			ImGui::EndPopup();
 		}
 
@@ -544,7 +744,7 @@ namespace Krypton::UI::ItemPanel
 				}
 			}
 			std::ranges::stable_sort(shown, [](const auto& a, const auto& b) { return a.first > b.first; });
-			const float pickH = std::max(90.0f, ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 3.0f);
+			const float pickH = std::max(90.0f, ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 4.5f);
 			if (ImGui::BeginChild("##targets", ImVec2(0, pickH), ImGuiChildFlags_Borders)) {
 				ImGuiListClipper clip;
 				clip.Begin(static_cast<int>(std::min<std::size_t>(shown.size(), 3000)));
@@ -755,7 +955,13 @@ namespace Krypton::UI::ItemPanel
 			if (Widgets::PrimaryButton(Tr("Pick item..."))) {
 				ImGui::OpenPopup("itemPick");
 			}
-			Widgets::Tooltip(Tr("From your inventory, from every item of the load order, or one of your clones."));
+			Widgets::Tooltip(Tr("Items of any mod in the load order, your inventory, or your clones."));
+			if (g.current != 0) {
+				ImGui::SameLine();
+				if (ImGui::Button(Tr("Back to the list"))) {
+					Select(0);
+				}
+			}
 			DrawPickPopup();
 			ImGui::SameLine();
 			ImGui::BeginDisabled(!forge->Dirty());
@@ -774,7 +980,7 @@ namespace Krypton::UI::ItemPanel
 			auto* form = RE::TESForm::LookupByID(g.current);
 			if (!form || !I::IsEditableItem(form)) {
 				ImGui::Spacing();
-				ImGui::TextWrapped("%s", Tr("Select a weapon, armor or other item in the world, or pick one from your inventory or the whole load order."));
+				ImGui::TextWrapped("%s", Tr("Choose an item of any mod below, or select one in the world. Its stats change for every copy in the game."));
 				const auto edited = forge->EditedForms();
 				const auto clones = forge->Clones();
 				if (!edited.empty() || !clones.empty()) {
@@ -790,6 +996,7 @@ namespace Krypton::UI::ItemPanel
 						}
 					}
 				}
+				DrawBrowser(ImVec2(0.0f, std::max(260.0f, ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 4.5f)));
 				return;
 			}
 

@@ -94,9 +94,7 @@ namespace Krypton::UI::BuildTiles
 			if (const char* n = form->GetName(); n) {
 				e.name = n;
 			}
-			if (auto* file = form->GetFile(0); file) {
-				e.plugin = file->GetFilename();
-			}
+			e.plugin = FormUtils::GetPluginName(form);
 			e.model = FormUtils::GetModelPath(form);
 		}
 		return e;

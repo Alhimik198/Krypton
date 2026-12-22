@@ -46,6 +46,7 @@ namespace Krypton::Building::Esl
 		std::int32_t          x{ 0 };
 		std::int32_t          y{ 0 };
 		bool                  persistentCell{ false };  // the worldspace's persistent cell (not in the grid)
+		std::vector<std::string> fallbacks;                     // tried in order when source does not hold the cell
 		std::vector<RefEntry> refs;
 	};
 
@@ -54,6 +55,7 @@ namespace Krypton::Building::Esl
 		FormKey     world;
 		std::string source;
 		std::string name;
+		std::vector<std::string> fallbacks;
 	};
 
 	struct Job
@@ -65,6 +67,10 @@ namespace Krypton::Building::Esl
 		std::vector<CellEntry>   cells;
 		std::vector<WorldEntry>  worlds;
 		std::uint32_t            nextID{ 0x800 };
+		// An exterior cell by its key (winning plugin, name, grid position), for a changed reference whose
+		// record turns out to sit in another cell than the game says. Empty function or result: the cell
+		// is copied from the reference's own source plugin.
+		std::function<std::optional<CellEntry>(const FormKey&)> describeCell;
 	};
 
 	// Returns an error text (English) or empty on success.

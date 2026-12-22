@@ -49,6 +49,7 @@ namespace Krypton::Items
 	const FieldInfo&           Info(Field a_field);
 
 	// Item types Krypton edits and clones.
+	std::span<const RE::FormType> ItemTypes();
 	bool IsEditableItem(const RE::TESForm* a_form);
 
 	bool                  Supports(const RE::TESForm* a_form, Field a_field);

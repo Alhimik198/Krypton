@@ -1,8 +1,11 @@
 #include "Building/GhostModel.h"
+#include "Building/Clearance.h"
 #include "Utils/FormUtils.h"
 
 #include <RE/B/BSEffectShaderData.h>
 #include <RE/B/BSModelDB.h>
+
+#include <DirectXPackedVector.h>
 
 // Scene-graph handling follows DeathX's ShardVisual (loose models parented under the temp node
 // manager outside, under the portal room inside) which is known to draw and light correctly.
@@ -158,16 +161,76 @@ namespace Krypton::Building
 			ud.flags.set(RE::NiUpdateData::Flag::kDirty, RE::NiUpdateData::Flag::kDisableCollision);
 			a_node->Update(ud);
 		}
+
+		// Bounds of the model itself, for objects whose plugin leaves them empty. a_wrap stands at the
+		// origin, unturned. From the vertices when the game kept a copy, else from the bounding spheres.
+		std::optional<LocalBounds> Measure(RE::NiNode* a_wrap)
+		{
+			using Vertex = RE::BSGraphics::Vertex;
+			constexpr float kBig = std::numeric_limits<float>::max();
+			LocalBounds     b{ { kBig, kBig, kBig }, { -kBig, -kBig, -kBig } };
+			const auto      grow = [&](const RE::NiPoint3& a_p) {
+                b.min = { std::min(b.min.x, a_p.x), std::min(b.min.y, a_p.y), std::min(b.min.z, a_p.z) };
+                b.max = { std::max(b.max.x, a_p.x), std::max(b.max.y, a_p.y), std::max(b.max.z, a_p.z) };
+			};
+			RE::BSVisit::TraverseScenegraphGeometries(a_wrap, [&](RE::BSGeometry* a_geo) {
+				if (!a_geo || a_geo->GetFlags().all(RE::NiAVObject::Flag::kHidden) || IsMarkerName(a_geo->name.c_str())) {
+					return RE::BSVisit::BSVisitControl::kContinue;
+				}
+				auto*       tri = a_geo->AsTriShape();
+				const auto* gpu = tri ? a_geo->GetGeometryRuntimeData().rendererData : nullptr;
+				const auto  count = tri ? tri->GetTrishapeRuntimeData().vertexCount : 0;
+				if (gpu && gpu->rawVertexData && count > 0) {
+					auto          desc = gpu->vertexDesc;
+					const auto    stride = desc.GetSize();
+					std::uint32_t next = stride;
+					for (const auto [flag, attr] : { std::pair{ Vertex::VF_UV, Vertex::VA_TEXCOORD0 }, std::pair{ Vertex::VF_NORMAL, Vertex::VA_NORMAL },
+							 std::pair{ Vertex::VF_COLORS, Vertex::VA_COLOR } }) {
+						if (const auto off = desc.HasFlag(flag) ? desc.GetAttributeOffset(attr) : 0u; off > 0) {
+							next = std::min(next, off);
+						}
+					}
+					const bool full = desc.HasFlag(Vertex::VF_FULLPREC) || next >= 16;
+					if (stride >= (full ? 12u : 8u)) {
+						for (std::uint32_t i = 0, step = std::max(1u, count / 2048u); i < count; i += step) {
+							const auto*  v = gpu->rawVertexData + static_cast<std::size_t>(i) * stride;
+							RE::NiPoint3 p;
+							if (full) {
+								const auto* f = reinterpret_cast<const float*>(v);
+								p = { f[0], f[1], f[2] };
+							} else {
+								using DirectX::PackedVector::XMConvertHalfToFloat;
+								const auto* h = reinterpret_cast<const DirectX::PackedVector::HALF*>(v);
+								p = { XMConvertHalfToFloat(h[0]), XMConvertHalfToFloat(h[1]), XMConvertHalfToFloat(h[2]) };
+							}
+							grow(a_geo->world * p);
+						}
+						return RE::BSVisit::BSVisitControl::kContinue;
+					}
+				}
+				if (const auto& wb = a_geo->worldBound; wb.radius > 0.0f) {
+					grow(wb.center - RE::NiPoint3{ wb.radius, wb.radius, wb.radius });
+					grow(wb.center + RE::NiPoint3{ wb.radius, wb.radius, wb.radius });
+				}
+				return RE::BSVisit::BSVisitControl::kContinue;
+			});
+			const auto size = b.max - b.min;
+			if (!(size.x >= 0.0f) || !(size.Length() > 0.5f) || size.Length() > 100000.0f) {
+				return std::nullopt;
+			}
+			return b;
+		}
 	}
 
 	bool GhostModel::SetBase(RE::TESBoundObject* a_base)
 	{
 		const auto id = a_base ? a_base->GetFormID() : 0;
-		if (id == baseID_ && (node_ || id == 0)) {
+		if (id == baseID_ && (node_ || failed_ || id == 0)) {
 			return node_ != nullptr;
 		}
 		Reset();
 		baseID_ = id;
+		failed_ = true;  // until the model is there
 		auto path = FormUtils::GetModelPath(a_base);
 		if (path.empty()) {
 			return false;
@@ -185,6 +248,9 @@ namespace Krypton::Building
 		if (!mesh) {
 			return false;
 		}
+		// The game replaces the root's own offset with the reference's pose: do the same.
+		mesh->local.translate = {};
+		mesh->local.rotate = RE::NiMatrix3{};
 		auto* wrap = RE::NiNode::Create(1);
 		wrap->name = "Krypton_BuildGhost";
 		wrap->AttachChild(mesh, true);
@@ -193,6 +259,15 @@ namespace Krypton::Building
 			audit.withRenderer, audit.withShader);
 		node_ = RE::NiPointer<RE::NiNode>(wrap);
 		tint_ = -1;
+		failed_ = false;
+		if (!HasPluginBounds(a_base)) {
+			Update(wrap);
+			if (const auto b = Measure(wrap); b) {
+				SetMeasuredBounds(id, *b);
+				logger::info("[Build] '{}' has no bounds in its plugin; measured {:.0f} x {:.0f} x {:.0f} from the model.", path, b->max.x - b->min.x,
+					b->max.y - b->min.y, b->max.z - b->min.z);
+			}
+		}
 		return true;
 	}
 
@@ -275,6 +350,7 @@ namespace Krypton::Building
 		parent_.reset();
 		parentCell_ = 0;
 		baseID_ = 0;
+		failed_ = false;
 		tint_ = -1;
 	}
 }

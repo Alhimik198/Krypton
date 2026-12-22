@@ -6,8 +6,9 @@
 namespace Krypton::Building
 {
 	// Build mode: the chosen base object follows the mouse as a see-through preview resting on the
-	// surface under the cursor; a click places it (PlacementStore). Input is read on the render
-	// thread (ImGui), the ray and the preview run on the main thread.
+	// surface under the cursor; a click places it (PlacementStore), holding the button and dragging
+	// turns it first. An object placed with Krypton can be picked up again and put elsewhere. Input is
+	// read on the render thread (ImGui), the ray and the preview run on the main thread.
 	class BuildMode
 	{
 	public:
@@ -15,9 +16,12 @@ namespace Krypton::Building
 
 		void       SetActive(bool a_active);  // any thread
 		bool       IsActive() const { return active_.load(); }
-		void       SelectBase(RE::FormID a_base);  // any thread; also turns build mode on
+		void       SelectBase(RE::FormID a_base);  // any thread; also turns build mode on, the object follows the mouse
+		void       StartMoving();                  // any thread; build mode with an empty hand: a click picks a placed object up
+		bool       IsMoving() const;               // a placed object is in hand (not a new one)
 		RE::FormID Base() const { return base_.load(); }
 
+		static constexpr float kDefaultReach = 2500.0f;
 		struct Params
 		{
 			float yawDeg{ 0.0f };
@@ -25,7 +29,7 @@ namespace Krypton::Building
 			float rollDeg{ 0.0f };
 			float scale{ 1.0f };
 			float lift{ 0.0f };        // extra height above the surface
-			float reach{ 1200.0f };    // farthest placement distance from the camera
+			float reach{ kDefaultReach };  // farthest placement distance from the camera
 			bool  snap{ false };       // grid and 15 degree steps
 			bool  alignToSurface{ false };
 			bool  snapToObjects{ true };  // line faces up with nearby objects while following the mouse
@@ -36,6 +40,7 @@ namespace Krypton::Building
 			RE::NiPoint3 anchorUp{ 0.0f, 0.0f, 1.0f };
 			bool         anchorOnSurface{ false };
 			RE::NiPoint3 offset{};
+			float        liftBefore{ 0.0f };  // lift before pinning, back when it follows the mouse again
 		};
 		struct Result
 		{
@@ -57,6 +62,7 @@ namespace Krypton::Building
 			bool         onNavmesh{ false };  // NPCs walk where it stands
 			bool         cursorHit{ false };  // a surface is under the cursor (ruler points)
 			RE::NiPoint3 cursorPos{};
+			Box          box{};           // the bounds of the object in hand, where it would be placed
 			RE::NiPoint3 hoverSize{};  // width, depth, height of the object under the cursor (its bounds, scaled)
 		};
 
@@ -79,6 +85,7 @@ namespace Krypton::Building
 		void SetPinned(bool a_pin);  // pin at the current pose / let it follow the mouse again
 		void ResetPose();            // turn, tilt, scale, lift and offset back to zero
 		void RequestPlace();         // place the object in hand where it is now
+		void FreeLookClick();        // LMB while looking around (the overlay has no mouse then)
 		void Nudge(float a_forward, float a_right, float a_up);  // move the pinned object, camera-relative
 		void DropToFloor();          // pin it resting on the highest support under its footprint
 
@@ -92,7 +99,21 @@ namespace Krypton::Building
 	private:
 		BuildMode() = default;
 
-		void Tick(float a_mx, float a_my, float a_vw, float a_vh);
+		struct Aim
+		{
+			float x{ 0.0f }, y{ 0.0f }, w{ 0.0f }, h{ 0.0f };
+		};
+		struct Moving  // a placed object picked up
+		{
+			std::string id;
+			RE::FormID  ref{ 0 };
+			RE::FormID  before{ 0 };  // what was in hand before it
+		};
+
+		void TakeBase(RE::FormID a_base);  // any thread
+		void EndMoving(bool a_takeBack);                             // any thread; the original is shown again
+		void GrabHovered();
+		void Tick(const Aim& a_aim);
 		void PlaceCurrent();
 		void CopyHovered();
 		void RemoveHovered();
@@ -108,6 +129,20 @@ namespace Krypton::Building
 		Result             result_;
 		std::string        message_;
 		Ruler              ruler_;
+		Aim                aim_;     // where the mouse last was over the scene
+		Moving             moving_;  // empty id: a new object is in hand
+
+		// Render thread: the left button held over the scene.
+		struct Press
+		{
+			bool  down{ false };
+			bool  wasPinned{ false };
+			bool  turning{ false };
+			float x{ 0.0f };
+			float yaw{ 0.0f };
+		};
+		std::chrono::steady_clock::time_point lastFrame_{};
+		Press press_;
 
 		void DropNow();
 

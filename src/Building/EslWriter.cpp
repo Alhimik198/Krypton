@@ -155,6 +155,7 @@ namespace Krypton::Building::Esl
 					       (static_cast<std::uint32_t>(static_cast<std::uint16_t>(a_cx >> a_shift)) << 16);
 				};
 				foundIn_ = 0;
+				foundCell_ = 0;
 				auto rec = FindTop(a_interior ? Tag("CELL") : Tag("WRLD"), [&](const Header& a_g) {
 					switch (a_g.formIDOrType) {
 					case 1: return !a_interior && a_g.flagsOrLabel == a_worldID;
@@ -182,6 +183,9 @@ namespace Krypton::Building::Esl
 				a_persistent = foundIn_ == 8;
 				return rec;
 			}
+
+			// File id of the cell the last FindRef() found its reference in.
+			std::uint32_t FoundCell() const { return foundCell_; }
 
 		private:
 			bool ReadAt(std::uint64_t a_at, void* a_dst, std::size_t a_n)
@@ -231,6 +235,7 @@ namespace Krypton::Building::Esl
 							if (auto found = Scan(at + 24, at + h.size, a_descend, a_recType, a_formID); found) {
 								if (foundIn_ == 0) {
 									foundIn_ = static_cast<std::int32_t>(h.formIDOrType);  // the innermost group
+									foundCell_ = h.flagsOrLabel;
 								}
 								return found;
 							}
@@ -284,6 +289,7 @@ namespace Krypton::Building::Esl
 			std::string              name_;
 			std::vector<std::string> masters_;
 			bool                     localized_{ false };
+			std::uint32_t            foundCell_{ 0 };  // its label: the cell's id for a reference
 			std::int32_t             foundIn_{ 0 };  // type of the group the last found record sat in
 		};
 
@@ -593,6 +599,22 @@ namespace Krypton::Building::Esl
 			return out;
 		}
 
+		// Grid position of an exterior CELL record.
+		std::optional<std::pair<std::int32_t, std::int32_t>> GridOf(const Bytes& a_rec, const PluginFile& a_src)
+		{
+			std::string                                          ignored;
+			std::optional<std::pair<std::int32_t, std::int32_t>> out;
+			const auto rec = CopyRecord(a_rec, a_src, [](const std::string&, std::uint32_t a_id) { return a_id; }, "", ignored);  // decompressed
+			if (rec) {
+				PluginFile::ForEachField(Bytes(rec->begin() + 24, rec->end()), [&](std::uint32_t a_type, const std::uint8_t* a_p, std::size_t a_n) {
+					if (a_type == Tag("XCLC") && a_n >= 8) {
+						out = { Get<std::int32_t>(a_p), Get<std::int32_t>(a_p + 4) };
+					}
+				});
+			}
+			return out;
+		}
+
 		std::int32_t BlockOf(std::int32_t a_cell, int a_shift) { return a_cell >> a_shift; }  // floor for negatives
 
 		std::uint32_t GridLabel(std::int32_t a_x, std::int32_t a_y)
@@ -640,8 +662,9 @@ namespace Krypton::Building::Esl
 		}
 	}
 
-	std::string Write(const Job& a_job)
+	std::string Write(const Job& a_input)
 	{
+		Job         a_job = a_input;  // references may change cells below
 		std::string err;
 
 		// Open every source plugin once.
@@ -657,45 +680,6 @@ namespace Krypton::Building::Esl
 			return slot.get();
 		};
 
-		// Raw source records.
-		struct Copied
-		{
-			const PluginFile* src{ nullptr };
-			Bytes             rec;
-		};
-		std::vector<Copied> cellRecs(a_job.cells.size());
-		std::vector<Copied> worldRecs(a_job.worlds.size());
-		for (std::size_t i = 0; i < a_job.worlds.size(); ++i) {
-			const auto& w = a_job.worlds[i];
-			auto*       src = open(w.source);
-			if (!src) {
-				return err;
-			}
-			const auto id = src->ToFileID(w.world);
-			auto       rec = id ? src->FindWorld(*id) : std::nullopt;
-			if (!rec) {
-				return UI::TrF("The worldspace {:X}~{} was not found in {}.", w.world.local, w.world.file, w.source);
-			}
-			worldRecs[i] = { src, std::move(*rec) };
-		}
-		for (std::size_t i = 0; i < a_job.cells.size(); ++i) {
-			const auto& c = a_job.cells[i];
-			auto*       src = open(c.source);
-			if (!src) {
-				return err;
-			}
-			const auto id = src->ToFileID(c.cell);
-			const auto world = c.interior ? std::optional<std::uint32_t>{ 0 } : src->ToFileID(c.world);
-			auto       rec = (id && world) ? src->FindCell(*id, c.interior, *world) : std::nullopt;
-			if (!rec) {
-				logger::error("[ESL] Cell {:X}~{} not found in {} ({}, {}).", c.cell.local, c.cell.file, c.source, c.interior ? "interior" : "exterior",
-					c.persistentCell ? "persistent cell" : std::format("at {}, {}", c.x, c.y));
-				return UI::TrF("The cell {:X}~{} was not found in {}.", c.cell.local, c.cell.file, c.source);
-			}
-			logger::info("[ESL] Cell {:X}~{} '{}' copied from {} ({} object(s) in it to write).", c.cell.local, c.cell.file, c.name, c.source, c.refs.size());
-			cellRecs[i] = { src, std::move(*rec) };
-		}
-
 		// Records of the references that are changed, from the plugin that wins each.
 		struct RefCopy
 		{
@@ -703,13 +687,15 @@ namespace Krypton::Building::Esl
 			Bytes             rec;
 			bool              persistent{ false };
 		};
-		std::vector<std::vector<RefCopy>> refRecs(a_job.cells.size());
-		for (std::size_t i = 0; i < a_job.cells.size(); ++i) {
-			const auto& c = a_job.cells[i];
-			refRecs[i].resize(c.refs.size());
-			for (std::size_t j = 0; j < c.refs.size(); ++j) {
-				const auto& r = c.refs[j];
+		std::map<std::string, RefCopy> found;
+		const auto                     refKey = [](const RefEntry& a_r) { return std::format("{:X}~{}", a_r.ref.local, Lower(a_r.ref.file)); };
+		const auto                     sameKey = [](const FormKey& a_l, const FormKey& a_r) { return a_l.local == a_r.local && Lower(a_l.file) == Lower(a_r.file); };
+		for (std::size_t i = 0, count = a_job.cells.size(); i < count; ++i) {
+			for (std::size_t j = 0; j < a_job.cells[i].refs.size();) {
+				const CellEntry c = a_job.cells[i];
+				const RefEntry  r = c.refs[j];
 				if (!r.isEdit) {
+					++j;
 					continue;
 				}
 				auto* src = open(r.source);
@@ -720,8 +706,8 @@ namespace Krypton::Building::Esl
 				const auto cellID = src->ToFileID(c.cell);
 				const auto world = c.interior ? std::optional<std::uint32_t>{ 0 } : src->ToFileID(c.world);
 				bool       persistent = false;
-				auto       rec = (refID && cellID && world) ? src->FindRef(*refID, *cellID, c.interior, *world, c.persistentCell, c.x, c.y, persistent) :
-				                                              std::nullopt;
+				auto       rec = (refID && world) ? src->FindRef(*refID, cellID.value_or(0), c.interior, *world, c.persistentCell, c.x, c.y, persistent) :
+				                                    std::nullopt;
 				if (!rec) {
 					logger::error("[ESL] {:X}~{} not found in {} (file ids: ref {}, cell {}, world {}; cell {:X}~{} at ({}, {}){}).", r.ref.local,
 						r.ref.file, r.source, refID ? std::format("{:08X}", *refID) : "-", cellID ? std::format("{:08X}", *cellID) : "-",
@@ -730,7 +716,118 @@ namespace Krypton::Building::Esl
 				}
 				logger::info("[ESL] Copying {:X}~{} from {} ({} bytes, {} group){}.", r.ref.local, r.ref.file, r.source, rec->size(),
 					persistent ? "persistent" : "temporary", r.disable ? ", initially disabled" : (r.keepPose ? ", pose kept" : ", new pose"));
-				refRecs[i][j] = { src, std::move(*rec), persistent };
+				found[refKey(r)] = { src, std::move(*rec), persistent };
+
+				// The game calls references persistent that it only made so while playing: outdoors the file
+				// decides between the worldspace's persistent cell and a grid cell.
+				if (c.interior || persistent == c.persistentCell || src->FoundCell() == 0) {
+					++j;
+					continue;
+				}
+				const FormKey home{ src->FileOf(src->FoundCell()), src->FoundCell() & 0x00FFFFFF };
+				auto          to = std::ranges::find_if(a_job.cells, [&](const CellEntry& a_c) { return !a_c.interior && sameKey(a_c.cell, home); });
+				if (to == a_job.cells.end()) {
+					CellEntry n;
+					auto      info = !persistent && a_job.describeCell ? a_job.describeCell(home) : std::nullopt;
+					if (info) {
+						n = std::move(*info);
+						n.fallbacks.push_back(r.source);
+					} else {
+						n.source = r.source;
+						if (!persistent) {
+							const auto raw = src->FindCell(src->FoundCell(), false, *world);
+							const auto xy = raw ? GridOf(*raw, *src) : std::nullopt;
+							if (!xy) {
+								++j;  // no idea where it is in the grid: leave it where the game says
+								continue;
+							}
+							std::tie(n.x, n.y) = *xy;
+						}
+					}
+					n.cell = home;
+					n.interior = false;
+					n.world = c.world;
+					n.persistentCell = persistent;
+					n.refs.clear();
+					a_job.cells.push_back(std::move(n));
+					to = std::prev(a_job.cells.end());
+				}
+				logger::info("[ESL] {:X}~{} belongs to cell {:X}~{} ({}): written there.", r.ref.local, r.ref.file, home.local, home.file,
+					to->persistentCell ? "persistent cell" : std::format("at {}, {}", to->x, to->y));
+				to->refs.push_back(r);
+				a_job.cells[i].refs.erase(a_job.cells[i].refs.begin() + static_cast<std::ptrdiff_t>(j));
+			}
+		}
+		std::erase_if(a_job.cells, [](const CellEntry& a_c) { return a_c.refs.empty(); });
+
+		// Raw source records.
+		struct Copied
+		{
+			const PluginFile* src{ nullptr };
+			Bytes             rec;
+		};
+		std::vector<Copied> cellRecs(a_job.cells.size());
+		std::vector<Copied> worldRecs(a_job.worlds.size());
+		// The record from the plugin that wins it, else from the next one that really holds it.
+		const auto locate = [&](const std::string& a_source, const std::vector<std::string>& a_fallbacks, const std::string& a_what,
+								const auto& a_find) -> Copied {
+			std::vector<std::string> names{ a_source };
+			names.insert(names.end(), a_fallbacks.begin(), a_fallbacks.end());
+			for (const auto& n : names) {
+				if (n.empty()) {
+					continue;
+				}
+				auto* src = open(n);
+				if (!src) {
+					logger::warn("[ESL] {}: {}", a_what, err);
+					continue;
+				}
+				if (auto rec = a_find(*src); rec) {
+					if (n != a_source) {
+						logger::warn("[ESL] {} is not in {}; copied from {} instead.", a_what, a_source, n);
+					}
+					return { src, std::move(*rec) };
+				}
+			}
+			std::string tried;
+			for (const auto& n : names) {
+				tried += (tried.empty() ? "" : ", ") + n;
+			}
+			logger::error("[ESL] {} was not found in any of: {}.", a_what, tried);
+			return {};
+		};
+		for (std::size_t i = 0; i < a_job.worlds.size(); ++i) {
+			const auto& w = a_job.worlds[i];
+			worldRecs[i] = locate(w.source, w.fallbacks, std::format("Worldspace {:X}~{}", w.world.local, w.world.file), [&](PluginFile& a_f) {
+				const auto id = a_f.ToFileID(w.world);
+				return id ? a_f.FindWorld(*id) : std::nullopt;
+			});
+			if (!worldRecs[i].src) {
+				return UI::TrF("The worldspace {:X}~{} was not found in {}.", w.world.local, w.world.file, w.source);
+			}
+		}
+		for (std::size_t i = 0; i < a_job.cells.size(); ++i) {
+			const auto& c = a_job.cells[i];
+			const auto  where = c.interior ? std::string{ "interior" } : c.persistentCell ? std::string{ "persistent cell" } : std::format("at {}, {}", c.x, c.y);
+			cellRecs[i] = locate(c.source, c.fallbacks, std::format("Cell {:X}~{} ({})", c.cell.local, c.cell.file, where), [&](PluginFile& a_f) {
+				const auto id = a_f.ToFileID(c.cell);
+				const auto world = c.interior ? std::optional<std::uint32_t>{ 0 } : a_f.ToFileID(c.world);
+				return (id && world) ? a_f.FindCell(*id, c.interior, *world) : std::nullopt;
+			});
+			if (!cellRecs[i].src) {
+				return UI::TrF("The cell {:X}~{} was not found in {}.", c.cell.local, c.cell.file, c.source);
+			}
+			logger::info("[ESL] Cell {:X}~{} '{}' copied from {} ({} object(s) in it to write).", c.cell.local, c.cell.file, c.name,
+				cellRecs[i].src->Name(), c.refs.size());
+		}
+		err.clear();
+
+		// The records of the changed references, in the order of the (settled) cells.
+		std::vector<std::vector<RefCopy>> refRecs(a_job.cells.size());
+		for (std::size_t i = 0; i < a_job.cells.size(); ++i) {
+			for (const auto& r : a_job.cells[i].refs) {
+				const auto it = r.isEdit ? found.find(refKey(r)) : found.end();
+				refRecs[i].push_back(it != found.end() ? it->second : RefCopy{});
 			}
 		}
 

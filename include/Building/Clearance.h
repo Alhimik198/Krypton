@@ -18,6 +18,18 @@ namespace Krypton::Building
 		float Top() const;
 	};
 
+	struct LocalBounds
+	{
+		RE::NiPoint3 min{};
+		RE::NiPoint3 max{};
+	};
+
+	// The object's bounds from its plugin (OBND). Many mods leave them empty: then what was measured
+	// from the model (SetMeasuredBounds), else a small cube. Any thread.
+	LocalBounds BoundsOf(const RE::TESBoundObject* a_base);
+	bool        HasPluginBounds(const RE::TESBoundObject* a_base);
+	void        SetMeasuredBounds(RE::FormID a_base, const LocalBounds& a_bounds);
+
 	Box MakeBox(const RE::TESBoundObject* a_base, const RE::NiPoint3& a_pos, const RE::NiPoint3& a_rotRad, float a_scale);
 
 	// Separating-axis test; touching (within a_tolerance) does not count.
@@ -60,8 +72,8 @@ namespace Krypton::Building
 	// Moves the box (and its reference position a_pos) so a face or edge lines up with a nearby
 	// upright object's when it is within a_reach; also squares the turn to that object's.
 	SnapResult SnapToNeighbors(const RE::TESBoundObject* a_base, const RE::NiPoint3& a_pos, float a_yawDeg, float a_scale,
-		const std::vector<Neighbor>& a_nearby, float a_reach);
+		const std::vector<Neighbor>& a_nearby, float a_reach, RE::FormID a_ignoreRef = 0);
 
 	// Highest support under the box's footprint (rays straight down from its top). Empty: nothing below.
-	std::optional<float> SupportBelow(const Box& a_box);
+	std::optional<float> SupportBelow(const Box& a_box, RE::FormID a_ignoreRef = 0);
 }
