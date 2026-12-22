@@ -28,6 +28,7 @@
 #include "UI/Settings.h"
 #include "Utils/FormUtils.h"
 #include "Items/ItemForge.h"
+#include "Core/DoorPathGuard.h"
 
 #include <cstdlib>
 
@@ -101,6 +102,7 @@ namespace
 				logger::info("[Lifecycle] kPostPostLoad received — installing outer BOS runtime tracker & input hooks...");
 				Krypton::BOS::BOSRuntimeTracker::GetSingleton()->InstallHooks();
 				Krypton::Runtime::ModelSwapEngine::GetSingleton()->InstallHooks();
+				Krypton::Core::DoorPathGuard::Install();  // game bug: pathing threads race on a door's cached location
 				Krypton::UI::HotkeyManager::GetSingleton()->Install();
 				break;
 

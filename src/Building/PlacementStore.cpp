@@ -264,6 +264,8 @@ namespace Krypton::Building
 			std::erase_if(items_, [&](const Placement& p) { return p.id == a_p.id; });
 			items_.push_back(a_p);
 		}
+		// Written before the reference is created, so a crash while creating it leaves a trace.
+		logger::info("[Placements] Placing {} '{}' ({}).", a_p.id, a_p.label, a_p.baseSpec);
 		PushRecent(a_p.baseID);
 		suspended_.store(false);
 		AfterEdit();
@@ -305,6 +307,7 @@ namespace Krypton::Building
 		if (!removed) {
 			return false;
 		}
+		logger::info("[Placements] Removing {} '{}' (ref {:08X}).", removed->id, removed->label, ref);
 		DestroyRef(ref, true);
 		AfterEdit();
 		if (a_recordUndo) {
@@ -340,6 +343,9 @@ namespace Krypton::Building
 		}
 		if (!before) {
 			return false;
+		}
+		if (a_recordUndo) {  // not the live steps of a drag
+			logger::info("[Placements] Moved {} '{}' to ({:.0f}, {:.0f}, {:.0f}), scale {:.2f}.", a_id, after.label, a_pos.x, a_pos.y, a_pos.z, a_scale);
 		}
 		AfterEdit();
 		if (auto* cell = FindLoadedCell(after); cell) {
