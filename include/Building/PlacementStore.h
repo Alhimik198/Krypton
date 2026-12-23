@@ -176,7 +176,7 @@ namespace Krypton::Building
 		void MigrateLegacyFile() const;
 
 		// PlacementSave.cpp
-		std::string WriteEsl(const std::string& a_name, const SetData& a_set) const;
+		std::string WriteEsl(const std::string& a_name, const SetData& a_set, std::string& a_note) const;
 
 		void                   ResolveLocked(Placement& a_p) const;
 		bool                   DirtyLocked() const;

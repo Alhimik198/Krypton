@@ -678,7 +678,7 @@ namespace Krypton::Building::Esl
 		}
 	}
 
-	std::string Write(const Job& a_input)
+	std::string Write(const Job& a_input, bool* a_deferred)
 	{
 		Job         a_job = a_input;  // references may change cells below
 		std::string err;
@@ -1077,7 +1077,27 @@ namespace Krypton::Building::Esl
 					return UI::TrN("Could not write the plugin file.");
 				}
 			}
-			std::filesystem::rename(tmp, a_job.outPath);
+			auto pending = a_job.outPath;
+			pending += kPendingExt;
+			std::error_code ec;
+			if (::MoveFileExW(tmp.c_str(), a_job.outPath.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+				if (a_job.outPath.extension() != kPendingExt) {
+					std::filesystem::remove(pending, ec);  // an older version still waiting must not replace this one
+				}
+			} else {
+				// The game keeps every plugin in Data open, enabled or not.
+				const auto code = ::GetLastError();
+				if (a_job.outPath.extension() == kPendingExt || !std::filesystem::exists(a_job.outPath, ec) ||
+					!::MoveFileExW(tmp.c_str(), pending.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+					logger::error("[ESL] Could not put {} in place (error {}).", FormUtils::PathToUtf8(a_job.outPath), code);
+					return UI::TrN("Could not write the plugin file. See Krypton.log.");
+				}
+				logger::info("[ESL] {} is in use (error {}): the new version waits next to it until the next game start.",
+					FormUtils::PathToUtf8(a_job.outPath), code);
+				if (a_deferred) {
+					*a_deferred = true;
+				}
+			}
 		} catch (const std::exception& e) {
 			logger::error("[ESL] Could not write {}: {}", FormUtils::PathToUtf8(a_job.outPath), e.what());
 			return UI::TrN("Could not write the plugin file. See Krypton.log.");

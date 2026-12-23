@@ -187,6 +187,8 @@ namespace Krypton::Building
 		add(L::Info, UI::TrF("Master plugins it will need ({}): {}", masters.size(), mlist));
 		if (pluginLoaded) {
 			add(L::Warn, UI::TrN("The game has this plugin loaded: the new version is put in place at the next game start."));
+		} else if (auto* dh = RE::TESDataHandler::GetSingleton(); !a_req.isNew && dh && dh->LookupModByName(a_req.name + ".esl")) {
+			add(L::Warn, UI::TrF("{} is disabled in your mod manager: enable it to have the game load these objects.", a_req.name + ".esl"));
 		}
 		return out;
 	}

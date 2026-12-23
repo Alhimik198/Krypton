@@ -14,7 +14,7 @@ namespace Krypton::Building
 	namespace
 	{
 		constexpr float kCellSize = 4096.0f;
-		constexpr const wchar_t* kPendingExt = L".pending";
+		using Esl::kPendingExt;
 
 		std::filesystem::path DataDir() { return std::filesystem::path{ "Data" }; }
 
@@ -49,7 +49,7 @@ namespace Krypton::Building
 		}
 	}
 
-	std::string PlacementStore::WriteEsl(const std::string& a_name, const SetData& a_set) const
+	std::string PlacementStore::WriteEsl(const std::string& a_name, const SetData& a_set, std::string& a_note) const
 	{
 		auto* dh = RE::TESDataHandler::GetSingleton();
 		if (!dh) {
@@ -186,6 +186,18 @@ namespace Krypton::Building
 			c.y = xy->cellY;
 			return c;
 		};
-		return Esl::Write(job);
+		const auto addNote = [&](const std::string& a_text) { a_note += (a_note.empty() ? "" : "\n") + a_text; };
+		bool       deferred = inUse;
+		if (auto err = Esl::Write(job, &deferred); !err.empty()) {
+			return err;
+		}
+		if (deferred) {
+			addNote(UI::TrN("The game has this plugin open: the new version is put in place at the next game start."));
+		}
+		if (!inUse && dh->LookupModByName(job.fileName)) {
+			logger::warn("[ESL] {} is in Data but not enabled in the load order.", job.fileName);
+			addNote(UI::TrF("{} is disabled in your mod manager: enable it to have the game load these objects.", job.fileName));
+		}
+		return {};
 	}
 }

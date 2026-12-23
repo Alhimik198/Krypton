@@ -702,6 +702,8 @@
   "Items of any mod in the load order, your inventory, or your clones.": "Предметы любого мода из порядка загрузки, инвентарь или ваши клоны.",
   "Back to the list": "К списку",
   "Choose an item of any mod below, or select one in the world. Its stats change for every copy in the game.": "Выберите предмет любого мода ниже или выделите его в мире. Характеристики меняются у всех таких предметов в игре.",
+  "The game has this plugin open: the new version is put in place at the next game start.": "Игра держит этот плагин открытым: новая версия встанет на место при следующем запуске игры.",
+  "{} is disabled in your mod manager: enable it to have the game load these objects.": "{} выключен в менеджере модов: включите его, чтобы игра загружала эти объекты.",
   "Overlapping reference is no longer loaded": "Перекрывающийся объект уже выгружен",
   "The scripts of a reference in {} could not be read.": "Не удалось прочитать скрипты ссылки в {}.",
   "The reference {:X}~{} was not found in {}.": "Ссылка {:X}~{} не найдена в {}.",

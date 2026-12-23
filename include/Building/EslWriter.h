@@ -74,5 +74,8 @@ namespace Krypton::Building::Esl
 	};
 
 	// Returns an error text (English) or empty on success.
-	std::string Write(const Job& a_job);
+	// A file in use cannot be replaced: the plugin is then written next to it as <name>.esl.pending
+	// and a_deferred set (ApplyPendingPlugins() puts it in place at the next game start).
+	inline constexpr const wchar_t* kPendingExt = L".pending";
+	std::string Write(const Job& a_job, bool* a_deferred = nullptr);
 }

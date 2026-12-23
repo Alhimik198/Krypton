@@ -492,7 +492,7 @@ namespace Krypton::Building
 		// Plugins first: if one cannot be written nothing is saved.
 		for (const auto& name : changed) {
 			if (const auto& set = sets[name]; set.kind == SetKind::Esl) {
-				if (auto err = WriteEsl(name, set); !err.empty()) {
+				if (auto err = WriteEsl(name, set, note); !err.empty()) {
 					return err;
 				}
 			}
