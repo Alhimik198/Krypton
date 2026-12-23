@@ -17,6 +17,7 @@ namespace Krypton::Building::Esl
 		using Bytes = std::vector<std::uint8_t>;
 
 		constexpr std::uint32_t kCompressed = 0x00040000;
+		constexpr std::uint32_t kPersistent = 0x400;
 		constexpr std::uint32_t kLocalized = 0x00000080;
 		constexpr std::uint16_t kFormVersion = 44;
 
@@ -59,6 +60,20 @@ namespace Krypton::Building::Esl
 		};
 
 		// ---- source plugins ----
+
+		// Records that stand in a cell: objects, actors, hazards, projectiles.
+		constexpr std::uint32_t kPlaced = 0;  // "any of them" where a record type is asked for
+
+		bool IsPlaced(std::uint32_t a_type)
+		{
+			for (const auto t : { Tag("REFR"), Tag("ACHR"), Tag("PHZD"), Tag("PGRE"), Tag("PMIS"), Tag("PARW"), Tag("PBAR"), Tag("PBEA"), Tag("PCON"),
+					 Tag("PFLA") }) {
+				if (a_type == t) {
+					return true;
+				}
+			}
+			return false;
+		}
 
 		class PluginFile
 		{
@@ -145,7 +160,7 @@ namespace Krypton::Building::Esl
 				return FindTop(Tag("WRLD"), [](const Header&) { return false; }, Tag("WRLD"), a_worldID);
 			}
 
-			// A REFR inside its cell's children; a_persistent gets whether it sits in the persistent group.
+			// A placed object (REFR, ACHR, PHZD ...) inside its cell's children; a_persistent gets whether it sits in the persistent group.
 			// Exterior: a_x / a_y pick the grid blocks to look in (not used for the persistent cell).
 			std::optional<Bytes> FindRef(std::uint32_t a_refID, std::uint32_t a_cellID, bool a_interior, std::uint32_t a_worldID, bool a_persistentCell,
 				std::int32_t a_x, std::int32_t a_y, bool& a_persistent)
@@ -169,14 +184,14 @@ namespace Krypton::Building::Esl
 					case 10: return a_g.flagsOrLabel == a_cellID;
 					default: return false;
 					}
-				}, Tag("REFR"), a_refID);
+				}, kPlaced, a_refID);
 				if (!rec && !a_interior) {
 					// Not where the game has it now (another cell or block in this plugin): look through
 					// the whole worldspace.
 					foundIn_ = 0;
 					rec = FindTop(Tag("WRLD"), [&](const Header& a_g) {
 						return a_g.formIDOrType != 1 || a_g.flagsOrLabel == a_worldID;
-					}, Tag("REFR"), a_refID);
+					}, kPlaced, a_refID);
 					logger::info("[ESL] {:08X} in {}: not under cell {:08X} ({}, {}){}; search of the whole world {}.", a_refID, name_, a_cellID,
 						a_x, a_y, a_persistentCell ? " (persistent)" : "", rec ? "found it" : "did not find it either");
 				}
@@ -244,7 +259,7 @@ namespace Krypton::Building::Esl
 						continue;
 					}
 					const std::uint64_t total = 24ull + h.size;
-					if (h.type == a_recType && h.formIDOrType == a_formID) {
+					if ((a_recType == kPlaced ? IsPlaced(h.type) : h.type == a_recType) && h.formIDOrType == a_formID) {
 						Bytes rec(static_cast<std::size_t>(total));
 						if (!ReadAt(at, rec.data(), rec.size())) {
 							return std::nullopt;
@@ -357,7 +372,6 @@ namespace Krypton::Building::Esl
 			None,
 			First,      // one form id at the start
 			All,        // an array of form ids
-			LargeRefs,  // WRLD RNAM: grid (4), count (4), then {ref id, grid} x count
 			Second,     // one form id after 4 bytes (REFR XLOC key)
 			Topic,      // REFR PDTO: type (4), then a form id when the type is 0
 			Scripts     // VMAD: object properties hold form ids
@@ -365,7 +379,10 @@ namespace Krypton::Building::Esl
 
 		IdField FieldKind(std::uint32_t a_rec, std::uint32_t a_field)
 		{
-			if (a_rec == Tag("REFR")) {
+			if (IsPlaced(a_rec)) {
+				if (a_rec == Tag("ACHR") && (a_field == Tag("XMRC") || a_field == Tag("TNAM"))) {
+					return IdField::First;  // merchant container, patrol topic (TNAM is no form id on a map marker)
+				}
 				for (const auto t : { Tag("NAME"), Tag("XLRM"), Tag("LNAM"), Tag("INAM"), Tag("XEMI"), Tag("XTEL"), Tag("XTNM"), Tag("XMBR"),
 						 Tag("XCZR"), Tag("XCZC"), Tag("XSPC"), Tag("XAPR"), Tag("XLIB"), Tag("XLCN"), Tag("XEZN"), Tag("XNDP"), Tag("XLRL"),
 						 Tag("XESP"), Tag("XOWN"), Tag("XPWR"), Tag("XATR"), Tag("XHOR"), Tag("XLTW") }) {
@@ -373,7 +390,7 @@ namespace Krypton::Building::Esl
 						return IdField::First;
 					}
 				}
-				for (const auto t : { Tag("XPOD"), Tag("XLRT"), Tag("XLKR") }) {
+				for (const auto t : { Tag("XPOD"), Tag("XORD"), Tag("XLRT"), Tag("XLKR") }) {
 					if (a_field == t) {
 						return IdField::All;
 					}
@@ -400,7 +417,7 @@ namespace Krypton::Building::Esl
 					return IdField::First;
 				}
 			}
-			return a_field == Tag("RNAM") ? IdField::LargeRefs : IdField::None;
+			return IdField::None;
 		}
 
 		// Plugin name -> its index in the new master list.
@@ -545,6 +562,10 @@ namespace Krypton::Building::Esl
 			bool  hadName = false;
 			bool  failed = false;
 			PluginFile::ForEachField(data, [&](std::uint32_t a_field, const std::uint8_t* a_p, std::size_t a_n) {
+				// Belong to the source file only: positions and sizes of its cells inside that file, its large references.
+				if (type == Tag("WRLD") && (a_field == Tag("OFST") || a_field == Tag("CLSZ") || a_field == Tag("RNAM"))) {
+					return;
+				}
 				if (a_field == Tag("FULL") && a_src.Localized()) {
 					if (!a_name.empty()) {
 						PutString(body, a_field, a_name);
@@ -577,11 +598,6 @@ namespace Krypton::Building::Esl
 					break;
 				case IdField::All:
 					for (std::size_t i = 0; i + 4 <= a_n; i += 4) {
-						PutAt(field, i, remap(Get<std::uint32_t>(a_p + i)));
-					}
-					break;
-				case IdField::LargeRefs:
-					for (std::size_t i = 8; i + 8 <= a_n; i += 8) {
 						PutAt(field, i, remap(Get<std::uint32_t>(a_p + i)));
 					}
 					break;
@@ -888,6 +904,7 @@ namespace Krypton::Building::Esl
 		Bytes       body;
 		std::size_t records = 0;
 		std::size_t groups = 0;
+		std::set<std::uint32_t> overridden;  // changed temporary objects, for the header
 		const auto  writeCell = [&](std::size_t a_i) -> bool {
             const auto& c = a_job.cells[a_i];
             auto        rec = CopyRecord(cellRecs[a_i].rec, *cellRecs[a_i].src, map, c.name, err);
@@ -906,6 +923,9 @@ namespace Krypton::Building::Esl
                         return false;
                     }
                     const auto out = PatchRef(*copy, r);
+                    if (!(Get<std::uint32_t>(out.data() + 8) & kPersistent)) {
+                        overridden.insert(Get<std::uint32_t>(out.data() + 12));
+                    }
                     body.insert(body.end(), out.begin(), out.end());
                     ++records;
                     return true;
@@ -1031,6 +1051,15 @@ namespace Krypton::Building::Esl
 				PutString(hdr, Tag("MAST"), m);
 				const std::uint64_t zero = 0;
 				PutField(hdr, Tag("DATA"), reinterpret_cast<const std::uint8_t*>(&zero), 8);
+			}
+			// A master-flagged plugin lists the temporary objects of its masters that it changes.
+			if (!overridden.empty()) {
+				Bytes onam;
+				for (const auto id : overridden) {
+					Put(onam, id);
+				}
+				PutField(hdr, Tag("ONAM"), onam.data(), onam.size());
+				logger::info("[ESL] {} changed temporary object(s) listed in the header.", overridden.size());
 			}
 		}
 		Bytes file;
