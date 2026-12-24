@@ -29,13 +29,6 @@ namespace Krypton::UI
 		bool IsOpen();
 	}
 
-	// Plugin colors over the world (objects of each plugin outlined in its color). Render thread.
-	namespace PluginHighlight
-	{
-		void DrawSection();  // settings in the Build section
-		void DrawOverlay(float a_viewW, float a_viewH);
-	}
-
 	// Navmesh and sound layers over the world (World/WorldLayers.h). Render thread.
 	namespace WorldLayers
 	{

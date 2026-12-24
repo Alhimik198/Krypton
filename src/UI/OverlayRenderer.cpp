@@ -15,6 +15,8 @@
 #include "UI/TransformGizmo.h"
 #include "Building/BuildMode.h"
 #include "UI/BuildUI.h"
+#include "UI/ViewModesUI.h"
+#include "Vision/VisionConfig.h"
 #include "UI/ModelPreview.h"
 #include "Utils/FormUtils.h"
 
@@ -24,6 +26,16 @@ namespace Krypton::UI
 {
 	namespace
 	{
+		// View modes kept on with the panel closed: only while the world itself is on screen.
+		bool ViewModesInGame()
+		{
+			if (!Vision::VisionConfig::GetSingleton()->IsHudOverlayActive()) {
+				return false;
+			}
+			auto* ui = RE::UI::GetSingleton();
+			return ui && !ui->GameIsPaused() && !ui->IsMenuOpen(RE::MainMenu::MENU_NAME) && !ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME);
+		}
+
 		void DrawTargetHighlight(const Preview::SessionSnapshot& a_snap, float a_viewW, float a_viewH)
 		{
 			if (!a_snap.active || !a_snap.hasTargetWorldPos || a_viewW <= 1.0f || a_viewH <= 1.0f) {
@@ -459,7 +471,9 @@ namespace Krypton::UI
 			ImGui::NewFrame();
 
 			const auto snap = Preview::PreviewSession::GetSingleton()->GetSnapshot();
-			DrawTargetHighlight(snap, io.DisplaySize.x, io.DisplaySize.y);
+			if (visible) {
+				DrawTargetHighlight(snap, io.DisplaySize.x, io.DisplaySize.y);
+			}
 			WorldLayers::DrawOverlay(io.DisplaySize.x, io.DisplaySize.y);
 			PluginHighlight::DrawOverlay(io.DisplaySize.x, io.DisplaySize.y);
 
@@ -488,7 +502,7 @@ namespace Krypton::UI
 				BuildQuick::Draw();
 			}
 
-			const bool gizmoCaptured = !building && TransformGizmo::GetSingleton()->RenderAndHandleInput(
+			const bool gizmoCaptured = visible && !building && TransformGizmo::GetSingleton()->RenderAndHandleInput(
 				snap, io.DisplaySize.x, io.DisplaySize.y, canInteractScene);
 
 			// Clicking anywhere in the 3D scene outside the panel and gizmo inspects the object under the cursor.
@@ -516,7 +530,9 @@ namespace Krypton::UI
 				}
 			}
 
-			Widgets::DrawToasts();
+			if (visible) {
+				Widgets::DrawToasts();
+			}
 			ImGui::Render();
 			ModelPreview::RenderPending(device_, context_);  // pictures used by this frame's draw data
 
@@ -620,7 +636,10 @@ namespace Krypton::UI
 			if (!self->imguiInitialized_) {
 				self->InitImGui();
 			}
-			if (self->imguiInitialized_ && self->IsVisible()) {
+			const bool panelOpen = self->IsVisible();
+			PluginHighlight::ReleaseIfOff(panelOpen);
+			Vision::VisionConfig::GetSingleton()->MaybeSave();
+			if (self->imguiInitialized_ && (panelOpen || ViewModesInGame())) {
 				self->RenderFrame();
 			}
 		} catch (const std::exception& e) {

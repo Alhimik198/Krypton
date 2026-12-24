@@ -1,9 +1,10 @@
 #include "Building/Clearance.h"
 #include "Core/MainTask.h"
-#include "UI/BuildUI.h"
+#include "UI/ViewModesUI.h"
 #include "UI/Localization.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
+#include "Vision/VisionConfig.h"
 
 #include <RE/B/BSEffectShaderData.h>
 #include <RE/B/BSGeometry.h>
@@ -11,7 +12,7 @@
 #include <RE/B/BSVisit.h>
 #include <RE/S/State.h>
 
-// Plugin colors: the objects around the player glow in the color of the plugin that added them (or
+// Plugin colors view mode: the objects around the player glow in the color of the plugin that added them (or
 // last changed them), with a legend to show / hide each plugin. The glow is X-Ray's object highlight
 // (ClickLight style): an effect-shader fill + rim set on the model's geometry, one shader per color;
 // geometry that already carries another effect (a spell, a shader from another mod) is left alone,
@@ -54,18 +55,12 @@ namespace Krypton::UI::PluginHighlight
 			return s;
 		}
 
-		struct Settings
-		{
-			bool                  enabled{ false };
-			bool                  lastChange{ false };  // color by the last plugin that changed the object
-			bool                  labels{ false };
-			float                 radius{ 2500.0f };
-			std::set<std::string> hidden;
-		};
+		constexpr auto kMode = Vision::VisionMode::PluginColors;
 
-		Settings& Opt()
+		// Plugins switched off in the legend (this session only).
+		std::set<std::string>& Hidden()
 		{
-			static Settings s;
+			static std::set<std::string> s;
 			return s;
 		}
 
@@ -215,7 +210,7 @@ namespace Krypton::UI::PluginHighlight
 			return t;
 		}
 
-		void Collect(float a_radius, bool a_lastChange, std::set<std::string> a_hidden)
+		void Collect(float a_radius, bool a_lastChange, std::uint8_t a_types, std::set<std::string> a_hidden)
 		{
 			auto* tes = RE::TES::GetSingleton();
 			auto* player = RE::PlayerCharacter::GetSingleton();
@@ -244,7 +239,7 @@ namespace Krypton::UI::PluginHighlight
 					return RE::BSContainer::ForEachResult::kContinue;
 				}
 				auto* base = a_ref->GetBaseObject();
-				if (!base) {
+				if (!base || (Vision::ClassifyFormTypeBit(base->GetFormType()) & a_types) == 0) {
 					return RE::BSContainer::ForEachResult::kContinue;
 				}
 				std::string name;
@@ -285,45 +280,44 @@ namespace Krypton::UI::PluginHighlight
 			d.plugins = std::move(plugins);
 		}
 
-		void RequestCollect()
+		void RequestCollect(const Vision::VisionSettings& a_cfg)
 		{
 			const auto now = std::chrono::steady_clock::now();
 			if (now - g_last < kRefresh || g_pending.exchange(true)) {
 				return;
 			}
 			g_last = now;
-			const auto& o = Opt();
-			Core::QueueMainTask([radius = o.radius, last = o.lastChange, hidden = o.hidden]() {
-				Collect(radius, last, hidden);
+			Core::QueueMainTask([radius = a_cfg.EffectiveLayerDistance(kMode), last = a_cfg.pluginLastChange,
+									types = a_cfg.layers[static_cast<std::size_t>(kMode)].typeMask, hidden = Hidden()]() {
+				// Switched off while this was waiting: do not put the glow back on.
+				if (Vision::VisionConfig::GetSingleton()->IsModeOn(kMode)) {
+					Collect(radius, last, types, hidden);
+				} else {
+					T().ClearAll();
+				}
 				g_pending.store(false);
 			});
 		}
 	}
 
-	void DrawSection()
+	void DrawOptions()
 	{
-		auto& o = Opt();
-		if (!ImGui::CollapsingHeader(Tr("Plugin colors###buildPluginColors"), ImGuiTreeNodeFlags_DefaultOpen)) {
-			return;
-		}
-		ImGui::Checkbox(Tr("Color objects by plugin"), &o.enabled);
-		Widgets::Tooltip(Tr("Objects near you glow in the color of their plugin. Only the look changes, and only while this is on; "
-		                    "objects that already carry an effect (spells, other mods' shaders) keep it."));
-		ImGui::BeginDisabled(!o.enabled);
-		ImGui::SetNextItemWidth(200.0f);
-		if (ImGui::SliderFloat(Tr("Distance##phR"), &o.radius, 500.0f, 8000.0f, "%.0f")) {
+		auto*      mgr = Vision::VisionConfig::GetSingleton();
+		auto       cfg = mgr->GetVision();
+		auto&      hidden = Hidden();
+		const bool on = mgr->IsModeOn(kMode);
+		const auto setLast = [&](bool a_last) {
+			cfg.pluginLastChange = a_last;
+			mgr->SetVision(cfg);
 			g_last = {};
-		}
-		if (ImGui::RadioButton(Tr("Plugin that added it"), !o.lastChange)) {
-			o.lastChange = false;
-			g_last = {};
+		};
+		if (ImGui::RadioButton(Tr("Plugin that added it"), !cfg.pluginLastChange)) {
+			setLast(false);
 		}
 		ImGui::SameLine();
-		if (ImGui::RadioButton(Tr("Last plugin that changed it"), o.lastChange)) {
-			o.lastChange = true;
-			g_last = {};
+		if (ImGui::RadioButton(Tr("Last plugin that changed it"), cfg.pluginLastChange)) {
+			setLast(true);
 		}
-		ImGui::Checkbox(Tr("Plugin names over the objects"), &o.labels);
 
 		std::vector<PluginRow> plugins;
 		{
@@ -332,27 +326,27 @@ namespace Krypton::UI::PluginHighlight
 			plugins = d.plugins;
 		}
 		std::ranges::sort(plugins, {}, &PluginRow::order);
-		if (o.enabled && !plugins.empty()) {
+		if (on && !plugins.empty()) {
 			if (ImGui::SmallButton(Tr("Show all##ph"))) {
-				o.hidden.clear();
+				hidden.clear();
 				g_last = {};
 			}
 			ImGui::SameLine();
 			if (ImGui::SmallButton(Tr("Hide all##ph"))) {
 				for (const auto& p : plugins) {
-					o.hidden.insert(p.name);
+					hidden.insert(p.name);
 				}
 				g_last = {};
 			}
-			if (ImGui::BeginChild("##phList", ImVec2(0.0f, std::min(200.0f, 24.0f * plugins.size() + 8.0f)), ImGuiChildFlags_Borders)) {
+			if (ImGui::BeginChild("##phList", ImVec2(0.0f, std::min(260.0f, 28.0f * plugins.size() + 12.0f)), ImGuiChildFlags_Borders)) {
 				for (const auto& p : plugins) {
 					ImGui::PushID(p.name.c_str());
-					bool shown = !o.hidden.contains(p.name);
+					bool shown = !hidden.contains(p.name);
 					if (ImGui::Checkbox("##on", &shown)) {
 						if (shown) {
-							o.hidden.erase(p.name);
+							hidden.erase(p.name);
 						} else {
-							o.hidden.insert(p.name);
+							hidden.insert(p.name);
 						}
 						g_last = {};
 					}
@@ -369,25 +363,31 @@ namespace Krypton::UI::PluginHighlight
 			}
 			ImGui::EndChild();
 		}
-		ImGui::EndDisabled();
+	}
+
+	void ReleaseIfOff(bool a_panelOpen)
+	{
+		const auto* mgr = Vision::VisionConfig::GetSingleton();
+		if (!g_wasEnabled || (mgr->IsModeOn(kMode) && (a_panelOpen || mgr->IsHudOverlayActive()))) {
+			return;
+		}
+		g_wasEnabled = false;
+		Core::QueueMainTask([]() { T().ClearAll(); });
+		std::scoped_lock lk(Data().lock);
+		Data().items.clear();
 	}
 
 	void DrawOverlay(float a_viewW, float a_viewH)
 	{
-		auto& o = Opt();
-		if (!o.enabled) {
-			if (g_wasEnabled) {
-				g_wasEnabled = false;
-				Core::QueueMainTask([]() { T().ClearAll(); });
-				std::scoped_lock lk(Data().lock);
-				Data().items.clear();
-			}
+		const auto* mgr = Vision::VisionConfig::GetSingleton();
+		if (!mgr->IsModeOn(kMode)) {
 			return;
 		}
 		g_wasEnabled = true;
-		RequestCollect();
+		const auto cfg = mgr->GetVision();
+		RequestCollect(cfg);
 		auto* cam = RE::Main::WorldRootCamera();
-		if (!o.labels || !cam || a_viewW <= 1.0f || a_viewH <= 1.0f) {
+		if (!cfg.layers[static_cast<std::size_t>(kMode)].showLabels || !cam || a_viewW <= 1.0f || a_viewH <= 1.0f) {
 			return;
 		}
 		std::vector<Item>      items;
@@ -410,7 +410,7 @@ namespace Krypton::UI::PluginHighlight
 			const auto&  name = plugins[item.plugin].name;
 			const ImVec2 ts = ImGui::CalcTextSize(name.c_str());
 			const ImVec2 p(sx * a_viewW - ts.x * 0.5f, (1.0f - sy) * a_viewH - ts.y - 4.0f);
-			const float  fade = std::clamp(1.0f - item.dist / (o.radius * 1.15f), 0.35f, 1.0f);
+			const float  fade = std::clamp(1.0f - item.dist / (cfg.EffectiveLayerDistance(kMode) * 1.15f), 0.35f, 1.0f);
 			dl->AddText(ImVec2(p.x + 1.0f, p.y + 1.0f), IM_COL32(0, 0, 0, static_cast<int>(200 * fade)), name.c_str());
 			dl->AddText(p, ColorOf(plugins[item.plugin].order, fade), name.c_str());
 		}

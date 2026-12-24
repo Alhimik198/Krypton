@@ -26,6 +26,7 @@
 #include "UI/HotkeyManager.h"
 #include "UI/OverlayRenderer.h"
 #include "UI/Settings.h"
+#include "Vision/VisionConfig.h"
 #include "Utils/FormUtils.h"
 #include "Items/ItemForge.h"
 #include "Core/DoorPathGuard.h"
@@ -134,6 +135,7 @@ namespace
 				Krypton::Items::ItemForge::GetSingleton()->OnDataLoaded();  // item stats, clones, loot lists, recipes
 				Krypton::Frameworks::FrameworkRules::GetSingleton()->LoadAsync();  // SPID / KID / SkyPatcher... configs, worker thread
 				Krypton::UI::Settings::GetSingleton()->ApplyLanguage();
+				Krypton::Vision::VisionConfig::GetSingleton()->Load();
 				logger::info("[Lifecycle] Step 5/6: Activating the overlay (hook installed at plugin load)...");
 				Krypton::UI::OverlayRenderer::GetSingleton()->Install();  // no-op if already hooked
 				Krypton::UI::OverlayRenderer::GetSingleton()->Activate();

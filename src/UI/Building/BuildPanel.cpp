@@ -15,6 +15,8 @@
 #include "UI/Settings.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
+#include "UI/ViewModesUI.h"
+#include "Vision/VisionConfig.h"
 #include "Utils/FormUtils.h"
 
 #include <nlohmann/json.hpp>
@@ -834,6 +836,35 @@ namespace Krypton::UI
 			ImGui::EndTable();
 		}
 
+		// The world view moved to its own section; these links open it, or switch a mode right here.
+		void DrawViewLinks()
+		{
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextColored(Theme::kMuted, "%s",
+				Tr("The ways to look at the world have their own section, View modes. They work while building too."));
+			ImGui::PopTextWrapPos();
+			auto* mgr = Vision::VisionConfig::GetSingleton();
+			for (const auto mode : { Vision::VisionMode::PluginColors }) {
+				const auto idx = static_cast<std::size_t>(mode);
+				ImGui::PushID(static_cast<int>(idx));
+				bool on = mgr->IsModeOn(mode);
+				if (ImGui::Checkbox(Tr(Vision::VisionModeName(mode)), &on)) {
+					auto cfg = mgr->GetVision();
+					cfg.modes[idx] = on;
+					cfg.masterEnabled |= on;
+					mgr->SetVision(cfg);
+				}
+				ImGui::SameLine();
+				if (ImGui::SmallButton(Tr("Settings##bpView"))) {
+					OpenViewMode(static_cast<int>(idx));
+				}
+				ImGui::PopID();
+			}
+			if (ImGui::Button(Tr("Open View modes##bp"))) {
+				OpenViewMode(-1);
+			}
+		}
+
 		void DrawOptions()
 		{
 			auto* bm = B::BuildMode::GetSingleton();
@@ -932,10 +963,7 @@ namespace Krypton::UI
 					switch (i) {
 					case 0: DrawObjectsTab(v, a_ctx); break;
 					case 1: DrawPlaced(a_ctx); break;
-					case 2:
-						PluginHighlight::DrawSection();
-						WorldLayers::DrawSection(a_ctx);
-						break;
+					case 2: DrawViewLinks(); break;
 					case 3: BuildTiles::DrawPlaces(); break;
 					default: DrawOptions(); break;
 					}

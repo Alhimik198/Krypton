@@ -3,6 +3,7 @@
 #include "Building/BuildMode.h"
 #include "UI/DiagnosticsUI.h"
 #include "UI/BuildUI.h"
+#include "UI/ViewModesUI.h"
 #include "Core/MainTask.h"
 #include "Assets/BsaIndex.h"
 #include "Assets/MeshVariantResolver.h"
@@ -1357,6 +1358,7 @@ namespace Krypton::UI
 
 			ItemPanel::Register();                    // Item: stats, clones, loot lists, recipes
 			Diagnostics::RegisterDiagnosticsPanels();  // Files, Mod rules, Cell check
+			RegisterViewModePanels();                 // View modes + toolbar switch
 			RegisterBuildPanels();                    // Build (place new objects) + toolbar switch
 
 			// ---- Toolbar ----
