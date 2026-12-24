@@ -148,6 +148,7 @@ namespace Krypton::Building
 			return false;
 		}
 		a_out.kind = j->value("kind", std::string{ "json" }) == "esl" ? SetKind::Esl : SetKind::Json;
+		a_out.plugin = j->value("plugin", std::string{});
 		a_out.nextID = std::max<std::uint32_t>(0x800, ReadHex(*j, "nextID", 0x800));
 		const auto name = a_path.stem().string();
 		for (const auto& o : j->value("objects", nlohmann::json::array())) {
@@ -173,7 +174,7 @@ namespace Krypton::Building
 		j["version"] = 2;
 		j["kind"] = a_set.kind == SetKind::Esl ? "esl" : "json";
 		if (a_set.kind == SetKind::Esl) {
-			j["plugin"] = a_name + ".esl";
+			j["plugin"] = PluginFileOf(a_name);
 			j["nextID"] = std::format("0x{:03X}", a_set.nextID);
 		}
 		auto& objs = j["objects"] = nlohmann::json::array();
@@ -323,6 +324,11 @@ namespace Krypton::Building
 		for (const auto& s : recent) {
 			if (const auto id = FormUtils::ResolveFormSpec(s); id != 0) {
 				recent_.push_back(id);
+			}
+		}
+		for (const auto& [name, set] : sets_) {
+			if (const auto active = ActivePlugins(name); std::ranges::contains(active, LegacyPluginOf(name))) {
+				logger::warn("[Placements] {}", LegacyNote(name, active.size() > 1));
 			}
 		}
 		logger::info("[Placements] Loaded {} set(s), {} placed object(s) ({} with a missing plugin){}.", sets_.size(), items_.size(), unresolved,

@@ -4,7 +4,7 @@
 #include "UI/Localization.h"
 #include "Utils/FormUtils.h"
 
-// Writing an ESL set: collects the cells, worldspaces and base objects from the game (main thread)
+// Writing a plugin set: collects the cells, worldspaces and base objects from the game (main thread)
 // and hands them to the ESL writer. A plugin the game has loaded this session is not overwritten
 // (cells are read from it again when they load): the new version waits next to it until the next
 // game start.
@@ -20,9 +20,64 @@ namespace Krypton::Building
 
 		using FormKeys::KeyOf;
 		using FormKeys::NameOf;
-		using FormKeys::Winner;
 
 		std::string KeyText(const Esl::FormKey& a_k) { return std::format("{:X}~{}", a_k.local, FormUtils::ToLower(a_k.file)); }
+	}
+
+	std::string PluginFileOf(const std::string& a_set) { return a_set + ".esp"; }
+	std::string LegacyPluginOf(const std::string& a_set) { return a_set + ".esl"; }
+
+	bool IsSetPlugin(std::string_view a_file, const std::string& a_set)
+	{
+		return FormUtils::IEquals(a_file, PluginFileOf(a_set)) || FormUtils::IEquals(a_file, LegacyPluginOf(a_set));
+	}
+
+	std::string LegacyNote(const std::string& a_set, bool a_both)
+	{
+		const auto esp = PluginFileOf(a_set);
+		const auto esl = LegacyPluginOf(a_set);
+		return a_both ? UI::TrF("{} and the old {} are both enabled and hold the same objects. Krypton hides the second copies; disable {}.", esp, esl, esl) :
+		                UI::TrF("The old {} is still enabled. Krypton now writes {}: disable the old one when you enable the new one.", esl, esp);
+	}
+
+	std::vector<std::string> PlacementStore::PluginWarnings(const std::string& a_set, const std::vector<std::string>& a_needed)
+	{
+		std::vector<std::string> out;
+		auto*                    dh = RE::TESDataHandler::GetSingleton();
+		if (!dh) {
+			return out;
+		}
+		std::vector<std::string> order;
+		for (auto* file : dh->files) {
+			if (file) {
+				order.emplace_back(file->GetFilename());
+			}
+		}
+		const auto name = PluginFileOf(a_set);
+		const bool active = dh->LookupLoadedLightModByName(name) != nullptr;
+		if (!active) {
+			// The needed plugin that loads last: the new one goes after it.
+			std::string last;
+			for (const auto& n : order) {
+				if (std::ranges::any_of(a_needed, [&](const std::string& a_n) { return FormUtils::IEquals(a_n, n); })) {
+					last = n;
+				}
+			}
+			out.push_back(UI::TrF("{} is not enabled in your mod manager. Enable it and put it at the end of the load order (after {}) to have the "
+			                      "game load these objects; until then Krypton places them itself.", name, last));
+		} else if (const auto late = Esl::LoadedAfter(order, name, a_needed); !late.empty()) {
+			constexpr std::size_t kMax = 6;
+			std::string           list;
+			for (std::size_t i = 0; i < late.size() && i < kMax; ++i) {
+				list += (list.empty() ? "" : ", ") + late[i];
+			}
+			out.push_back(UI::TrF("{} loads before plugins it depends on or changes: {}. Move it to the end of the load order.", name,
+				late.size() > kMax ? list + ", ..." : list));
+		}
+		if (dh->LookupLoadedLightModByName(LegacyPluginOf(a_set))) {
+			out.push_back(LegacyNote(a_set, active));
+		}
+		return out;
 	}
 
 	void ApplyPendingPlugins()
@@ -33,14 +88,21 @@ namespace Krypton::Building
 			if (entry.path().extension() != L".json") {
 				continue;
 			}
-			auto pendingVirtual = DataDir() / (entry.path().stem().wstring() + L".esl");
-			pendingVirtual += kPendingExt;
-			const auto pending = Output::RealPath(pendingVirtual);
+			const auto waiting = [&](const wchar_t* a_ext) {
+				auto path = DataDir() / (entry.path().stem().wstring() + a_ext);
+				path += kPendingExt;
+				return Output::RealPath(path);
+			};
+			if (const auto old = waiting(L".esl"); !old.empty()) {
+				logger::warn("[ESL] {} was left by an earlier version and is not used: sets are saved as .esp now. Save the set again.",
+					FormUtils::PathToUtf8(old));
+			}
+			const auto pending = waiting(L".esp");
 			if (pending.empty()) {
 				continue;
 			}
 			auto plugin = pending;
-			plugin.replace_extension();  // X.esl.pending -> X.esl, next to it
+			plugin.replace_extension();  // X.esp.pending -> X.esp, next to it
 			if (::MoveFileExW(pending.c_str(), plugin.c_str(), MOVEFILE_REPLACE_EXISTING)) {
 				logger::info("[ESL] Updated {} with the version saved last session.", FormUtils::PathToUtf8(plugin));
 			} else {
@@ -56,10 +118,15 @@ namespace Krypton::Building
 			return UI::TrN("The game data is not ready.");
 		}
 		Esl::Job job;
-		job.fileName = a_name + ".esl";
+		job.fileName = PluginFileOf(a_name);
 		job.dataDir = DataDir();
 		job.outPath = Output::PathFor(job.fileName);
 		job.nextID = a_set.nextID;
+		// A set of an earlier version (.esl) gets its .esp now: never over somebody else's plugin.
+		if (std::error_code ec; !FormUtils::IEquals(a_set.plugin, job.fileName) && std::filesystem::exists(job.dataDir / job.fileName, ec) &&
+								!Esl::WrittenByKrypton(job.dataDir / job.fileName)) {
+			return UI::TrF("Another plugin named {} is already in Data. Rename it, or save to a new file.", job.fileName);
+		}
 		const bool inUse = dh->LookupLoadedLightModByName(job.fileName) != nullptr;
 		if (inUse) {
 			job.outPath += kPendingExt;
@@ -77,7 +144,7 @@ namespace Krypton::Building
 								  const std::string& a_what) -> std::variant<std::size_t, std::string> {
 			const auto cellKey = KeyOf(a_cell);
 			if (!cellKey) {
-				return UI::TrF("The cell of '{}' is not part of any plugin; it cannot be saved to an ESL.", a_what);
+				return UI::TrF("The cell of '{}' is not part of any plugin; it cannot be saved to a plugin.", a_what);
 			}
 			std::optional<Esl::FormKey> worldKey;
 			if (a_world) {
@@ -86,15 +153,16 @@ namespace Krypton::Building
 					return UI::TrF("The worldspace of '{}' is not part of any plugin.", a_what);
 				}
 				if (worldIndex.try_emplace(KeyText(*worldKey), job.worlds.size()).second) {
-					job.worlds.push_back({ *worldKey, Winner(a_world), NameOf(a_world), FormKeys::Others(a_world) });
+					auto from = FormKeys::Sources(a_world, a_name);
+					job.worlds.push_back({ *worldKey, from.empty() ? worldKey->file : from.front(), NameOf(a_world), std::move(from) });
 				}
 			}
 			auto [it, added] = cellIndex.try_emplace(KeyText(*cellKey), job.cells.size());
 			if (added) {
 				Esl::CellEntry c;
 				c.cell = *cellKey;
-				c.source = Winner(a_cell);
-				c.fallbacks = FormKeys::Others(a_cell);
+				c.fallbacks = FormKeys::Sources(a_cell, a_name);
+				c.source = c.fallbacks.empty() ? cellKey->file : c.fallbacks.front();
 				c.name = NameOf(a_cell);
 				c.interior = a_world == nullptr;
 				if (worldKey) {
@@ -172,31 +240,33 @@ namespace Krypton::Building
 			r.scale = w.scale;
 			job.cells[std::get<std::size_t>(e)].refs.push_back(std::move(r));
 		}
-		job.describeCell = [](const Esl::FormKey& a_key) -> std::optional<Esl::CellEntry> {
+		job.describeCell = [&a_name](const Esl::FormKey& a_key) -> std::optional<Esl::CellEntry> {
 			auto* cell = RE::TESForm::LookupByID<RE::TESObjectCELL>(FormUtils::ResolveFormSpec(std::format("0x{:X}~{}", a_key.local, a_key.file)));
 			auto* xy = cell && !cell->IsInteriorCell() ? cell->GetCoordinates() : nullptr;
 			if (!cell || !xy) {
 				return std::nullopt;
 			}
 			Esl::CellEntry c;
-			c.source = Winner(cell);
-			c.fallbacks = FormKeys::Others(cell);
+			c.fallbacks = FormKeys::Sources(cell, a_name);
+			c.source = c.fallbacks.empty() ? a_key.file : c.fallbacks.front();
 			c.name = NameOf(cell);
 			c.x = xy->cellX;
 			c.y = xy->cellY;
 			return c;
 		};
 		const auto addNote = [&](const std::string& a_text) { a_note += (a_note.empty() ? "" : "\n") + a_text; };
-		bool       deferred = inUse;
-		if (auto err = Esl::Write(job, &deferred); !err.empty()) {
+		Esl::Report report;
+		if (auto err = Esl::Write(job, &report); !err.empty()) {
 			return err;
 		}
-		if (deferred) {
+		if (inUse || report.deferred) {
 			addNote(UI::TrN("The game has this plugin open: the new version is put in place at the next game start."));
 		}
-		if (!inUse && dh->LookupModByName(job.fileName)) {
-			logger::warn("[ESL] {} is in Data but not enabled in the load order.", job.fileName);
-			addNote(UI::TrF("{} is disabled in your mod manager: enable it to have the game load these objects.", job.fileName));
+		auto needed = report.masters;
+		needed.insert(needed.end(), report.sources.begin(), report.sources.end());
+		for (const auto& text : PluginWarnings(a_name, needed)) {
+			logger::warn("[ESL] {}", text);
+			addNote(text);
 		}
 		return {};
 	}

@@ -1,7 +1,12 @@
 #pragma once
 
-// Writes a light plugin (.esl) holding placed objects as REFR records, and changes of existing
-// references (moved, scaled, turned off) as overrides of their records.
+// Writes a light plugin (.esp with the light flag 0x200, no plugin slot) holding placed objects as REFR
+// records, and changes of existing references (moved, scaled, turned off) as overrides of their records.
+//
+// The file has no master flag (0x1) on purpose. The cells it copies name lights, water and image
+// spaces of ordinary .esp mods, which so become its masters; a master-flagged plugin makes the game
+// load those right before it and changes their place in the load order. An ordinary light .esp can
+// simply go to the end of the list.
 //
 // A reference must sit in its cell's group, so the plugin also carries an override of each cell
 // (and, outdoors, of its worldspace). Those overrides are copied from the plugin that currently
@@ -60,7 +65,7 @@ namespace Krypton::Building::Esl
 
 	struct Job
 	{
-		std::string              fileName;   // "MyHouse.esl"
+		std::string              fileName;   // "MyHouse.esp"
 		std::filesystem::path    outPath;    // where to write it
 		std::filesystem::path    dataDir;    // where the source plugins are read from
 		std::vector<std::string> loadOrder;  // every loaded plugin, in order (sorts the masters)
@@ -73,9 +78,24 @@ namespace Krypton::Building::Esl
 		std::function<std::optional<CellEntry>(const FormKey&)> describeCell;
 	};
 
+	struct Report
+	{
+		bool                     deferred{ false };  // waits as .pending (see Write)
+		std::vector<std::string> masters;
+		std::vector<std::string> sources;  // plugins whose version of a cell, worldspace or object was copied
+	};
+
 	// Returns an error text (English) or empty on success.
-	// A file in use cannot be replaced: the plugin is then written next to it as <name>.esl.pending
-	// and a_deferred set (ApplyPendingPlugins() puts it in place at the next game start).
+	// A file in use cannot be replaced: the plugin is then written next to it as <name>.esp.pending
+	// and the report says deferred (ApplyPendingPlugins() puts it in place at the next game start).
 	inline constexpr const wchar_t* kPendingExt = L".pending";
-	std::string Write(const Job& a_job, bool* a_deferred = nullptr);
+	std::string Write(const Job& a_job, Report* a_report = nullptr);
+
+	// The plugins of a_needed that stand after a_plugin in a_loadOrder, in load order. Such a master is
+	// not loaded in time, and such a mod's version of a record wins over the plugin's.
+	std::vector<std::string> LoadedAfter(const std::vector<std::string>& a_loadOrder, const std::string& a_plugin,
+		const std::vector<std::string>& a_needed);
+
+	// True when the plugin file at a_path names Krypton as its author.
+	bool WrittenByKrypton(const std::filesystem::path& a_path);
 }

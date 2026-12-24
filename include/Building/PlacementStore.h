@@ -6,9 +6,13 @@
 //
 // Placed objects belong to a named set, saved either as a JSON file
 // (Data\SKSE\Plugins\Krypton\Placements\<name>.json, Krypton creates the references when their cell
-// loads) or as a light plugin (Data\<name>.esl, plus the same JSON next to Krypton's files so the
-// plugin can be rewritten). Objects of a set whose ESL is active in the load order come from the
+// loads) or as a light plugin (Data\<name>.esp, plus the same JSON next to Krypton's files so the
+// plugin can be rewritten). Objects of a set whose plugin is active in the load order come from the
 // plugin itself; until it is active Krypton creates them like JSON objects.
+//
+// Earlier versions wrote <name>.esl. Such a set is read as before and its next save writes <name>.esp
+// with the same object ids. While the old .esl is still enabled its objects are used, or hidden when
+// the .esp has them too, so nothing stands twice.
 //
 // Edits are not written to the sets right away: placing, moving and removing change the working
 // list, kept in Placements\_state.json until the user saves them to a set or reverts them.
@@ -61,7 +65,8 @@ namespace Krypton::Building
 		std::string   name;
 		SetKind       kind{ SetKind::Json };
 		std::size_t   count{ 0 };
-		bool          pluginActive{ false };  // ESL: loaded by the game this session
+		bool          pluginActive{ false };  // ESL: <name>.esp is loaded by the game this session
+		bool          legacyActive{ false };  // ESL: so is the <name>.esl an earlier version wrote
 		std::uint32_t nextID{ 0x800 };
 		std::size_t   edits{ 0 };  // ESL: changes of existing objects it carries
 	};
@@ -96,8 +101,14 @@ namespace Krypton::Building
 		std::string text;  // already translated
 	};
 
-	// Plugin load (before the game reads plugins): a rewritten ESL that was in use when it was saved
-	// was written next to it as <name>.esl.pending; this puts it in place.
+	std::string PluginFileOf(const std::string& a_set);                      // "<name>.esp"
+	std::string LegacyPluginOf(const std::string& a_set);                    // "<name>.esl", written by earlier versions
+	bool        IsSetPlugin(std::string_view a_file, const std::string& a_set);  // either of the two
+	// What to do about an old .esl that is still enabled (translated); a_both: the .esp is enabled as well.
+	std::string LegacyNote(const std::string& a_set, bool a_both);
+
+	// Plugin load (before the game reads plugins): a rewritten plugin that was in use when it was saved
+	// was written next to it as <name>.esp.pending; this puts it in place. A waiting .esl is left alone.
 	void ApplyPendingPlugins();
 
 	class PlacementStore
@@ -163,6 +174,7 @@ namespace Krypton::Building
 		struct SetData
 		{
 			SetKind                kind{ SetKind::Json };
+			std::string            plugin;  // ESL: the file its last save wrote (.esl: an earlier version did)
 			std::uint32_t          nextID{ 0x800 };
 			std::vector<Placement> items;  // as saved on disk
 			std::vector<WorldEdit> edits;  // ESL: changes of existing objects
@@ -177,14 +189,17 @@ namespace Krypton::Building
 
 		// PlacementSave.cpp
 		std::string WriteEsl(const std::string& a_name, const SetData& a_set, std::string& a_note) const;
+		// What keeps the plugin of a set from working as saved: disabled, too early in the load order for
+		// a_needed (its masters and the mods it changes), or an old .esl still enabled. Translated.
+		static std::vector<std::string> PluginWarnings(const std::string& a_set, const std::vector<std::string>& a_needed);
 
 		void                   ResolveLocked(Placement& a_p) const;
 		bool                   DirtyLocked() const;
 		std::vector<Placement> SavedItemsLocked() const;
-		bool                   PluginActive(const std::string& a_set) const;  // caller holds the lock
+		std::vector<std::string> ActivePlugins(const std::string& a_set) const;  // loaded files of an ESL set, .esp first; caller holds the lock
 		RE::TESObjectCELL*     FindLoadedCell(const Placement& a_p) const;
 		RE::TESObjectREFR*     LiveRef(const std::string& a_id, RE::FormID a_baseID) const;
-		RE::TESObjectREFR*     PluginRef(const Placement& a_p) const;
+		std::vector<RE::TESObjectREFR*> PluginRefs(const Placement& a_p) const;  // from its plugin(s); the first is the one to use
 		RE::FormID             Spawn(const Placement& a_p, RE::TESObjectCELL* a_cell);
 		void                   SyncOne(const Placement& a_p, RE::TESObjectCELL* a_cell);
 		void                   DestroyRef(RE::FormID a_refID, bool a_pluginToo);

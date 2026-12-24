@@ -1,19 +1,26 @@
-"""Structure check for an ESL written by Krypton's build mode.
+"""Structure check for a light plugin written by Krypton's build mode.
 
-Usage: python tools/esl_check.py path/to/Name.esl
+Usage: python tools/esl_check.py path/to/Name.esp [path/to/Name.json]
 
 Walks every group and record, checks sizes and nesting (CELL top group -> interior blocks ->
 sub-blocks -> CELL + its children; WRLD -> world children -> exterior blocks -> sub-blocks -> CELL),
-that every REFR sits in a temporary-children group of a CELL written just before it, and that its
-form id is a new light-plugin id. Prints the masters and a short summary; exits 1 on a problem.
+that every new REFR sits in a temporary-children group of a CELL written just before it with a light
+plugin id, that changed objects belong to a master, and that the header has the light flag only (no
+master flag, no ONAM). With the set's JSON it also compares ids and poses. Prints the masters and a
+short summary; exits 1 on a problem.
 """
 
+import json
+import math
 import struct
 import sys
 import zlib
 
 
-def main(path):
+PLACED = (b"REFR", b"ACHR", b"PHZD", b"PGRE", b"PMIS", b"PARW", b"PBAR", b"PBEA", b"PCON", b"PFLA")
+
+
+def main(path, set_path=None):
     data = open(path, "rb").read()
     problems = []
 
@@ -48,8 +55,15 @@ def main(path):
     for i, m in enumerate(masters):
         print(f"  master {i:02X}: {m}")
     self_index = len(masters)
+    if flags & 0x1:
+        problems.append("master flag set: the game loads its .esp masters early")
+    if not flags & 0x200:
+        problems.append("light flag missing")
+    if any(f[0] == b"ONAM" for f in fields(data[24:24 + size])):
+        problems.append("ONAM in a plugin without the master flag")
+    poses = {}
 
-    stats = {"records": 0, "groups": 0, "REFR": 0, "CELL": 0, "WRLD": 0}
+    stats = {"records": 0, "groups": 0, "new": 0, "changed": 0, "CELL": 0, "WRLD": 0}
     last_cell = [None]
 
     def walk(start, end, parent_type, depth):
@@ -83,28 +97,67 @@ def main(path):
                     problems.append(f"CELL {b:08X} under group type {parent_type}")
             elif t == b"WRLD":
                 stats["WRLD"] += 1
-            elif t == b"REFR":
-                stats["REFR"] += 1
-                if parent_type != 9:
-                    problems.append(f"REFR {b:08X} not in a temporary-children group")
-                if b >> 24 != self_index or not (0x800 <= (b & 0xFFFFFF) <= 0xFFF):
-                    problems.append(f"REFR id {b:08X} is not a new light-plugin id")
+            elif t in PLACED:
                 d = dict(fl)
+                new = b >> 24 == self_index
+                stats["new" if new else "changed"] += 1
+                if b >> 24 > self_index:
+                    problems.append(f"{t.decode()} id {b:08X} points past the masters")
+                if parent_type != 9 and (new or parent_type != 8):
+                    problems.append(f"{t.decode()} {b:08X} under group type {parent_type}")
+                if new and not 0x800 <= (b & 0xFFFFFF) <= 0xFFF:
+                    problems.append(f"REFR id {b:08X} is not a light-plugin id")
                 if b"NAME" not in d or b"DATA" not in d or len(d[b"DATA"]) != 24:
-                    problems.append(f"REFR {b:08X} lacks NAME / DATA")
-                elif struct.unpack("<I", d[b"NAME"])[0] >> 24 >= self_index:
-                    problems.append(f"REFR {b:08X} base points past the masters")
+                    problems.append(f"{t.decode()} {b:08X} lacks NAME / DATA")
+                    o += 24 + size
+                    continue
+                base = struct.unpack("<I", d[b"NAME"])[0]
+                if base >> 24 >= self_index:
+                    problems.append(f"{t.decode()} {b:08X} base points past the masters")
+                    o += 24 + size
+                    continue
+                key = b & 0xFFFFFF if new else (masters[b >> 24].lower(), b & 0xFFFFFF)
+                scale = struct.unpack("<f", d[b"XSCL"])[0] if b"XSCL" in d else 1.0
+                poses[key] = (struct.unpack("<6f", d[b"DATA"]), scale, (masters[base >> 24].lower(), base & 0xFFFFFF))
             o += 24 + size
 
     walk(24 + size, len(data), 0, 0)
-    print(f"{stats['REFR']} references in {stats['CELL']} cell(s), {stats['WRLD']} worldspace(s); "
+    print(f"{stats['new']} new and {stats['changed']} changed object(s) in {stats['CELL']} cell(s), {stats['WRLD']} worldspace(s); "
           f"{stats['records'] + 1} records, {stats['groups']} groups")
     if stats["records"] + stats["groups"] != count:
         print(f"  note: HEDR count {count} vs {stats['records'] + stats['groups']} counted")
+    if set_path:
+        compare(json.load(open(set_path, encoding="utf-8")), poses, path, problems)
     for p in problems:
         print("PROBLEM:", p)
     return 1 if problems else 0
 
 
+def compare(j, poses, path, problems):
+    """Every object and change of the set's JSON is in the plugin with the same id and pose, and nothing else."""
+    def key(spec):
+        num, file = spec.split("~")
+        return file.lower(), int(num, 16)
+
+    want = {int(o["esl"], 16): (o, key(o["base"])) for o in j.get("objects", [])}
+    want.update({key(e["ref"]): (e, None) for e in j.get("worldEdits", [])})
+    for k in set(want) ^ set(poses):
+        problems.append(f"{k} is only in the {'set' if k in want else 'plugin'}")
+    for k in set(want) & set(poses):
+        o, base = want[k]
+        pose, scale, got_base = poses[k]
+        if base and base != got_base:
+            problems.append(f"{k}: base {got_base}, the set has {base}")
+        if "pos" in o:
+            rot = [math.radians(r) for r in o["rot"]]
+            if any(abs(a - b) > 1e-2 for a, b in zip(pose[:3], o["pos"])) or any(abs(a - b) > 1e-4 for a, b in zip(pose[3:], rot)) or \
+                    abs(scale - o.get("scale", 1.0)) > 1e-4:
+                problems.append(f"{k}: pose {pose} x{scale} differs from the set")
+    name = path.replace("\\", "/").rsplit("/", 1)[-1]
+    if j.get("plugin", "").lower() != name.lower():
+        problems.append(f"the set names {j.get('plugin')}, not {name}")
+    print(f"compared with the set: {len(want)} object(s)")
+
+
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1]))
+    sys.exit(main(*sys.argv[1:3]))

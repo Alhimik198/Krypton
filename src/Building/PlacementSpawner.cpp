@@ -112,31 +112,41 @@ namespace Krypton::Building
 		return ref;
 	}
 
-	bool PlacementStore::PluginActive(const std::string& a_set) const
+	std::vector<std::string> PlacementStore::ActivePlugins(const std::string& a_set) const
 	{
-		const auto it = sets_.find(a_set);
-		auto*      dh = RE::TESDataHandler::GetSingleton();
-		return it != sets_.end() && it->second.kind == SetKind::Esl && dh && dh->LookupLoadedLightModByName(a_set + ".esl") != nullptr;
-	}
-
-	RE::TESObjectREFR* PlacementStore::PluginRef(const Placement& a_p) const
-	{
-		if (a_p.eslID == 0 || a_p.set.empty()) {
-			return nullptr;
+		std::vector<std::string> out;
+		const auto               it = sets_.find(a_set);
+		auto*                    dh = RE::TESDataHandler::GetSingleton();
+		if (it == sets_.end() || it->second.kind != SetKind::Esl || !dh) {
+			return out;
 		}
-		{
-			std::scoped_lock lk(mutex_);
-			if (!PluginActive(a_p.set)) {
-				return nullptr;
+		for (auto& name : { PluginFileOf(a_set), LegacyPluginOf(a_set) }) {
+			if (dh->LookupLoadedLightModByName(name)) {
+				out.push_back(name);
 			}
 		}
-		auto* dh = RE::TESDataHandler::GetSingleton();
-		auto* ref = dh ? dh->LookupForm<RE::TESObjectREFR>(a_p.eslID, a_p.set + ".esl") : nullptr;
-		// The plugin loaded this session may be older than the set (added after it was written).
-		if (!ref || ref->IsDeleted() || !ref->GetBaseObject() || ref->GetBaseObject()->GetFormID() != a_p.baseID) {
-			return nullptr;
+		return out;
+	}
+
+	std::vector<RE::TESObjectREFR*> PlacementStore::PluginRefs(const Placement& a_p) const
+	{
+		std::vector<RE::TESObjectREFR*> out;
+		if (a_p.eslID == 0 || a_p.set.empty()) {
+			return out;
 		}
-		return ref;
+		std::vector<std::string> plugins;
+		{
+			std::scoped_lock lk(mutex_);
+			plugins = ActivePlugins(a_p.set);
+		}
+		for (const auto& name : plugins) {
+			auto* ref = RE::TESDataHandler::GetSingleton()->LookupForm<RE::TESObjectREFR>(a_p.eslID, name);
+			// The plugin loaded this session may be older than the set (added after it was written).
+			if (ref && !ref->IsDeleted() && ref->GetBaseObject() && ref->GetBaseObject()->GetFormID() == a_p.baseID) {
+				out.push_back(ref);
+			}
+		}
+		return out;
 	}
 
 	RE::FormID PlacementStore::Spawn(const Placement& a_p, RE::TESObjectCELL* a_cell)
@@ -164,8 +174,16 @@ namespace Krypton::Building
 		if (a_p.baseID == 0) {
 			return;
 		}
-		// Objects of an active ESL come from the plugin: drop a copy Krypton created before.
-		if (auto* ref = PluginRef(a_p); ref) {
+		// Objects of an active plugin come from it: drop a copy Krypton created before.
+		if (const auto refs = PluginRefs(a_p); !refs.empty()) {
+			auto* ref = refs.front();
+			for (std::size_t i = 1; i < refs.size(); ++i) {
+				if (!refs[i]->IsDisabled()) {
+					logger::warn("[Placements] {} '{}' is in {} and in {}: {:08X} from the old .esl is hidden.", a_p.id, a_p.label,
+						PluginFileOf(a_p.set), LegacyPluginOf(a_p.set), refs[i]->GetFormID());
+					refs[i]->Disable();
+				}
+			}
 			RE::FormID old = 0;
 			{
 				std::scoped_lock lk(mutex_);
@@ -279,7 +297,7 @@ namespace Krypton::Building
 			ref->Disable();
 			ref->SetDelete(true);
 		} else if (a_pluginToo && FindByRef(a_refID) == std::nullopt) {
-			ref->Disable();  // a reference of one of our ESLs: only hidden, the plugin still has it
+			ref->Disable();  // a reference of one of our plugins: only hidden, the plugin still has it
 		}
 	}
 

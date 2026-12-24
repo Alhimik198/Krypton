@@ -244,7 +244,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	});
 
 	SKSE::Init(a_skse, { .log = false });  // Krypton.log is opened above by InitializeLog()
-	Krypton::Building::ApplyPendingPlugins();  // ESLs rewritten while the game had them loaded
+	Krypton::Building::ApplyPendingPlugins();  // plugins rewritten while the game had them loaded
 	SKSE::AllocTrampoline(256);  // ProcessInputQueue + Renderer::End call hooks
 	// Overlay hook now (not at kDataLoaded): hooks on the same call chain run in reverse install
 	// order, so installing before other plugins makes Krypton draw above their HUDs.

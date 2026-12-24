@@ -4,8 +4,8 @@
 #include "Utils/FormUtils.h"
 #include "World/WorldLayers.h"
 
-// The check shown in the save window before writing: what goes where, which cells the ESL copies and
-// who else changes them, objects standing on the navmesh, the ESL size limit and its master plugins.
+// The check shown in the save window before writing: what goes where, which cells the plugin copies and
+// who else changes them, objects standing on the navmesh, its size limit and its master plugins.
 
 namespace Krypton::Building
 {
@@ -14,11 +14,6 @@ namespace Krypton::Building
 		constexpr float         kCellSize = 4096.0f;
 		constexpr std::uint32_t kEslLast = 0xFFF;
 		constexpr std::size_t   kListMax = 6;
-
-		std::size_t FileCount(const RE::TESForm* a_form)
-		{
-			return a_form && a_form->sourceFiles.array ? a_form->sourceFiles.array->size() : 0;
-		}
 
 		RE::TESObjectCELL* CellOf(const Placement& a_p)
 		{
@@ -69,7 +64,7 @@ namespace Krypton::Building
 				kind = it->second.kind;
 				nextID = it->second.nextID;
 				oldEdits = it->second.edits;
-				pluginLoaded = kind == SetKind::Esl && PluginActive(it->first);
+				pluginLoaded = std::ranges::contains(ActivePlugins(it->first), PluginFileOf(it->first));
 			}
 			for (const auto& p : items_) {
 				if (p.set.empty() || !sets_.contains(p.set)) {
@@ -81,7 +76,7 @@ namespace Krypton::Building
 			}
 		}
 		const bool esl = kind == SetKind::Esl;
-		add(L::Info, UI::TrF("{} new object(s) go to {}.{}; the file will hold {}.", fresh.size(), a_req.name, esl ? "esl" : "json", target.size()));
+		add(L::Info, UI::TrF("{} new object(s) go to {}.{}; the file will hold {}.", fresh.size(), a_req.name, esl ? "esp" : "json", target.size()));
 
 		// Objects on the navmesh (only those near enough to be checked).
 		std::size_t onNav = 0;
@@ -106,7 +101,7 @@ namespace Krypton::Building
 			needIDs += p.eslID == 0 ? 1 : 0;
 		}
 		if (nextID + needIDs > kEslLast + 1) {
-			add(L::Bad, UI::TrF("Too many objects: an ESL holds at most 2048 and this one would need {}.", nextID - 0x800 + needIDs));
+			add(L::Bad, UI::TrF("Too many objects: a light plugin holds at most 2048 and this one would need {}.", nextID - 0x800 + needIDs));
 		}
 
 		// Changes of existing objects.
@@ -118,6 +113,7 @@ namespace Krypton::Building
 				add(L::Warn, UI::TrF("{} changed object(s) will be left out: their cell is not loaded and they were never saved before.", skipped));
 			}
 		}
+		WorldEdits::AvoidOwnSource(edits, a_req.name);
 		if (!edits.empty()) {
 			std::size_t moved = 0, hidden = 0, byMods = 0;
 			std::string modList;
@@ -132,14 +128,14 @@ namespace Krypton::Building
 			}
 			add(L::Info, UI::TrF("Changes of existing objects: {} moved, {} turned off (initially disabled).", moved, hidden));
 			if (byMods > 0) {
-				add(L::Warn, UI::TrF("{} of them are already changed by other mods; the ESL builds on those versions, so keep it after them in the "
+				add(L::Warn, UI::TrF("{} of them are already changed by other mods; the plugin builds on those versions, so keep it after them in the "
 				                     "load order: {}", byMods, modList));
 			}
 		} else if (a_req.worldEdits) {
 			add(L::Info, UI::TrN("No changes of existing objects to write."));
 		}
 
-		// Cells the ESL copies, and the other plugins that change them.
+		// Cells the plugin copies, and the other plugins that change them.
 		std::map<RE::FormID, RE::TESObjectCELL*> cells;
 		for (const auto& p : target) {
 			if (auto* c = CellOf(p); c) {
@@ -155,18 +151,20 @@ namespace Krypton::Building
 		std::size_t           shared = 0;
 		std::string           sharedList;
 		for (const auto& [id, cell] : cells) {
-			if (auto* f = cell->GetFile(-1); f) {
-				masters.insert(std::string{ f->GetFilename() });
+			const auto from = FormKeys::Sources(cell, a_req.name);
+			if (from.empty()) {
+				continue;
 			}
-			if (FileCount(cell) > 1) {
+			masters.insert(from.front());
+			if (from.size() > 1) {
 				if (++shared <= kListMax) {
-					sharedList += std::format("{}{} ({})", sharedList.empty() ? "" : ", ", CellLabel(cell), FormKeys::Winner(cell));
+					sharedList += std::format("{}{} ({})", sharedList.empty() ? "" : ", ", CellLabel(cell), from.front());
 				}
 			}
 		}
-		add(L::Info, UI::TrF("{} cell(s) are copied into the ESL from the plugins that win them now.", cells.size()));
+		add(L::Info, UI::TrF("{} cell(s) are copied into the plugin from the plugins that win them now.", cells.size()));
 		if (shared > 0) {
-			add(L::Warn, UI::TrF("{} of these cells are changed by more than one plugin. The ESL keeps the current winner's version (lighting, water, "
+			add(L::Warn, UI::TrF("{} of these cells are changed by more than one plugin. The new plugin keeps the current winner's version (lighting, water, "
 			                     "name); after changing the load order, save again: {}{}",
 				shared, sharedList, shared > kListMax ? ", ..." : ""));
 		}
@@ -187,8 +185,11 @@ namespace Krypton::Building
 		add(L::Info, UI::TrF("Master plugins it will need ({}): {}", masters.size(), mlist));
 		if (pluginLoaded) {
 			add(L::Warn, UI::TrN("The game has this plugin loaded: the new version is put in place at the next game start."));
-		} else if (auto* dh = RE::TESDataHandler::GetSingleton(); !a_req.isNew && dh && dh->LookupModByName(a_req.name + ".esl")) {
-			add(L::Warn, UI::TrF("{} is disabled in your mod manager: enable it to have the game load these objects.", a_req.name + ".esl"));
+		}
+		if (!a_req.isNew) {
+			for (auto& text : PluginWarnings(a_req.name, { masters.begin(), masters.end() })) {
+				add(L::Warn, std::move(text));
+			}
 		}
 		return out;
 	}

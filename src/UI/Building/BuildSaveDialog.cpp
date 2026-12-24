@@ -6,7 +6,7 @@
 #include "UI/Widgets.h"
 
 // Saving the build edits: the "unsaved edits" line of the Build section and the window that picks
-// where they go (a new or an existing file, JSON or ESL).
+// where they go (a new or an existing file, JSON or a light plugin).
 
 namespace Krypton::UI::BuildSave
 {
@@ -60,7 +60,7 @@ namespace Krypton::UI::BuildSave
 			});
 		}
 
-		const char* KindLabel(B::SetKind a_kind) { return a_kind == B::SetKind::Esl ? "ESL" : "JSON"; }
+		const char* KindLabel(B::SetKind a_kind) { return a_kind == B::SetKind::Esl ? "ESP" : "JSON"; }
 
 		void Open()
 		{
@@ -86,7 +86,7 @@ namespace Krypton::UI::BuildSave
 				auto err = B::PlacementStore::GetSingleton()->Save(req);
 				std::scoped_lock lk(g_resultLock);
 				g_result = std::move(err);
-				g_resultTarget = req.kind == B::SetKind::Esl ? req.name + ".esl" : req.name + ".json";
+				g_resultTarget = req.kind == B::SetKind::Esl ? B::PluginFileOf(req.name) : req.name + ".json";
 			});
 		}
 
@@ -133,11 +133,11 @@ namespace Krypton::UI::BuildSave
 			ImGui::TextColored(Theme::kMuted, "%s", Tr("All build edits are saved."));
 			if (const auto we = B::WorldEdits::Count(); we.Total() > 0) {
 				ImGui::SameLine();
-				if (ImGui::SmallButton(Tr("Save changes of existing objects to an ESL...##bsWE"))) {
+				if (ImGui::SmallButton(Tr("Save changes of existing objects to a plugin...##bsWE"))) {
 					Open();
 					S().esl = true;
 				}
-				Widgets::Tooltip(TrF("{} moved and {} deleted objects from plugins (Position tab, Delete object) can go into an ESL as overrides.",
+				Widgets::Tooltip(TrF("{} moved and {} deleted objects from plugins (Position tab, Delete object) can go into a plugin as overrides.",
 					we.moved, we.hidden).c_str());
 			}
 			return;
@@ -147,7 +147,7 @@ namespace Krypton::UI::BuildSave
 		if (Widgets::PrimaryButton(Tr("Save...##bsave"))) {
 			Open();
 		}
-		Widgets::Tooltip(Tr("Write the edits made since the last save to a JSON file or an ESL plugin."));
+		Widgets::Tooltip(Tr("Write the edits made since the last save to a JSON file or a plugin."));
 		ImGui::SameLine();
 		if (Widgets::DangerButton(Tr("Revert##bsave"))) {
 			Widgets::Confirm(Tr("Revert build edits"),
@@ -205,19 +205,20 @@ namespace Krypton::UI::BuildSave
 				s.esl = false;
 			}
 			ImGui::SameLine();
-			if (ImGui::RadioButton("ESL##bsK", s.esl)) {
+			if (ImGui::RadioButton("ESP##bsK", s.esl)) {
 				s.esl = true;
 			}
 			req = { s.name, s.esl ? B::SetKind::Esl : B::SetKind::Json, true };
 			ImGui::PushTextWrapPos(0.0f);
 			ImGui::TextColored(Theme::kMuted, "%s",
-				s.esl ? TrF("Data\\{}.esl: a light plugin with the objects. Enable it in your mod manager; until then Krypton places them itself.", s.name).c_str() :
+				s.esl ? TrF("Data\\{}.esp: a light plugin (no plugin slot) with the objects. Enable it in your mod manager and put it at the end of the load order; until then "
+				             "Krypton places them itself.", s.name).c_str() :
 				        TrF("Data\\SKSE\\Plugins\\Krypton\\Placements\\{}.json: Krypton places the objects when their cell loads. No plugin slot is used.", s.name).c_str());
 			ImGui::PopTextWrapPos();
 		} else {
 			s.pick = std::clamp(s.pick, 0, static_cast<int>(sets.size()) - 1);
 			const auto label = [](const B::SetInfo& a_s) {
-				return std::format("{}.{}  ({})", a_s.name, a_s.kind == B::SetKind::Esl ? "esl" : "json", a_s.count);
+				return std::format("{}.{}  ({})", a_s.name, a_s.kind == B::SetKind::Esl ? "esp" : "json", a_s.count);
 			};
 			ImGui::SetNextItemWidth(-1.0f);
 			if (ImGui::BeginCombo("##bsPick", label(sets[s.pick]).c_str())) {
@@ -237,6 +238,9 @@ namespace Krypton::UI::BuildSave
 					Tr("The game has this plugin loaded: the new version is put in place at the next game start. Until then Krypton places the "
 					   "new objects itself."));
 			}
+			if (set.legacyActive) {
+				ImGui::TextColored(Theme::kWarn, "%s", B::LegacyNote(set.name, set.pluginActive).c_str());
+			}
 			ImGui::PopTextWrapPos();
 		}
 		if (!pending.touchedSets.empty()) {
@@ -254,8 +258,8 @@ namespace Krypton::UI::BuildSave
 		if (eslTarget) {
 			ImGui::Checkbox(TrF("Also write changes of existing objects ({} moved, {} deleted)##bsWE", we.moved, we.hidden).c_str(), &s.worldEdits);
 			Widgets::Tooltip(Tr("Objects from plugins moved with the Position tab or deleted with Delete object become overrides of their references "
-			                    "in this ESL (deleted ones are turned off, not removed). Krypton keeps applying its own rules too, so the game looks "
-			                    "the same with or without the ESL."));
+			                    "in this plugin (deleted ones are turned off, not removed). Krypton keeps applying its own rules too, so the game looks "
+			                    "the same with or without the plugin."));
 			req.worldEdits = s.worldEdits;
 		}
 		const bool hasWork = pending.Any() || (eslTarget && req.worldEdits && (we.Total() > 0 || !req.isNew));

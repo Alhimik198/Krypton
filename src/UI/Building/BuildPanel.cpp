@@ -840,12 +840,17 @@ namespace Krypton::UI
 			auto  p = bm->GetParams();
 			ImGui::PushTextWrapPos(0.0f);
 			ImGui::TextColored(Theme::kMuted, "%s",
-				Tr("Objects saved to JSON are created by Krypton when their cell loads. Objects saved to an ESL come from the plugin once it is "
+				Tr("Objects saved to JSON are created by Krypton when their cell loads. Objects saved to a plugin come from it once it is "
 				   "enabled in your mod manager."));
 			ImGui::PopTextWrapPos();
 			for (const auto& set : B::PlacementStore::GetSingleton()->Sets()) {
 				if (set.kind == B::SetKind::Esl) {
-					ImGui::BulletText("%s", TrF("{}.esl: {} objects, {}", set.name, set.count, set.pluginActive ? Tr("active") : Tr("not active yet")).c_str());
+					ImGui::BulletText("%s", TrF("{}: {} objects, {}", B::PluginFileOf(set.name), set.count, set.pluginActive ? Tr("active") : Tr("not active yet")).c_str());
+					if (set.legacyActive) {
+						ImGui::PushTextWrapPos(0.0f);
+						ImGui::TextColored(Theme::kWarn, "%s", B::LegacyNote(set.name, set.pluginActive).c_str());
+						ImGui::PopTextWrapPos();
+					}
 				}
 			}
 			auto* store = B::PlacementStore::GetSingleton();
@@ -859,7 +864,7 @@ namespace Krypton::UI
 			// Where new files go.
 			namespace O = B::Output;
 			ImGui::Separator();
-			ImGui::TextUnformatted(Tr("New build files (sets, ESL plugins, favorites) are written to:"));
+			ImGui::TextUnformatted(Tr("New build files (sets, plugins, favorites) are written to:"));
 			if (O::HasMO2()) {
 				const auto place = O::GetPlace();
 				const auto modDir = O::KryptonModDir();

@@ -1,4 +1,5 @@
 #include "Building/WorldEdits.h"
+#include "Building/PlacementStore.h"
 #include "Override/OverrideGenerator.h"
 #include "Runtime/TransformOverrideEngine.h"
 #include "Utils/FormUtils.h"
@@ -58,6 +59,16 @@ namespace Krypton::Building
 			if (const auto key = KeyOf(a_form); key) {
 				add(key->file);
 			}
+			return out;
+		}
+
+		std::vector<std::string> Sources(const RE::TESForm* a_form, const std::string& a_set)
+		{
+			auto out = Others(a_form);
+			if (auto winner = Winner(a_form); !winner.empty()) {
+				out.insert(out.begin(), std::move(winner));
+			}
+			std::erase_if(out, [&](const std::string& n) { return IsSetPlugin(n, a_set); });
 			return out;
 		}
 
@@ -198,6 +209,23 @@ namespace Krypton::Building
 			}
 			logger::info("[ESL] Changes of existing objects: {} to write, {} left out.", out.size(), a_skipped);
 			return out;
+		}
+
+		void AvoidOwnSource(std::vector<WorldEdit>& a_edits, const std::string& a_set)
+		{
+			for (auto& e : a_edits) {
+				if (!IsSetPlugin(e.source, a_set)) {
+					continue;
+				}
+				const auto own = e.source;
+				const auto* ref = RE::TESForm::LookupByID(FormUtils::ResolveFormSpec(e.refSpec));
+				if (const auto from = FormKeys::Sources(ref, a_set); !from.empty()) {
+					e.source = from.front();
+				} else if (const auto key = FormKeys::FromSpec(e.refSpec); key) {
+					e.source = key->file;  // not loaded: the plugin that defines it
+				}
+				logger::info("[ESL] Edit {}: record taken from {}, not from the set's own {}.", e.refSpec, e.source, own);
+			}
 		}
 
 		nlohmann::json ToJson(const WorldEdit& a_e)

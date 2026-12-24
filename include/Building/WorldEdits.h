@@ -37,6 +37,11 @@ namespace Krypton::Building
 		std::string                 Winner(const RE::TESForm* a_form);  // plugin whose version wins
 		std::vector<std::string>    Others(const RE::TESForm* a_form);  // the other plugins holding it, last loaded first
 		std::string                 NameOf(const RE::TESForm* a_form);
+
+		// The plugins to copy a form from for the set a_set, best first: the winner, then the others.
+		// Without the set's own plugin: it loads last and wins what it carries, and copying from itself
+		// would keep old versions of the other mods' records for ever.
+		std::vector<std::string> Sources(const RE::TESForm* a_form, const std::string& a_set);
 	}
 
 	namespace WorldEdits
@@ -51,6 +56,9 @@ namespace Krypton::Building
 
 		// Main thread. a_previous: what a set already holds (used for references not loaded now).
 		std::vector<WorldEdit> Collect(const std::vector<WorldEdit>& a_previous, std::size_t& a_skipped);
+
+		// Main thread. Edits whose source is the set's own plugin get the next one that holds the object.
+		void AvoidOwnSource(std::vector<WorldEdit>& a_edits, const std::string& a_set);
 
 		nlohmann::json           ToJson(const WorldEdit& a_e);
 		std::optional<WorldEdit> FromJson(const nlohmann::json& a_j);

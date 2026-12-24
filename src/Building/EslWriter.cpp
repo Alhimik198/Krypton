@@ -17,8 +17,9 @@ namespace Krypton::Building::Esl
 		using Bytes = std::vector<std::uint8_t>;
 
 		constexpr std::uint32_t kCompressed = 0x00040000;
-		constexpr std::uint32_t kPersistent = 0x400;
 		constexpr std::uint32_t kLocalized = 0x00000080;
+		constexpr std::uint32_t kLight = 0x00000200;
+		constexpr std::string_view kAuthor = "Krypton";
 		constexpr std::uint16_t kFormVersion = 44;
 
 		constexpr std::uint32_t Tag(const char (&a_s)[5])
@@ -109,6 +110,8 @@ namespace Krypton::Building::Esl
 				ForEachField(data, [&](std::uint32_t a_type, const std::uint8_t* a_p, std::size_t a_n) {
 					if (a_type == Tag("MAST") && a_n > 0) {
 						masters_.emplace_back(reinterpret_cast<const char*>(a_p), strnlen(reinterpret_cast<const char*>(a_p), a_n));
+					} else if (a_type == Tag("CNAM")) {
+						author_.assign(reinterpret_cast<const char*>(a_p), strnlen(reinterpret_cast<const char*>(a_p), a_n));
 					}
 				});
 				firstGroup_ = 24ull + h.size;
@@ -117,6 +120,7 @@ namespace Krypton::Building::Esl
 
 			const std::string&              Name() const { return name_; }
 			const std::vector<std::string>& Masters() const { return masters_; }
+			const std::string&              Author() const { return author_; }
 			bool                            Localized() const { return localized_; }
 
 			// The plugin a form id of this file points to.
@@ -302,6 +306,7 @@ namespace Krypton::Building::Esl
 			std::uint64_t            size_{ 0 };
 			std::uint64_t            firstGroup_{ 0 };
 			std::string              name_;
+			std::string              author_;
 			std::vector<std::string> masters_;
 			bool                     localized_{ false };
 			std::uint32_t            foundCell_{ 0 };  // its label: the cell's id for a reference
@@ -678,7 +683,35 @@ namespace Krypton::Building::Esl
 		}
 	}
 
-	std::string Write(const Job& a_input, bool* a_deferred)
+	bool WrittenByKrypton(const std::filesystem::path& a_path)
+	{
+		PluginFile  file;
+		std::string ignored;
+		return file.Open(a_path, a_path.filename().string(), ignored) && file.Author() == kAuthor;
+	}
+
+	std::vector<std::string> LoadedAfter(const std::vector<std::string>& a_loadOrder, const std::string& a_plugin,
+		const std::vector<std::string>& a_needed)
+	{
+		std::set<std::string> needed;
+		for (const auto& n : a_needed) {
+			needed.insert(Lower(n));
+		}
+		std::vector<std::string> out;
+		const auto               self = Lower(a_plugin);
+		bool                     passed = false;
+		for (const auto& n : a_loadOrder) {
+			const auto l = Lower(n);
+			if (l == self) {
+				passed = true;
+			} else if (passed && needed.contains(l)) {
+				out.push_back(n);
+			}
+		}
+		return out;
+	}
+
+	std::string Write(const Job& a_input, Report* a_report)
 	{
 		Job         a_job = a_input;  // references may change cells below
 		std::string err;
@@ -904,7 +937,6 @@ namespace Krypton::Building::Esl
 		Bytes       body;
 		std::size_t records = 0;
 		std::size_t groups = 0;
-		std::set<std::uint32_t> overridden;  // changed temporary objects, for the header
 		const auto  writeCell = [&](std::size_t a_i) -> bool {
             const auto& c = a_job.cells[a_i];
             auto        rec = CopyRecord(cellRecs[a_i].rec, *cellRecs[a_i].src, map, c.name, err);
@@ -923,9 +955,6 @@ namespace Krypton::Building::Esl
                         return false;
                     }
                     const auto out = PatchRef(*copy, r);
-                    if (!(Get<std::uint32_t>(out.data() + 8) & kPersistent)) {
-                        overridden.insert(Get<std::uint32_t>(out.data() + 12));
-                    }
                     body.insert(body.end(), out.begin(), out.end());
                     ++records;
                     return true;
@@ -1045,25 +1074,17 @@ namespace Krypton::Building::Esl
 			Put(hedr, static_cast<std::uint32_t>(records + groups));
 			Put(hedr, a_job.nextID);
 			PutField(hdr, Tag("HEDR"), hedr.data(), hedr.size());
-			PutString(hdr, Tag("CNAM"), "Krypton");
+			PutString(hdr, Tag("CNAM"), kAuthor);
 			PutString(hdr, Tag("SNAM"), "Objects placed and changed in the game with Krypton.");
 			for (const auto& m : masters) {
 				PutString(hdr, Tag("MAST"), m);
 				const std::uint64_t zero = 0;
 				PutField(hdr, Tag("DATA"), reinterpret_cast<const std::uint8_t*>(&zero), 8);
 			}
-			// A master-flagged plugin lists the temporary objects of its masters that it changes.
-			if (!overridden.empty()) {
-				Bytes onam;
-				for (const auto id : overridden) {
-					Put(onam, id);
-				}
-				PutField(hdr, Tag("ONAM"), onam.data(), onam.size());
-				logger::info("[ESL] {} changed temporary object(s) listed in the header.", overridden.size());
-			}
+			// No ONAM (list of changed temporary objects): only master-flagged plugins carry it.
 		}
 		Bytes file;
-		PutRecord(file, Tag("TES4"), 0x1 | 0x200, 0, hdr);  // master + light
+		PutRecord(file, Tag("TES4"), kLight, 0, hdr);  // not 0x1 (master): see EslWriter.h
 		file.insert(file.end(), body.begin(), body.end());
 
 		try {
@@ -1094,8 +1115,8 @@ namespace Krypton::Building::Esl
 				}
 				logger::info("[ESL] {} is in use (error {}): the new version waits next to it until the next game start.",
 					FormUtils::PathToUtf8(a_job.outPath), code);
-				if (a_deferred) {
-					*a_deferred = true;
+				if (a_report) {
+					a_report->deferred = true;
 				}
 			}
 		} catch (const std::exception& e) {
@@ -1111,6 +1132,26 @@ namespace Krypton::Building::Esl
 				return n;
 			}(),
 			a_job.cells.size(), masters.size(), file.size());
+		if (a_report) {
+			a_report->masters = masters;
+			std::set<std::string> seen;
+			const auto            note = [&](const PluginFile* a_src) {
+                if (a_src && seen.insert(Lower(a_src->Name())).second) {
+                    a_report->sources.push_back(a_src->Name());
+                }
+			};
+			for (const auto& w : worldRecs) {
+				note(w.src);
+			}
+			for (const auto& c : cellRecs) {
+				note(c.src);
+			}
+			for (const auto& list : refRecs) {
+				for (const auto& r : list) {
+					note(r.src);
+				}
+			}
+		}
 		return {};
 	}
 }

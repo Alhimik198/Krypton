@@ -22,7 +22,7 @@ namespace Krypton::Building::Output
 	std::filesystem::path KryptonModDir();  // real folder standing for Data in Krypton's mod; empty if unknown
 	std::filesystem::path RootFor(Place a_place);  // real folder new files go to
 
-	// Real path to write a_dataRel ("SKSE\\Plugins\\Krypton\\x.json", "MyHouse.esl") to.
+	// Real path to write a_dataRel ("SKSE\\Plugins\\Krypton\\x.json", "MyHouse.esp") to.
 	std::filesystem::path PathFor(const std::filesystem::path& a_dataRel);
 
 	// Real location of a file seen through the game's Data folder; empty if it does not exist.

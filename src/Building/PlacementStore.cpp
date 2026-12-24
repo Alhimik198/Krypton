@@ -185,7 +185,9 @@ namespace Krypton::Building
 		std::scoped_lock     lk(mutex_);
 		std::vector<SetInfo> out;
 		for (const auto& [name, set] : sets_) {
-			out.push_back({ name, set.kind, set.items.size(), set.kind == SetKind::Esl && PluginActive(name), set.nextID, set.edits.size() });
+			const auto active = ActivePlugins(name);
+			out.push_back({ name, set.kind, set.items.size(), std::ranges::contains(active, PluginFileOf(name)),
+				std::ranges::contains(active, LegacyPluginOf(name)), set.nextID, set.edits.size() });
 		}
 		return out;
 	}
@@ -271,7 +273,7 @@ namespace Krypton::Building
 		AfterEdit();
 		if (auto* cell = FindLoadedCell(a_p); cell) {
 			SyncOne(a_p, cell);
-			if (!suspended_.load() && !LiveRef(a_p.id, a_p.baseID) && !PluginRef(a_p)) {
+			if (!suspended_.load() && !LiveRef(a_p.id, a_p.baseID) && PluginRefs(a_p).empty()) {
 				logger::error("[Placements] The game did not create a reference for {} '{}'.", a_p.id, a_p.label);
 			}
 		} else {
@@ -438,7 +440,7 @@ namespace Krypton::Building
 			items = items_;
 		}
 		if (a_req.isNew) {
-			sets[target] = SetData{ a_req.kind, 0x800, {}, {} };
+			sets[target] = SetData{ .kind = a_req.kind };
 		} else {
 			// The existing name with its stored case.
 			for (const auto& [name, set] : sets) {
@@ -458,7 +460,7 @@ namespace Krypton::Building
 			auto& set = sets[p.set];
 			if (set.kind == SetKind::Esl && p.eslID == 0) {
 				if (set.nextID > kEslLastID) {
-					return UI::TrN("The plugin is full: an ESL holds at most 2048 objects. Save the rest to another file.");
+					return UI::TrN("The plugin is full: a light plugin holds at most 2048 objects. Save the rest to another file.");
 				}
 				p.eslID = set.nextID++;
 			}
@@ -491,10 +493,12 @@ namespace Krypton::Building
 
 		// Plugins first: if one cannot be written nothing is saved.
 		for (const auto& name : changed) {
-			if (const auto& set = sets[name]; set.kind == SetKind::Esl) {
+			if (auto& set = sets[name]; set.kind == SetKind::Esl) {
+				WorldEdits::AvoidOwnSource(set.edits, name);
 				if (auto err = WriteEsl(name, set, note); !err.empty()) {
 					return err;
 				}
+				set.plugin = PluginFileOf(name);
 			}
 		}
 		for (const auto& name : changed) {
