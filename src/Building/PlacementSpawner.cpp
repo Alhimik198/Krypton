@@ -121,7 +121,7 @@ namespace Krypton::Building
 			return out;
 		}
 		for (auto& name : { PluginFileOf(a_set), LegacyPluginOf(a_set) }) {
-			if (dh->LookupLoadedLightModByName(name)) {
+			if (IsPluginLoaded(name)) {
 				out.push_back(name);
 			}
 		}

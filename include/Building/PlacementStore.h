@@ -104,6 +104,8 @@ namespace Krypton::Building
 	std::string PluginFileOf(const std::string& a_set);                      // "<name>.esp"
 	std::string LegacyPluginOf(const std::string& a_set);                    // "<name>.esl", written by earlier versions
 	bool        IsSetPlugin(std::string_view a_file, const std::string& a_set);  // either of the two
+	// Loaded by the game this session, as a light plugin or (its light flag removed by another program) a full one.
+	bool        IsPluginLoaded(std::string_view a_file);
 	// What to do about an old .esl that is still enabled (translated); a_both: the .esp is enabled as well.
 	std::string LegacyNote(const std::string& a_set, bool a_both);
 

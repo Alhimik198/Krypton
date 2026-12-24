@@ -883,6 +883,7 @@
   "A file with this name already exists. Pick it under Existing file.": "Файл с таким именем уже есть. Выберите его в «Существующий файл».",
   "A plugin with this name is already in Data.": "Плагин с таким именем уже есть в Data.",
   "The plugin is full: a light plugin holds at most 2048 objects. Save the rest to another file.": "Плагин заполнен: в лёгкий плагин помещается не больше 2048 объектов. Сохраните остальные в другой файл.",
+  "{} Not written: {}. Already written: {}. The edits are still unsaved: save again to finish.": "{} Не записано: {}. Уже записано: {}. Правки пока не сохранены: сохраните ещё раз, чтобы закончить.",
   "Could not write the file. See Krypton.log.": "Не удалось записать файл. Подробности в Krypton.log.",
   "The game data is not ready.": "Данные игры ещё не загружены.",
   "Size: {:.0f} x {:.0f} x {:.0f}": "Размер: {:.0f} x {:.0f} x {:.0f}",

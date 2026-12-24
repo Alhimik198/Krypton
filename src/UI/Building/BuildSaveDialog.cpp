@@ -172,13 +172,20 @@ namespace Krypton::UI::BuildSave
 		const ImGuiViewport* vp = ImGui::GetMainViewport();
 		ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.4f), ImGuiCond_Appearing,
 			ImVec2(0.5f, 0.5f));
-		ImGui::SetNextWindowSize(ImVec2(520.0f, 0.0f), ImGuiCond_Appearing);
+		// The height follows the contents every frame (the check arrives later and changes its length); on
+		// a small screen it stops at the screen's height and the window scrolls. The width follows the font.
+		const float maxH = vp->WorkSize.y * 0.94f;
+		ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, maxH));
+		ImGui::SetNextWindowSize(ImVec2(std::min(ImGui::GetFontSize() * 40.0f, vp->WorkSize.x * 0.95f), 0.0f), ImGuiCond_Always);
 		bool keep = true;
 		if (!ImGui::Begin(std::format("{}###KryptonBuildSave", Tr("Save build edits")).c_str(), &keep,
 				ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
 			ImGui::End();
 			s.open = keep;
 			return;
+		}
+		if (const auto at = ImGui::GetWindowPos(); at.y + ImGui::GetWindowSize().y > vp->WorkPos.y + vp->WorkSize.y) {
+			ImGui::SetWindowPos(ImVec2(at.x, std::max(vp->WorkPos.y, vp->WorkPos.y + vp->WorkSize.y - ImGui::GetWindowSize().y)));  // grew past the bottom
 		}
 		ImGui::TextUnformatted(TrF("{} new, {} moved, {} removed", pending.added, pending.moved, pending.removed).c_str());
 		ImGui::Separator();
@@ -196,11 +203,11 @@ namespace Krypton::UI::BuildSave
 		B::SaveRequest req;
 		if (!s.existing || sets.empty()) {
 			ImGui::TextUnformatted(Tr("Name"));
-			ImGui::SameLine(90.0f);
+			ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
 			ImGui::SetNextItemWidth(-1.0f);
 			ImGui::InputText("##bsName", s.name, sizeof(s.name));
 			ImGui::TextUnformatted(Tr("Format"));
-			ImGui::SameLine(90.0f);
+			ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
 			if (ImGui::RadioButton("JSON##bsK", !s.esl)) {
 				s.esl = false;
 			}
@@ -276,7 +283,10 @@ namespace Krypton::UI::BuildSave
 			ImGui::SameLine();
 			ImGui::TextColored(Theme::kMuted, "%s", Tr("Checking..."));
 		}
-		if (!s.check.empty() && ImGui::BeginChild("##bsCheck", ImVec2(0.0f, std::min(220.0f, 22.0f * s.check.size() + 30.0f)), ImGuiChildFlags_Borders)) {
+		if (!s.check.empty()) {
+			ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, vp->WorkSize.y * 0.4f));
+		}
+		if (!s.check.empty() && ImGui::BeginChild("##bsCheck", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY)) {
 			ImGui::PushTextWrapPos(0.0f);
 			for (const auto& line : s.check) {
 				const ImVec4 col = line.level == B::CheckLine::Level::Bad ? Theme::kBad : line.level == B::CheckLine::Level::Warn ? Theme::kWarn : Theme::kMuted;

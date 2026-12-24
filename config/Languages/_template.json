@@ -145,6 +145,7 @@
   "A plugin with this name is already in Data.": "",
   "The plugin is full: a light plugin holds at most 2048 objects. Save the rest to another file.": "",
   "{} changed object(s) were left out: their cell is not loaded and they were never saved before. Visit them and save again.": "",
+  "{} Not written: {}. Already written: {}. The edits are still unsaved: save again to finish.": "",
   "Could not write the file. See Krypton.log.": "",
   "Critical": "",
   "Warning": "",

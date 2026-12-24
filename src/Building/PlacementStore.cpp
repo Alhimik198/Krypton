@@ -421,7 +421,7 @@ namespace Krypton::Building
 		if (err.empty()) {
 			logger::info("[Placements] Save finished in {} ms.{}", ms, LastSaveNote().empty() ? std::string{} : " Note: " + LastSaveNote());
 		} else {
-			logger::error("[Placements] Save FAILED after {} ms, nothing was written: {}", ms, err);
+			logger::error("[Placements] Save FAILED after {} ms: {}", ms, err);
 		}
 		return err;
 	}
@@ -491,20 +491,34 @@ namespace Krypton::Building
 			}
 		}
 
-		// Plugins first: if one cannot be written nothing is saved.
+		// Plugins first. A failure later on names the files already written; the edits stay unsaved and get
+		// the same ids again, so saving once more completes the set.
+		std::vector<std::string> written;
+		const auto failed = [&](const std::string& a_err, const std::string& a_file) {
+			if (written.empty()) {
+				return a_err;
+			}
+			std::string list;
+			for (const auto& w : written) {
+				list += (list.empty() ? "" : ", ") + w;
+			}
+			return UI::TrF("{} Not written: {}. Already written: {}. The edits are still unsaved: save again to finish.", UI::Tr(a_err.c_str()), a_file, list);
+		};
 		for (const auto& name : changed) {
 			if (auto& set = sets[name]; set.kind == SetKind::Esl) {
 				WorldEdits::AvoidOwnSource(set.edits, name);
 				if (auto err = WriteEsl(name, set, note); !err.empty()) {
-					return err;
+					return failed(err, PluginFileOf(name));
 				}
+				written.push_back(PluginFileOf(name));
 				set.plugin = PluginFileOf(name);
 			}
 		}
 		for (const auto& name : changed) {
 			if (!WriteSetFile(name, sets[name])) {
-				return UI::TrN("Could not write the file. See Krypton.log.");
+				return failed(UI::TrN("Could not write the file. See Krypton.log."), name + ".json");
 			}
+			written.push_back(name + ".json");
 		}
 		{
 			std::scoped_lock lk(mutex_);

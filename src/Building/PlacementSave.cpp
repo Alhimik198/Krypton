@@ -32,6 +32,12 @@ namespace Krypton::Building
 		return FormUtils::IEquals(a_file, PluginFileOf(a_set)) || FormUtils::IEquals(a_file, LegacyPluginOf(a_set));
 	}
 
+	bool IsPluginLoaded(std::string_view a_file)
+	{
+		auto* dh = RE::TESDataHandler::GetSingleton();
+		return dh && (dh->LookupLoadedLightModByName(a_file) || dh->LookupLoadedModByName(a_file));
+	}
+
 	std::string LegacyNote(const std::string& a_set, bool a_both)
 	{
 		const auto esp = PluginFileOf(a_set);
@@ -54,7 +60,7 @@ namespace Krypton::Building
 			}
 		}
 		const auto name = PluginFileOf(a_set);
-		const bool active = dh->LookupLoadedLightModByName(name) != nullptr;
+		const bool active = IsPluginLoaded(name);
 		if (!active) {
 			// The needed plugin that loads last: the new one goes after it.
 			std::string last;
@@ -74,7 +80,7 @@ namespace Krypton::Building
 			out.push_back(UI::TrF("{} loads before plugins it depends on or changes: {}. Move it to the end of the load order.", name,
 				late.size() > kMax ? list + ", ..." : list));
 		}
-		if (dh->LookupLoadedLightModByName(LegacyPluginOf(a_set))) {
+		if (IsPluginLoaded(LegacyPluginOf(a_set))) {
 			out.push_back(LegacyNote(a_set, active));
 		}
 		return out;
@@ -127,7 +133,7 @@ namespace Krypton::Building
 								!Esl::WrittenByKrypton(job.dataDir / job.fileName)) {
 			return UI::TrF("Another plugin named {} is already in Data. Rename it, or save to a new file.", job.fileName);
 		}
-		const bool inUse = dh->LookupLoadedLightModByName(job.fileName) != nullptr;
+		const bool inUse = IsPluginLoaded(job.fileName);
 		if (inUse) {
 			job.outPath += kPendingExt;
 		}
