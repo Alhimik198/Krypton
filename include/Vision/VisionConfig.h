@@ -232,6 +232,8 @@ namespace Krypton::Vision
 		bool  navMeshShowPortals{ true };
 		bool  pluginLastChange{ false };  // plugin colors: by the last plugin that changed the object, not the one that added it
 
+		bool operator==(const VisionSettings&) const = default;
+
 		float EffectiveLayerDistance(VisionMode a_mode) const noexcept
 		{
 			const auto& lc = layers[static_cast<std::size_t>(a_mode)];
@@ -284,7 +286,7 @@ namespace Krypton::Vision
 		// Render thread, every frame: writes pending changes once they settle.
 		void MaybeSave();
 
-		std::uint32_t Revision() const noexcept { return revision_.load(std::memory_order_relaxed); }  // grows with every change
+		std::uint32_t Revision() const noexcept { return revision_.load(std::memory_order_relaxed); }  // grows when a change needs a new scan, not for looks alone
 
 		// Lock-free checks for every frame.
 		bool IsVisionOrRadarEnabled() const noexcept { return master_.load(std::memory_order_relaxed) || radar_.load(std::memory_order_relaxed); }

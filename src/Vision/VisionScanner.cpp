@@ -5,6 +5,7 @@
 #include "Vision/VisionConfig.h"
 #include "Vision/RefMetrics.h"
 #include "Utils/FormUtils.h"
+#include "Vision/ViewStats.h"
 #include "Vision/AiLosRaycaster.h"
 #include "Vision/NavMeshCollector.h"
 #include "Vision/VisionEntryBuilder.h"
@@ -24,13 +25,28 @@
 #include <RE/T/TESObjectLIGH.h>
 #include <RE/V/VirtualMachine.h>
 
-// Collects what the active view modes show: runs on the main thread a few times a second, within the
-// modes' distance, and publishes a snapshot for the overlay. Ported from X-Ray.
+// Collects what the active view modes show, on the main thread, within the modes' distance, and publishes a
+// snapshot for the overlay. The work is cut into steps of a couple of milliseconds, one per frame, so a scan
+// never costs a whole frame. Between steps only form IDs are kept, never pointers to objects. After X-Ray.
 
 namespace Krypton::Vision
 {
 	namespace
 	{
+		constexpr std::int64_t kStepBudgetUs = 2'000;       // scan work in one frame
+		constexpr std::int64_t kHeavyStartUs = 500;         // a stage that cannot be cut starts only with the frame's budget nearly whole
+		constexpr std::int64_t kJobTooOldUs = 3'000'000;    // a pause or a loading screen came in between: start over
+		constexpr std::size_t  kMaxRadarObjects = 240;
+		constexpr std::size_t  kMaxShadowLights = 256;
+		constexpr std::size_t  kHavokNewTriangles = 450;    // read from the physics engine in one scan
+		constexpr std::size_t  kHavokShownTriangles = 4000; // drawn every frame
+		constexpr float        kRadarRange = 2600.0f;
+
+		std::int64_t NowUs()
+		{
+			return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+		}
+
 		// Modes gathered here per reference. The others have their own readers.
 		constexpr bool IsEntryMode(VisionMode a_mode)
 		{
@@ -60,19 +76,110 @@ namespace Krypton::Vision
 		}
 	}
 
+	enum class Stage : std::uint8_t
+	{
+		References = 0,
+		RadarObjects,
+		Objects,
+		Sounds,
+		World,
+		NavMesh,
+		Volumes,
+		Done
+	};
+
+	struct VisionScanner::Job
+	{
+		struct Object
+		{
+			RE::FormID    id{ 0 };
+			float         dist{ 0.0f };
+			bool          selected{ false };
+			bool          isActor{ false };
+			std::uint32_t modes{ 0 };
+			BosLiteInfo   bos;
+		};
+
+		struct RadarObject
+		{
+			RE::FormID id{ 0 };
+			float      dist{ 0.0f };
+			bool       selected{ false };
+		};
+
+		VisionSettings cfg;
+		VisionFrameData out;
+		Stage          stage{ Stage::References };
+		std::size_t    next{ 0 };  // where the current stage goes on
+		RE::FormID     selectedID{ 0 };
+		RE::FormID     cellID{ 0 };
+		RE::NiPoint3   playerPos;
+
+		std::vector<Object>            objects;
+		std::vector<RadarObject>       radar;
+		std::unordered_set<RE::FormID> shadowConflicts;
+
+		AiDetectionContext aiCtx{};
+		RE::NiPoint3       playerEyePos;
+		std::size_t        havokNew{ kHavokNewTriangles };
+		std::size_t        havokShown{ kHavokShownTriangles };
+		int                aiDetBudget{ 12 };
+		int                aiLosBudget{ 16 };
+		int                nearbyAiCount{ 0 };
+
+		std::int64_t  startedUs{ 0 };
+		std::uint64_t spentUs{ 0 };
+		std::uint32_t frames{ 0 };
+
+		bool ModeOn(VisionMode a_mode) const { return cfg.masterEnabled && cfg.modes[std::to_underlying(a_mode)]; }
+
+		bool Wants(Stage a_stage) const
+		{
+			switch (a_stage) {
+			case Stage::References:
+				return cfg.showRadar || EntryDistance() > 0.0f;
+			case Stage::RadarObjects:
+				return !radar.empty();
+			case Stage::Objects:
+				return !objects.empty();
+			case Stage::Sounds:
+				return ModeOn(VisionMode::Audio);
+			case Stage::NavMesh:
+				return cfg.showRadar || ModeOn(VisionMode::NavMesh);
+			case Stage::Volumes:
+				return cfg.showRadar || ModeOn(VisionMode::OcclusionRooms) || ModeOn(VisionMode::TriggersZones);
+			default:
+				return true;
+			}
+		}
+
+		float LayerDistance(VisionMode a_mode) const { return std::clamp(cfg.EffectiveLayerDistance(a_mode), 100.0f, 15000.0f); }
+
+		// The farthest any mode that looks at objects reaches; 0 when there is none.
+		float EntryDistance() const
+		{
+			float out = 0.0f;
+			for (std::size_t m = 0; m < cfg.modes.size(); ++m) {
+				const auto mode = static_cast<VisionMode>(m);
+				if (ModeOn(mode) && IsEntryMode(mode)) {
+					out = std::max(out, LayerDistance(mode));
+				}
+			}
+			return out;
+		}
+	};
+
+	VisionScanner::VisionScanner() = default;
+	VisionScanner::~VisionScanner() = default;
+
 	VisionScanner* VisionScanner::GetSingleton()
 	{
 		static VisionScanner instance;
 		return &instance;
 	}
 
-	void VisionScanner::RequestScanIfDue(bool a_panelOpen)
+	bool VisionScanner::IsDue(bool a_panelOpen)
 	{
-		const auto* cfgMgr = VisionConfig::GetSingleton();
-		if (!cfgMgr->NeedsScan() || (!a_panelOpen && !cfgMgr->IsHudOverlayActive())) {
-			return;
-		}
-
 		RE::NiPoint3 curPos{};
 		float        curYaw = 0.0f;
 		bool         moved = true;
@@ -83,45 +190,52 @@ namespace Krypton::Vision
 		}
 
 		const auto now = std::chrono::steady_clock::now();
-		const bool fastAiLos = !a_panelOpen && cfgMgr->IsAiLosRayActive();
-		const int  baseInterval = a_panelOpen ? 500 : (fastAiLos ? (moved ? 220 : 450) : (moved ? 400 : 850));
-		const auto lastUs = lastScanDurationUs_.load(std::memory_order_relaxed);
-		const int  intervalMs = std::clamp(static_cast<int>(lastUs / 40), baseInterval, 2500);
-		if (now - lastScanTime_ < std::chrono::milliseconds(intervalMs)) {
-			return;
+		if (!forced_) {
+			const bool fastAiLos = !a_panelOpen && VisionConfig::GetSingleton()->IsAiLosRayActive();
+			const int  baseInterval = a_panelOpen ? 500 : (fastAiLos ? (moved ? 220 : 450) : (moved ? 400 : 850));
+			const auto lastUs = lastScanDurationUs_.load(std::memory_order_relaxed);
+			// Not more than about 2.5% of the main thread's time.
+			const int intervalMs = std::clamp(static_cast<int>(lastUs / 25), baseInterval, 2500);
+			if (now - lastScanTime_ < std::chrono::milliseconds(intervalMs)) {
+				return false;
+			}
 		}
-		if (scanPending_.exchange(true, std::memory_order_acq_rel)) {
-			return;
-		}
+		forced_ = false;
 		lastScanTime_ = now;
 		lastScanPos_ = curPos;
 		lastScanYaw_ = curYaw;
-		Core::QueueMainTask([this]() {
-			ScanNow();
-			scanPending_.store(false, std::memory_order_release);
-		});
+		return true;
 	}
 
-	void VisionScanner::ForceScan()
+	void VisionScanner::Update(bool a_panelOpen, bool a_force)
 	{
-		forceGeoRebuild_ = true;
-		if (scanPending_.exchange(true, std::memory_order_acq_rel)) {
+		forced_ = forced_ || a_force;
+		if (stepPending_.load(std::memory_order_acquire)) {
 			return;
 		}
+		// A running scan is always finished first, so that a dragged slider cannot keep it from ending.
+		if (!jobRunning_.load(std::memory_order_acquire) && !IsDue(a_panelOpen)) {
+			return;
+		}
+		stepPending_.store(true, std::memory_order_release);
 		Core::QueueMainTask([this]() {
-			ScanNow();
-			scanPending_.store(false, std::memory_order_release);
+			struct Release
+			{
+				std::atomic<bool>& flag;
+				~Release() { flag.store(false, std::memory_order_release); }
+			} release{ stepPending_ };
+			Step();
 		});
 	}
 
 	void VisionScanner::Clear()
 	{
+		job_.reset();
+		jobRunning_.store(false, std::memory_order_release);
 		lastScanCellID_ = 0;
-		{
-			std::scoped_lock lk(mutex_);
-			fixedHavokCache_.clear();
-			frameData_ = std::make_shared<const VisionFrameData>();
-		}
+		fixedHavokCache_.clear();
+		std::scoped_lock lk(mutex_);
+		frameData_ = std::make_shared<const VisionFrameData>();
 	}
 
 	std::shared_ptr<const VisionFrameData> VisionScanner::GetSnapshot() const
@@ -130,26 +244,133 @@ namespace Krypton::Vision
 		return frameData_;
 	}
 
-	void VisionScanner::ScanNow()
+	bool VisionScanner::Begin()
 	{
-		const auto t0 = std::chrono::steady_clock::now();
-		const auto cfg = VisionConfig::GetSingleton()->GetVision();
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		if (!player || !RE::TES::GetSingleton()) {
+			return false;
+		}
+		auto job = std::make_unique<Job>();
+		job->startedUs = NowUs();
+		job->cfg = VisionConfig::GetSingleton()->GetVision();
+		const auto session = Preview::PreviewSession::GetSingleton()->GetSnapshot();
+		job->selectedID = session.active ? session.report.refFormID : 0;
+		job->playerPos = player->GetPosition();
+
+		auto& out = job->out;
+		out.playerPos[0] = job->playerPos.x;
+		out.playerPos[1] = job->playerPos.y;
+		out.playerPos[2] = job->playerPos.z;
+		out.playerYaw = player->GetAngleZ();
+		if (const auto* cell = player->GetParentCell(); cell) {
+			out.cellName = FormUtils::GetDisplayName(cell);
+			job->cellID = cell->GetFormID();
+		}
+		if (job->cellID != lastScanCellID_) {
+			fixedHavokCache_.clear();
+			lastScanCellID_ = job->cellID;
+		}
+		if (job->ModeOn(VisionMode::AIPerception)) {
+			job->aiCtx = RefMetrics::CaptureAiDetectionContext();
+			if (job->cfg.aiShowLosRay) {
+				job->playerEyePos = ComputePlayerLosTargetPos(player);
+			}
+		}
+		job_ = std::move(job);
+		return true;
+	}
+
+	void VisionScanner::Step()
+	{
+		const auto t0 = NowUs();
+		// Whatever goes wrong below, the next step starts a new scan.
+		auto job = std::move(job_);
+		jobRunning_.store(false, std::memory_order_release);
 		if (!VisionConfig::GetSingleton()->NeedsScan()) {
 			Clear();
 			return;
 		}
-
-		auto* player = RE::PlayerCharacter::GetSingleton();
-		auto* tes = RE::TES::GetSingleton();
-		if (!player || !tes) {
+		if (!RE::PlayerCharacter::GetSingleton() || !RE::TES::GetSingleton()) {
 			return;
 		}
+		if (!job || t0 - job->startedUs > kJobTooOldUs) {
+			if (!Begin()) {
+				return;
+			}
+			job = std::move(job_);
+		}
 
-		const auto       session = Preview::PreviewSession::GetSingleton()->GetSnapshot();
-		const RE::FormID selectedID = session.active ? session.report.refFormID : 0;
+		const auto spent = [&]() { return NowUs() - t0; };
+		while (job->stage != Stage::Done) {
+			if (!job->Wants(job->stage)) {
+				job->stage = static_cast<Stage>(std::to_underlying(job->stage) + 1);
+				job->next = 0;
+				continue;
+			}
+			const auto now = spent();
+			const bool whole = job->stage != Stage::RadarObjects && job->stage != Stage::Objects && job->stage != Stage::World;
+			if (now >= kStepBudgetUs || (whole && now > kHeavyStartUs)) {
+				break;
+			}
+			const auto part = static_cast<ViewStats::Part>(std::to_underlying(job->stage));
+			const bool finished = RunStage(*job, t0 + kStepBudgetUs);
+			ViewStats::Add(part, static_cast<std::uint64_t>(spent() - now));
+			if (finished) {
+				job->stage = static_cast<Stage>(std::to_underlying(job->stage) + 1);
+				job->next = 0;
+			}
+		}
 
-		const auto playerPos = player->GetPosition();
-		auto* cam = RE::Main::WorldRootCamera();
+		const auto us = static_cast<std::uint64_t>(spent());
+		job->spentUs += us;
+		++job->frames;
+		ViewStats::AddStep(us);
+		if (job->stage == Stage::Done) {
+			Publish(*job);
+			return;
+		}
+		job_ = std::move(job);
+		jobRunning_.store(true, std::memory_order_release);
+	}
+
+	bool VisionScanner::RunStage(Job& a_job, std::int64_t a_deadlineUs)
+	{
+		switch (a_job.stage) {
+		case Stage::References:
+			GatherReferences(a_job);
+			return true;
+		case Stage::RadarObjects:
+			return BuildRadarObjects(a_job, a_deadlineUs);
+		case Stage::Objects:
+			return BuildObjects(a_job, a_deadlineUs);
+		case Stage::Sounds:
+			World::SoundFiles::Prepare();
+			a_job.out.sounds = World::CollectSounds(a_job.playerPos, a_job.LayerDistance(VisionMode::Audio), [&](RE::FormType a_type) {
+				return a_job.cfg.LayerAcceptsType(VisionMode::Audio, a_type);
+			});
+			return true;
+		case Stage::World:
+			CollectWorld(a_job);
+			return true;
+		case Stage::NavMesh:
+			UpdateNavMesh(a_job);
+			return true;
+		case Stage::Volumes:
+			UpdateVolumes(a_job);
+			return true;
+		default:
+			return true;
+		}
+	}
+
+	// Looks through every reference in range and keeps the nearest ones; names and details come later.
+	void VisionScanner::GatherReferences(Job& a_job)
+	{
+		const auto& cfg = a_job.cfg;
+		auto*       player = RE::PlayerCharacter::GetSingleton();
+		const auto  playerPos = a_job.playerPos;
+		const auto  selectedID = a_job.selectedID;
+		auto*       cam = RE::Main::WorldRootCamera();
 
 		struct Candidate
 		{
@@ -158,69 +379,46 @@ namespace Krypton::Vision
 			bool               selected;
 			bool               priorityLayer;
 			bool               isActor;
-			std::uint32_t      matchedModeMask;
+			std::uint32_t      modes;
 		};
-		std::vector<Candidate>                candidates;
-		std::vector<Candidate>                bosFallbackRefs;
-		std::vector<RadarPoi>                 radarPois;
-		std::vector<ShadowLight>              shadowLights;
-		std::unordered_set<RE::FormID>        seenIDs;
+		std::vector<Candidate>        candidates;
+		std::vector<Job::RadarObject> radar;
+		std::vector<ShadowLight>      shadowLights;
 
-		const bool  showBosLayer = cfg.masterEnabled && cfg.modes[std::to_underlying(VisionMode::BosSwaps)];
-		const bool  showAudioLayer = cfg.masterEnabled && cfg.modes[std::to_underlying(VisionMode::Audio)];
-		const bool  showAiLayer = cfg.masterEnabled && cfg.modes[std::to_underlying(VisionMode::AIPerception)];
-		const bool  showLightsLayer = cfg.masterEnabled && cfg.modes[std::to_underlying(VisionMode::Lights)];
-		const bool  showTriggersLayer = cfg.masterEnabled && cfg.modes[std::to_underlying(VisionMode::TriggersZones)];
-		const bool  showLinksLayer = cfg.masterEnabled && cfg.modes[std::to_underlying(VisionMode::ReferenceLinks)];
-		const bool  showOccLayer = cfg.masterEnabled && cfg.modes[std::to_underlying(VisionMode::OcclusionRooms)];
-		const bool  needLightCheck = showLightsLayer || cfg.showRadar;
-		const auto* bosTracker = showBosLayer ? BOS::BOSRuntimeTracker::GetSingleton() : nullptr;
+		const bool  showTriggersLayer = a_job.ModeOn(VisionMode::TriggersZones);
+		const bool  showLinksLayer = a_job.ModeOn(VisionMode::ReferenceLinks);
+		const bool  showOccLayer = a_job.ModeOn(VisionMode::OcclusionRooms);
+		const bool  needLightCheck = a_job.ModeOn(VisionMode::Lights) || cfg.showRadar;
+		const auto* bosTracker = a_job.ModeOn(VisionMode::BosSwaps) ? BOS::BOSRuntimeTracker::GetSingleton() : nullptr;
 
 		std::array<float, static_cast<std::size_t>(VisionMode::Count)> layerDistSq{};
-		float maxActiveLayerDist = 0.0f;
-		if (cfg.masterEnabled) {
-			for (std::size_t m = 0; m < layerDistSq.size(); ++m) {
-				if (!cfg.modes[m]) continue;
-				const float d = std::clamp(cfg.EffectiveLayerDistance(static_cast<VisionMode>(m)), 100.0f, 15000.0f);
+		for (std::size_t m = 0; m < layerDistSq.size(); ++m) {
+			if (a_job.ModeOn(static_cast<VisionMode>(m))) {
+				const float d = a_job.LayerDistance(static_cast<VisionMode>(m));
 				layerDistSq[m] = d * d;
-				if (IsEntryMode(static_cast<VisionMode>(m))) {
-					maxActiveLayerDist = std::max(maxActiveLayerDist, d);
-				}
 			}
 		}
-		float scanRange = maxActiveLayerDist;
-		if (cfg.showRadar) {
-			scanRange = std::max(scanRange, 2600.0f);
-		}
-		scanRange = std::clamp(scanRange, 300.0f, 15000.0f);
-		const float maxVisDistSq = maxActiveLayerDist * maxActiveLayerDist;
+		const float entryDist = a_job.EntryDistance();
+		const float maxVisDistSq = entryDist * entryDist;
+		const float scanRange = std::clamp(std::max(entryDist, cfg.showRadar ? kRadarRange : 0.0f), 300.0f, 15000.0f);
 
 		constexpr std::uint32_t kPriorityLayerMask =
 			(1u << std::to_underlying(VisionMode::AIPerception)) |
 			(1u << std::to_underlying(VisionMode::Lights));
 		constexpr std::uint32_t kBosBit = 1u << std::to_underlying(VisionMode::BosSwaps);
 
-		AiDetectionContext aiCtx{};
-		if (showAiLayer) {
-			aiCtx = RefMetrics::CaptureAiDetectionContext();
-		}
-
-		// Only the navmesh or the sounds are on: nothing to look for among the references.
-		const bool wantRefs = maxActiveLayerDist > 0.0f || cfg.showRadar;
-		if (wantRefs) tes->ForEachReferenceInRange(player, scanRange, [&](RE::TESObjectREFR* a_ref) -> RE::BSContainer::ForEachResult {
+		RE::TES::GetSingleton()->ForEachReferenceInRange(player, scanRange, [&](RE::TESObjectREFR* a_ref) -> RE::BSContainer::ForEachResult {
 			if (!a_ref || a_ref->IsPlayerRef() || a_ref->IsDeleted()) {
 				return RE::BSContainer::ForEachResult::kContinue;
 			}
-			const RE::FormID   fid = a_ref->GetFormID();
-			const bool         isSel = (fid == selectedID);
-			const auto         p = a_ref->GetPosition();
-			const float        dx = p.x - playerPos.x;
-			const float        dy = p.y - playerPos.y;
-			const float        dz = p.z - playerPos.z;
-			const float        distSq = dx * dx + dy * dy + dz * dz;
-
-			// Early distance exit before any string allocations or FormType lookups
-			if (!cfg.showRadar && cfg.masterEnabled && !isSel && distSq > maxVisDistSq) {
+			const RE::FormID fid = a_ref->GetFormID();
+			const bool       isSel = (fid == selectedID);
+			const auto       p = a_ref->GetPosition();
+			const float      dx = p.x - playerPos.x;
+			const float      dy = p.y - playerPos.y;
+			const float      dz = p.z - playerPos.z;
+			const float      distSq = dx * dx + dy * dy + dz * dz;
+			if (!cfg.showRadar && !isSel && distSq > maxVisDistSq) {
 				return RE::BSContainer::ForEachResult::kContinue;
 			}
 
@@ -274,7 +472,7 @@ namespace Krypton::Vision
 				}
 			}
 
-			if (isLightRef && !a_ref->IsDisabled() && shadowLights.size() < 256) {
+			if (isLightRef && !a_ref->IsDisabled() && shadowLights.size() < kMaxShadowLights) {
 				const auto* lb = base ? base->As<RE::TESObjectLIGH>() : nullptr;
 				if (lb && lb->data.flags.any(RE::TES_LIGHT_FLAGS::kOmniShadow, RE::TES_LIGHT_FLAGS::kHemiShadow, RE::TES_LIGHT_FLAGS::kSpotShadow)) {
 					float        radius = 0.0f;
@@ -285,219 +483,191 @@ namespace Krypton::Vision
 				}
 			}
 
-			const bool isPriorityLayer = (matchedModeMask & kPriorityLayerMask) != 0;
-
-			if (cfg.showRadar && !a_ref->IsDisabled() && radarPois.size() < 240) {
-				auto*       actor = isActorRef ? a_ref->As<RE::Actor>() : nullptr;
-				const auto* lb = (isLightRef && base) ? base->As<RE::TESObjectLIGH>() : nullptr;
-				const bool  isDoor = (ft == RE::FormType::Door);
-				const bool  isCont = (ft == RE::FormType::Container);
-				const bool  isSound = !isActorRef && World::SoundDescriptorOf(base) != nullptr;
-				if (actor || lb || isDoor || isCont || isSel ||
-					ft == RE::FormType::Sound || a_ref->extraList.HasType<RE::ExtraMapMarker>()) {
-					RadarPoi poi;
-					poi.refFormID = fid;
-					poi.displayName = FormUtils::GetDisplayName(a_ref);
-					if (cfg.density >= 2) {
-						poi.editorID = base ? FormUtils::GetEditorID(base) : FormUtils::GetEditorID(a_ref);
-					}
-					poi.formTypeName = FormUtils::GetFormTypeName(ft);
-					poi.formType = ft;
-					poi.pluginName = FormUtils::GetPluginName(a_ref);
-					poi.worldPos[0] = p.x; poi.worldPos[1] = p.y; poi.worldPos[2] = p.z;
-					poi.facingYaw = a_ref->GetAngleZ();
-					poi.distance = std::sqrt(distSq);
-					poi.isSelected = isSel;
-					if (cfg.density >= 2) {
-						poi.overrideCount = std::max(
-							FormUtils::GetFormOverrideCount(a_ref),
-							base ? FormUtils::GetFormOverrideCount(base) : std::size_t{ 1 });
-					}
-					if (actor) {
-						poi.isActor = true;
-						poi.isInCombat = actor->IsInCombat();
-						if (!poi.isInCombat && distSq < 1800.0f * 1800.0f) {
-							poi.isHostile = actor->IsHostileToActor(player);
-						}
-					}
-					if (lb) {
-						poi.isLight = true;
-						RE::NiPoint3 lPos{};
-						bool         customPos = false;
-						RefMetrics::ResolveLightMetrics(a_ref, lb, poi.lightRadius, lPos, customPos);
-						poi.lightShadow = lb->data.flags.any(
-							RE::TES_LIGHT_FLAGS::kOmniShadow, RE::TES_LIGHT_FLAGS::kHemiShadow, RE::TES_LIGHT_FLAGS::kSpotShadow);
-					}
-					poi.isSound = isSound;
-					poi.isDoor = isDoor;
-					poi.isContainer = isCont;
-					radarPois.push_back(std::move(poi));
-				}
+			if (cfg.showRadar && !a_ref->IsDisabled() &&
+				(isActorRef || isLightRef || isSel || ft == RE::FormType::Door || ft == RE::FormType::Container ||
+					ft == RE::FormType::Sound || a_ref->extraList.HasType<RE::ExtraMapMarker>())) {
+				radar.push_back({ fid, std::sqrt(distSq), isSel });
 			}
 
-			bool bosDeferred = false;
-			if (cfg.masterEnabled) {
-				if (!isSel) {
-					if (a_ref->IsDisabled() || matchedModeMask == 0) {
+			const bool isPriorityLayer = (matchedModeMask & kPriorityLayerMask) != 0;
+			if (!cfg.masterEnabled) {
+				return RE::BSContainer::ForEachResult::kContinue;
+			}
+			if (!isSel) {
+				if (matchedModeMask == 0 || a_ref->IsDisabled()) {
+					return RE::BSContainer::ForEachResult::kContinue;
+				}
+				if (cfg.fovOnly && !isPriorityLayer && cam) {
+					float sx = 0.0f, sy = 0.0f, sz = 0.0f;
+					if (!RE::NiCamera::WorldPtToScreenPt3(cam->GetRuntimeData().worldToCam, cam->GetRuntimeData2().port,
+							p, sx, sy, sz, 1e-5f) ||
+						sz <= 0.0f || sx < -0.15f || sx > 1.15f || sy < -0.15f || sy > 1.15f) {
 						return RE::BSContainer::ForEachResult::kContinue;
 					}
-					if (matchedModeMask == kBosBit) {
-						bosDeferred = true;
-					}
-					if (cfg.fovOnly && !isPriorityLayer && cam) {
-						float sx = 0.0f, sy = 0.0f, sz = 0.0f;
-						if (!RE::NiCamera::WorldPtToScreenPt3(cam->GetRuntimeData().worldToCam, cam->GetRuntimeData2().port,
-								p, sx, sy, sz, 1e-5f) ||
-							sz <= 0.0f || sx < -0.15f || sx > 1.15f || sy < -0.15f || sy > 1.15f) {
-							return RE::BSContainer::ForEachResult::kContinue;
-						}
-					}
 				}
-			} else {
-				return RE::BSContainer::ForEachResult::kContinue;
 			}
-
-			if (bosDeferred) {
-				if (bosFallbackRefs.size() < 512) {
-					bosFallbackRefs.push_back({ a_ref, std::sqrt(distSq), isSel, isPriorityLayer, isActorRef, matchedModeMask });
-				}
-				return RE::BSContainer::ForEachResult::kContinue;
-			}
-
-			if (!isPriorityLayer && !isSel && candidates.size() >= 550) {
-				return RE::BSContainer::ForEachResult::kContinue;
-			}
-
-			if (seenIDs.insert(fid).second) {
-				candidates.push_back({ a_ref, std::sqrt(distSq), isSel, isPriorityLayer, isActorRef, matchedModeMask });
-			}
-			const std::size_t hardStop = cfg.showRadar ? 1600u : 1200u;
-			return candidates.size() >= hardStop ? RE::BSContainer::ForEachResult::kStop : RE::BSContainer::ForEachResult::kContinue;
+			candidates.push_back({ a_ref, std::sqrt(distSq), isSel, isPriorityLayer, isActorRef, matchedModeMask });
+			return RE::BSContainer::ForEachResult::kContinue;
 		});
 
-		const auto shadowConflicts = FindShadowConflicts(shadowLights);
-		for (auto& poi : radarPois) {
-			poi.lightConflict = shadowConflicts.contains(poi.refFormID);
+		a_job.shadowConflicts = FindShadowConflicts(shadowLights);
+
+		// The nearest objects, whatever order the engine lists them in.
+		const auto radarCount = std::min(radar.size(), kMaxRadarObjects);
+		std::ranges::partial_sort(radar, radar.begin() + static_cast<std::ptrdiff_t>(radarCount), [](const auto& a, const auto& b) {
+			return a.selected != b.selected ? a.selected : a.dist < b.dist;
+		});
+		radar.resize(radarCount);
+		a_job.radar = std::move(radar);
+
+		if (entryDist <= 0.0f) {
+			return;
 		}
-
-		std::size_t            cap = 0;
-		std::vector<BosLiteInfo> topBos;
-		if (cfg.masterEnabled && maxActiveLayerDist > 0.0f) {
-			auto* playerCell = player->GetParentCell();
-			auto addPriorityRef = [&](RE::FormID a_id) {
-				if (a_id == 0 || seenIDs.contains(a_id)) return;
-				if (auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_id); ref && !ref->IsDeleted()) {
-					const float dist = playerPos.GetDistance(ref->GetPosition());
-					const bool sameCellOrNear = (ref->GetParentCell() == playerCell) || ref->Is3DLoaded() || (dist <= 12000.0f);
-					if (!sameCellOrNear) {
-						return;
-					}
-					seenIDs.insert(a_id);
-					const auto* rBase = ref->GetBaseObject();
-					const auto  rFt = rBase ? rBase->GetFormType() : ref->GetFormType();
-					const bool  rActor = (rFt == RE::FormType::ActorCharacter || rFt == RE::FormType::NPC || ref->As<RE::Actor>() != nullptr);
-					candidates.push_back({ ref, dist, true, true, rActor, 0xFFFFFFFFu });
+		if (selectedID != 0 && std::ranges::none_of(candidates, &Candidate::selected)) {
+			if (auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(selectedID); ref && !ref->IsDeleted()) {
+				const float dist = playerPos.GetDistance(ref->GetPosition());
+				if (ref->GetParentCell() == player->GetParentCell() || ref->Is3DLoaded() || dist <= 12000.0f) {
+					candidates.push_back({ ref, dist, true, true, ref->As<RE::Actor>() != nullptr, 0xFFFFFFFFu });
 				}
-			};
-			addPriorityRef(selectedID);
-
-			auto computeCapAndSort = [&]() {
-				std::ranges::sort(candidates, [](const Candidate& a, const Candidate& b) {
-					if (a.selected != b.selected) return a.selected > b.selected;
-					if (a.priorityLayer != b.priorityLayer) return a.priorityLayer > b.priorityLayer;
-					return a.dist < b.dist;
-				});
-				cap = static_cast<std::size_t>(std::max(4, cfg.maxObjects));
-			};
-
-			if (bosTracker) {
-				// Single shared_lock across all BOS checks for the scan batch (zero engine calls under lock)
-				bosTracker->WithObservations([&](const auto& obsMap) {
-					for (const auto& fb : bosFallbackRefs) {
-						const RE::FormID fbID = fb.ref->GetFormID();
-						if (obsMap.contains(fbID) && seenIDs.insert(fbID).second) {
-							candidates.push_back(fb);
-						}
-					}
-					computeCapAndSort();
-					const std::size_t n = std::min(cap, candidates.size());
-					topBos.resize(n);
-					for (std::size_t i = 0; i < n; ++i) {
-						if (const auto it = obsMap.find(candidates[i].ref->GetFormID()); it != obsMap.end()) {
-							topBos[i] = { true, it->second.baseSwapped, it->second.transformChanged };
-						}
-					}
-				});
-			} else {
-				computeCapAndSort();
 			}
 		}
 
-		VisionFrameData out;
-		out.playerPos[0] = playerPos.x;
-		out.playerPos[1] = playerPos.y;
-		out.playerPos[2] = playerPos.z;
-		out.playerYaw = player->GetAngleZ();
-		if (const auto* pc = player->GetParentCell(); pc) {
-			out.cellName = FormUtils::GetDisplayName(pc);
+		const auto pick = [&]() {
+			const auto n = std::min(static_cast<std::size_t>(std::max(4, cfg.maxObjects)), candidates.size());
+			std::ranges::partial_sort(candidates, candidates.begin() + static_cast<std::ptrdiff_t>(n), [](const Candidate& a, const Candidate& b) {
+				if (a.selected != b.selected) return a.selected;
+				if (a.priorityLayer != b.priorityLayer) return a.priorityLayer;
+				return a.dist < b.dist;
+			});
+			a_job.out.totalCandidates = candidates.size();
+			candidates.resize(n);
+			a_job.objects.reserve(n);
+			for (const auto& c : candidates) {
+				a_job.objects.push_back({ c.ref->GetFormID(), c.dist, c.selected, c.isActor, c.modes, {} });
+			}
+		};
+		if (bosTracker) {
+			// One lock for the whole batch, no engine calls under it.
+			bosTracker->WithObservations([&](const auto& a_seen) {
+				std::erase_if(candidates, [&](const Candidate& c) { return c.modes == kBosBit && !c.selected && !a_seen.contains(c.ref->GetFormID()); });
+				pick();
+				for (auto& o : a_job.objects) {
+					if (const auto it = a_seen.find(o.id); it != a_seen.end()) {
+						o.bos = { true, it->second.baseSwapped, it->second.transformChanged };
+					}
+				}
+			});
+		} else {
+			pick();
 		}
-		out.radarPois = std::move(radarPois);
-		out.totalCandidates = candidates.size();
-		if (cfg.masterEnabled) {
-			out.entries.reserve(std::min(cap, candidates.size()));
-		}
+		a_job.out.entries.reserve(a_job.objects.size());
+	}
 
-		std::size_t        havokTriBudget = 450;
-		int                aiDetBudget = 12;
-		int                aiLosBudget = 16;
-		const RE::NiPoint3 playerEyePos = (showAiLayer && cfg.aiShowLosRay) ? ComputePlayerLosTargetPos(player) : RE::NiPoint3{};
-
-		const RE::FormID curCellID = player->GetParentCell() ? player->GetParentCell()->GetFormID() : 0;
-		if (curCellID != lastScanCellID_) {
-			fixedHavokCache_.clear();
-			lastScanCellID_ = curCellID;
-		}
-
-		// Script info is only collected when the ScriptsOverrides layer is active
-		const bool wantScripts = cfg.masterEnabled && cfg.modes[std::to_underlying(VisionMode::ScriptsOverrides)];
-		int        nearbyAiCount = 0;
-		auto       nextAiEligible = [&](const Candidate& c) -> bool {
-			if (!showAiLayer || !c.isActor) {
+	bool VisionScanner::BuildRadarObjects(Job& a_job, std::int64_t a_deadlineUs)
+	{
+		const auto& cfg = a_job.cfg;
+		auto*       player = RE::PlayerCharacter::GetSingleton();
+		for (; a_job.next < a_job.radar.size(); ++a_job.next) {
+			if (NowUs() >= a_deadlineUs) {
 				return false;
 			}
-			if (c.selected) {
-				return true;
+			const auto& item = a_job.radar[a_job.next];
+			auto*       ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(item.id);
+			if (!ref || ref->IsDeleted()) {
+				continue;
 			}
-			if (!cfg.aiOnlySelectedNpc && c.dist <= cfg.aiProximityDistance && nearbyAiCount < cfg.aiMaxNearbyNpcs) {
-				++nearbyAiCount;
-				return true;
-			}
-			return false;
-		};
+			const auto* base = ref->GetBaseObject();
+			const auto  ft = base ? base->GetFormType() : ref->GetFormType();
+			auto*       actor = ref->As<RE::Actor>();
+			const auto* light = base ? base->As<RE::TESObjectLIGH>() : nullptr;
+			const auto  p = ref->GetPosition();
 
-		BatchScriptCache scriptCache{};
-		if (wantScripts) {
+			RadarPoi poi;
+			poi.refFormID = item.id;
+			poi.displayName = FormUtils::GetDisplayName(ref);
+			poi.formTypeName = FormUtils::GetFormTypeName(ft);
+			poi.formType = ft;
+			poi.pluginName = FormUtils::GetPluginName(ref);
+			poi.worldPos[0] = p.x;
+			poi.worldPos[1] = p.y;
+			poi.worldPos[2] = p.z;
+			poi.facingYaw = ref->GetAngleZ();
+			poi.distance = item.dist;
+			poi.isSelected = item.selected;
+			if (cfg.density >= 2) {
+				poi.editorID = base ? FormUtils::GetEditorID(base) : FormUtils::GetEditorID(ref);
+				poi.overrideCount = std::max(
+					FormUtils::GetFormOverrideCount(ref),
+					base ? FormUtils::GetFormOverrideCount(base) : std::size_t{ 1 });
+			}
+			if (actor) {
+				poi.isActor = true;
+				poi.isInCombat = actor->IsInCombat();
+				poi.isHostile = !poi.isInCombat && item.dist < 1800.0f && actor->IsHostileToActor(player);
+			}
+			if (light) {
+				poi.isLight = true;
+				RE::NiPoint3 at{};
+				bool         custom = false;
+				RefMetrics::ResolveLightMetrics(ref, light, poi.lightRadius, at, custom);
+				poi.lightShadow = light->data.flags.any(
+					RE::TES_LIGHT_FLAGS::kOmniShadow, RE::TES_LIGHT_FLAGS::kHemiShadow, RE::TES_LIGHT_FLAGS::kSpotShadow);
+				poi.lightConflict = a_job.shadowConflicts.contains(item.id);
+			}
+			poi.isSound = !actor && World::SoundDescriptorOf(base) != nullptr;
+			poi.isDoor = ft == RE::FormType::Door;
+			poi.isContainer = ft == RE::FormType::Container;
+			a_job.out.radarPois.push_back(std::move(poi));
+		}
+		return true;
+	}
+
+	bool VisionScanner::BuildObjects(Job& a_job, std::int64_t a_deadlineUs)
+	{
+		const auto& cfg = a_job.cfg;
+		auto*       player = RE::PlayerCharacter::GetSingleton();
+		const bool  showAi = a_job.ModeOn(VisionMode::AIPerception);
+
+		BatchScriptCache scripts{};
+		if (a_job.ModeOn(VisionMode::ScriptsOverrides)) {
 			if (auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton(); vm) {
 				if (const auto* policy = vm->GetObjectHandlePolicy1(); policy) {
-					scriptCache = { vm, policy, true };  // Query() locks per object
+					scripts = { vm, policy, true };  // Query() locks per object
 				}
 			}
 		}
-		if (cfg.masterEnabled) {
-			for (std::size_t i = 0; i < candidates.size() && i < cap; ++i) {
-				const BosLiteInfo* bosPtr = (i < topBos.size()) ? &topBos[i] : nullptr;
-				const bool         aiElig = nextAiEligible(candidates[i]);
-				out.entries.push_back(BuildVisionEntry(
-					candidates[i].ref, candidates[i].dist, candidates[i].selected, candidates[i].matchedModeMask, aiElig, bosPtr, aiCtx, cfg,
-					scriptCache, shadowConflicts, fixedHavokCache_, havokTriBudget, aiDetBudget,
-					player, playerEyePos, aiLosBudget));
+		for (; a_job.next < a_job.objects.size(); ++a_job.next) {
+			if (NowUs() >= a_deadlineUs) {
+				return false;
 			}
+			const auto& o = a_job.objects[a_job.next];
+			auto*       ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(o.id);
+			if (!ref || ref->IsDeleted()) {
+				continue;
+			}
+			bool detector = false;
+			if (showAi && o.isActor) {
+				if (o.selected) {
+					detector = true;
+				} else if (!cfg.aiOnlySelectedNpc && o.dist <= cfg.aiProximityDistance && a_job.nearbyAiCount < cfg.aiMaxNearbyNpcs) {
+					++a_job.nearbyAiCount;
+					detector = true;
+				}
+			}
+			a_job.out.entries.push_back(BuildVisionEntry(
+				ref, o.dist, o.selected, o.modes, detector, &o.bos, a_job.aiCtx, cfg, scripts, a_job.shadowConflicts,
+				fixedHavokCache_, a_job.havokNew, a_job.havokShown, a_job.aiDetBudget, player, a_job.playerEyePos, a_job.aiLosBudget));
 		}
-		if (showAudioLayer) {
-			World::SoundFiles::Prepare();
-			out.sounds = World::CollectSounds(playerPos, std::sqrt(layerDistSq[std::to_underlying(VisionMode::Audio)]));
-			std::erase_if(out.sounds, [&](const World::SoundSource& a_s) { return !cfg.LayerAcceptsType(VisionMode::Audio, a_s.baseType); });
-		}
+		return true;
+	}
+
+	void VisionScanner::CollectWorld(Job& a_job)
+	{
+		const auto& cfg = a_job.cfg;
+		auto&       out = a_job.out;
+		auto*       player = RE::PlayerCharacter::GetSingleton();
+		auto*       tes = RE::TES::GetSingleton();
+		const auto  playerPos = a_job.playerPos;
 
 		// Multi-cell grid sectors (current cell + 8 surrounding exterior cells)
 		if ((cfg.masterEnabled && cfg.modes[std::to_underlying(VisionMode::WorldCells)] && cfg.worldShowCellGrid) ||
@@ -548,51 +718,6 @@ namespace Krypton::Vision
 			}
 		}
 
-		// Throttled NavMesh & Spatial Volumes geometry cache (shared_ptr zero-copy per frame)
-		const bool    navLayerOn = cfg.masterEnabled && cfg.modes[std::to_underlying(VisionMode::NavMesh)];
-		const bool    wantNavMesh = navLayerOn || cfg.showRadar;
-		const bool    wantVolumes = (cfg.masterEnabled && (cfg.modes[std::to_underlying(VisionMode::OcclusionRooms)] ||
-		                                                   cfg.modes[std::to_underlying(VisionMode::TriggersZones)])) ||
-		                            cfg.showRadar;
-		if (wantNavMesh || wantVolumes) {
-			auto*            pCell = player->GetParentCell();
-			const RE::FormID cellID = pCell ? pCell->GetFormID() : 0;
-			const float      movedDist = playerPos.GetDistance(cachedNavOrigin_);
-			const int        kinds = (wantNavMesh ? 1 : 0) | (wantVolumes ? 2 : 0) | (navLayerOn ? 4 : 0);
-			const bool       due = forceGeoRebuild_ || kinds != cachedKinds_ || (cellID != cachedCellID_) || (movedDist > 256.0f);
-			if (due) {
-				if (wantNavMesh) {
-					auto nextNm = std::make_shared<VisionNavMeshData>();
-					const int maxTris = navLayerOn ? cfg.navMeshMaxTriangles : std::min(cfg.navMeshMaxTriangles, 1200);
-					const bool wantCover = navLayerOn && cfg.navMeshShowCover;
-					const bool wantPortals = navLayerOn && cfg.navMeshShowPortals;
-					NavMeshCollector::CollectNavMesh(
-						playerPos, cfg.EffectiveLayerDistance(VisionMode::NavMesh), maxTris,
-						wantCover, wantPortals, *nextNm);
-					cachedNavMesh_ = std::move(nextNm);
-				}
-				if (wantVolumes) {
-					auto nextVols = std::make_shared<std::vector<VisionVolumeBox>>();
-					const float volDist = std::max(
-						cfg.EffectiveLayerDistance(VisionMode::OcclusionRooms),
-						cfg.EffectiveLayerDistance(VisionMode::TriggersZones));
-					NavMeshCollector::CollectSpatialVolumes(pCell, playerPos, volDist, *nextVols);
-					cachedVolumes_ = std::move(nextVols);
-				}
-				cachedCellID_ = cellID;
-				cachedNavOrigin_ = playerPos;
-				lastGeoScanTime_ = t0;
-				cachedKinds_ = kinds;
-				forceGeoRebuild_ = false;
-			}
-			if (wantNavMesh && cachedNavMesh_) {
-				out.navMesh = cachedNavMesh_;
-			}
-			if (wantVolumes && cachedVolumes_) {
-				out.volumes = cachedVolumes_;
-			}
-		}
-
 		// Live Telemetry HUD snapshot (lightweight lock-free counts only, no VM lock or 1M handle loop)
 		if (cfg.worldShowTelemetryHud) {
 			if (const auto* pCell = player->GetParentCell(); pCell) {
@@ -611,18 +736,51 @@ namespace Krypton::Vision
 				out.telemetry.lowActors = pl->lowActorHandles.size();
 			}
 		}
+	}
 
-		const auto t1 = std::chrono::steady_clock::now();
-		out.scanDurationUs = static_cast<std::uint64_t>(
-			std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count());
-		lastScanDurationUs_.store(out.scanDurationUs, std::memory_order_relaxed);
-
-		static std::uint64_t s_scanSeq = 0;
-		out.scanSeq = ++s_scanSeq;
-		auto nextFrame = std::make_shared<const VisionFrameData>(std::move(out));
-		{
-			std::scoped_lock lk(mutex_);
-			frameData_ = std::move(nextFrame);
+	// The navmesh and the volumes stay where they are: collected again after a change of the cell or of the
+	// options they depend on, or once the player has walked on.
+	void VisionScanner::UpdateNavMesh(Job& a_job)
+	{
+		const auto&       cfg = a_job.cfg;
+		const bool        layer = a_job.ModeOn(VisionMode::NavMesh);
+		const GeometryKey key{ a_job.cellID, cfg.EffectiveLayerDistance(VisionMode::NavMesh),
+			layer ? cfg.navMeshMaxTriangles : std::min(cfg.navMeshMaxTriangles, 1200),
+			layer && cfg.navMeshShowCover, layer && cfg.navMeshShowPortals };
+		if (key != navKey_ || a_job.playerPos.GetDistance(navOrigin_) > (layer ? 256.0f : 512.0f)) {
+			auto next = std::make_shared<VisionNavMeshData>();
+			NavMeshCollector::CollectNavMesh(a_job.playerPos, key.distance, key.maxTriangles, key.cover, key.portals, *next);
+			cachedNavMesh_ = std::move(next);
+			navKey_ = key;
+			navOrigin_ = a_job.playerPos;
 		}
+		a_job.out.navMesh = cachedNavMesh_;
+	}
+
+	void VisionScanner::UpdateVolumes(Job& a_job)
+	{
+		const auto&       cfg = a_job.cfg;
+		const bool        layer = a_job.ModeOn(VisionMode::OcclusionRooms) || a_job.ModeOn(VisionMode::TriggersZones);
+		const GeometryKey key{ a_job.cellID,
+			std::max(cfg.EffectiveLayerDistance(VisionMode::OcclusionRooms), cfg.EffectiveLayerDistance(VisionMode::TriggersZones)) };
+		if (key != volumesKey_ || a_job.playerPos.GetDistance(volumesOrigin_) > (layer ? 256.0f : 512.0f)) {
+			auto next = std::make_shared<std::vector<VisionVolumeBox>>();
+			NavMeshCollector::CollectSpatialVolumes(RE::PlayerCharacter::GetSingleton()->GetParentCell(), a_job.playerPos, key.distance, *next);
+			cachedVolumes_ = std::move(next);
+			volumesKey_ = key;
+			volumesOrigin_ = a_job.playerPos;
+		}
+		a_job.out.volumes = cachedVolumes_;
+	}
+
+	void VisionScanner::Publish(Job& a_job)
+	{
+		static std::uint64_t s_scanSeq = 0;
+		a_job.out.scanSeq = ++s_scanSeq;
+		lastScanDurationUs_.store(a_job.spentUs, std::memory_order_relaxed);
+		ViewStats::AddScan(a_job.frames, a_job.spentUs, a_job.out.entries.size());
+		auto             next = std::make_shared<const VisionFrameData>(std::move(a_job.out));
+		std::scoped_lock lk(mutex_);
+		frameData_.swap(next);
 	}
 }

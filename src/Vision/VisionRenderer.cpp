@@ -3,6 +3,7 @@
 #include "UI/Theme.h"
 #include "Vision/DebugDraw3D.h"
 #include "Vision/NavPathfinder.h"
+#include "Vision/ViewStats.h"
 #include "Vision/VisionRenderHelpers.h"
 
 #include <RE/B/BSNavmesh.h>
@@ -24,9 +25,6 @@ namespace Krypton::Vision
 
 		constexpr float     kPickRadius = 14.0f;
 		std::vector<Marker> s_markers;  // render thread
-
-		std::atomic<std::uint64_t> s_lastRenderUs{ 0 };
-		std::atomic<int>           s_lastVtxCount{ 0 };
 
 		class LabelPlacer
 		{
@@ -542,19 +540,7 @@ namespace Krypton::Vision
 		}
 
 		const auto rt1 = std::chrono::steady_clock::now();
-		s_lastRenderUs.store(
-			static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(rt1 - rt0).count()),
-			std::memory_order_relaxed);
-		s_lastVtxCount.store(dl->VtxBuffer.Size - vtxStart, std::memory_order_relaxed);
-	}
-
-	std::uint64_t VisionRenderer::GetLastRenderUs() noexcept
-	{
-		return s_lastRenderUs.load(std::memory_order_relaxed);
-	}
-
-	int VisionRenderer::GetLastVtxCount() noexcept
-	{
-		return s_lastVtxCount.load(std::memory_order_relaxed);
+		ViewStats::Add(ViewStats::Part::Draw, static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(rt1 - rt0).count()));
+		ViewStats::AddVertices(dl->VtxBuffer.Size - vtxStart);
 	}
 }

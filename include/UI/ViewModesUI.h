@@ -27,7 +27,8 @@ namespace Krypton::UI
 	namespace ViewModes
 	{
 		// Every game frame, also when nothing is drawn: starts and stops what the modes need.
-		void Tick(bool a_panelOpen);
+		// a_onScreen: the world itself can be seen (panel open, or no pause, menu or loading screen).
+		void Tick(bool a_panelOpen, bool a_onScreen);
 		void Draw(const Preview::SessionSnapshot& a_snap, float a_viewW, float a_viewH, bool a_panelOpen);
 		// The sound source, light or marker of the shown modes under this screen point, or 0.
 		RE::FormID MarkerAt(float a_x, float a_y);

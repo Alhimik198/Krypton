@@ -38,6 +38,7 @@ namespace Krypton::Vision
 	{
 		FixedShapeKey key;
 		HavokWireData shapes;
+		std::size_t   cap{ 0 };  // triangles allowed when it was read; a cut shape is read again when more are
 	};
 
 	using FixedShapeCache = std::unordered_map<RE::FormID, FixedShapes>;
@@ -64,7 +65,8 @@ namespace Krypton::Vision
 		const BatchScriptCache&                         a_scriptCache,
 		const std::unordered_set<RE::FormID>&           a_shadowConflicts,
 		FixedShapeCache&  a_fixedHavokCache,
-		std::size_t&                                    a_frameHavokTriBudget,
+		std::size_t&                                    a_newHavokTris,    // left to read in this scan
+		std::size_t&                                    a_shownHavokTris,  // left to show in this scan
 		int&                                            a_aiDetBudget,
 		const RE::PlayerCharacter*                      a_player,
 		const RE::NiPoint3&                             a_playerEyePos,

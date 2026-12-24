@@ -654,8 +654,9 @@ namespace Krypton::UI
 				self->InitImGui();
 			}
 			const bool panelOpen = self->IsVisible();
-			ViewModes::Tick(panelOpen);
-			if (self->imguiInitialized_ && (panelOpen || ViewModesInGame())) {
+			const bool onScreen = panelOpen || ViewModesInGame();
+			ViewModes::Tick(panelOpen, onScreen);
+			if (self->imguiInitialized_ && onScreen) {
 				self->RenderFrame();
 			}
 		} catch (const std::exception& e) {

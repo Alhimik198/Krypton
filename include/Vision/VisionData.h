@@ -286,7 +286,6 @@ namespace Krypton::Vision
 		std::shared_ptr<const VisionNavMeshData>            navMesh{ std::make_shared<const VisionNavMeshData>() };
 		std::shared_ptr<const std::vector<VisionVolumeBox>> volumes{ std::make_shared<const std::vector<VisionVolumeBox>>() };
 		VisionTelemetryHud             telemetry{};
-		std::uint64_t                  scanDurationUs{ 0 };
 		std::size_t                    totalCandidates{ 0 };
 	};
 }

@@ -65,7 +65,7 @@ namespace Krypton::World
 	const RE::BGSSoundDescriptorForm* SoundDescriptorOf(const RE::TESForm* a_base);
 	SoundInfo                         SoundOf(const RE::TESForm* a_base);
 	// Main thread. Nearest first.
-	std::vector<SoundSource> CollectSounds(const RE::NiPoint3& a_center, float a_maxDist);
+	std::vector<SoundSource> CollectSounds(const RE::NiPoint3& a_center, float a_maxDist, const std::function<bool(RE::FormType)>& a_accept);
 
 	// Sound descriptors keep only hashes of their files. The paths behind them come from an index of
 	// all sound files, built on a worker thread the first time it is asked for.

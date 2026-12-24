@@ -64,6 +64,39 @@ namespace Krypton::Vision
 			a_fn("pluginLastChange", a_s.pluginLastChange);
 		}
 
+		// Without the options that only the drawing reads: what is left decides what a scan collects.
+		VisionSettings ScanPart(VisionSettings a_s)
+		{
+			const VisionSettings d;
+			a_s.showWhenMenuClosed = d.showWhenMenuClosed;
+			a_s.avoidOverlap = d.avoidOverlap;
+			a_s.showLeaderLines = d.showLeaderLines;
+			a_s.fillOpacity = d.fillOpacity;
+			a_s.boundsShowAxes = d.boundsShowAxes;
+			a_s.aiFlatGroundMode = d.aiFlatGroundMode;
+			a_s.aiShowCone = d.aiShowCone;
+			a_s.aiShowMaxVision = d.aiShowMaxVision;
+			a_s.aiShowHearingDisc = d.aiShowHearingDisc;
+			a_s.aiShowBaselineHearing = d.aiShowBaselineHearing;
+			a_s.aiShowHearingSphere = d.aiShowHearingSphere;
+			a_s.aiShowDetectionBadge = d.aiShowDetectionBadge;
+			a_s.aiShowTargetLine = d.aiShowTargetLine;
+			a_s.audioShowDynamicSounds = d.audioShowDynamicSounds;
+			a_s.audioShowStaticRadii = d.audioShowStaticRadii;
+			a_s.lightsShowRadii = d.lightsShowRadii;
+			a_s.lightsShowInvisibleCores = d.lightsShowInvisibleCores;
+			a_s.colorByPlugin = d.colorByPlugin;
+			a_s.radarZoom = d.radarZoom;
+			a_s.radarRotateWithPlayer = d.radarRotateWithPlayer;
+			a_s.navMeshShowBorders = d.navMeshShowBorders;
+			a_s.pluginLastChange = d.pluginLastChange;
+			for (auto& l : a_s.layers) {
+				l.fillOpacity = 0.0f;
+				l.showGeometry = true;
+			}
+			return a_s;
+		}
+
 		void Clamp(VisionSettings& a_s)
 		{
 			a_s.maxDistance = std::clamp(a_s.maxDistance, 300.0f, 10000.0f);
@@ -179,6 +212,9 @@ namespace Krypton::Vision
 	void VisionConfig::SetVision(const VisionSettings& a_vision)
 	{
 		std::scoped_lock lk(lock_);
+		if (!(ScanPart(settings_) == ScanPart(a_vision))) {
+			revision_.fetch_add(1);
+		}
 		settings_ = a_vision;
 		SyncLocked();
 		dirtySinceMs_.store(NowMs());
@@ -192,7 +228,6 @@ namespace Krypton::Vision
 			mask |= settings_.modes[i] ? 1u << i : 0u;
 		}
 		modeMask_.store(mask);
-		revision_.fetch_add(1);
 		master_.store(settings_.masterEnabled);
 		radar_.store(settings_.showRadar);
 		keepActive_.store(settings_.showWhenMenuClosed);

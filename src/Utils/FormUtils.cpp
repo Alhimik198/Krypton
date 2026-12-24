@@ -8,32 +8,57 @@ namespace Krypton::FormUtils
 		bool                                        g_nativeEdidBuilt = false;
 		std::unordered_map<RE::FormID, std::string> g_nativeEdidByFormID;
 
+		void BuildNativeEditorIDs()  // g_nativeEdidMutex held
+		{
+			if (g_nativeEdidBuilt) {
+				return;
+			}
+			const auto& [map, lock] = RE::TESForm::GetAllFormsByEditorID();
+			if (!map) {
+				return;
+			}
+			RE::BSReadLockGuard guard(lock.get());
+			if (map->empty()) {
+				return;
+			}
+			g_nativeEdidByFormID.reserve(map->size());
+			for (const auto& [edid, form] : *map) {
+				const char* cstr = edid.c_str();
+				if (form && cstr && cstr[0] != '\0') {
+					g_nativeEdidByFormID.emplace(form->GetFormID(), cstr);
+				}
+			}
+			g_nativeEdidBuilt = true;
+			logger::info("[FormUtils] Built reverse native EditorID index ({} entries).", g_nativeEdidByFormID.size());
+		}
+
 		std::string LookupNativeEditorID(RE::FormID a_formID)
 		{
 			if (a_formID == 0) {
 				return {};
 			}
 			std::scoped_lock lk(g_nativeEdidMutex);
-			if (!g_nativeEdidBuilt) {
-				const auto& [map, lock] = RE::TESForm::GetAllFormsByEditorID();
-				if (map && !map->empty()) {
-					RE::BSReadLockGuard guard(lock.get());
-					g_nativeEdidByFormID.reserve(map->size());
-					for (const auto& [edid, form] : *map) {
-						const char* cstr = edid.c_str();
-						if (form && cstr && cstr[0] != '\0') {
-							g_nativeEdidByFormID.emplace(form->GetFormID(), cstr);
-						}
-					}
-					g_nativeEdidBuilt = true;
-					logger::info("[FormUtils] Built reverse native EditorID index ({} entries).", g_nativeEdidByFormID.size());
-				}
-			}
+			BuildNativeEditorIDs();
 			if (const auto it = g_nativeEdidByFormID.find(a_formID); it != g_nativeEdidByFormID.end()) {
 				return it->second;
 			}
 			return {};
 		}
+	}
+
+	void PrepareEditorIDs()
+	{
+		static std::once_flag s_once;
+		std::call_once(s_once, []() {
+			std::thread([]() {
+				try {
+					std::scoped_lock lk(g_nativeEdidMutex);
+					BuildNativeEditorIDs();
+				} catch (const std::exception& e) {
+					logger::error("[FormUtils] EditorID index failed: {}", e.what());
+				}
+			}).detach();
+		});
 	}
 
 	std::string Trim(std::string_view a_str)

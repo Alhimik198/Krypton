@@ -4,6 +4,7 @@
 #include "UI/Localization.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
+#include "Vision/ViewStats.h"
 #include "Vision/VisionConfig.h"
 
 #include <RE/B/BSEffectShaderData.h>
@@ -16,7 +17,8 @@
 // last changed them), with a legend to show / hide each plugin. The glow is X-Ray's object highlight
 // (ClickLight style): an effect-shader fill + rim set on the model's geometry, one shader per color;
 // geometry that already carries another effect (a spell, a shader from another mod) is left alone,
-// and only our own shaders are ever removed. Gathered and applied on the main thread twice a second.
+// and only our own shaders are ever removed. Gathered on the main thread twice a second while the player
+// moves, less often otherwise; new glows are put on a few at a time, the nearest first.
 
 namespace Krypton::UI::PluginHighlight
 {
@@ -25,7 +27,10 @@ namespace Krypton::UI::PluginHighlight
 		namespace B = Krypton::Building;
 
 		constexpr std::size_t kMaxObjects = 600;
+		constexpr std::size_t kMaxLabels = 120;
 		constexpr auto        kRefresh = std::chrono::milliseconds(500);
+		constexpr auto        kRefreshStill = std::chrono::milliseconds(1500);  // nothing moved: only for objects that appeared
+		constexpr auto        kGlowBudget = std::chrono::microseconds(1500);     // putting glows on, per frame
 		constexpr const char* kInGame = "(created in game)";
 
 		struct Item
@@ -44,9 +49,20 @@ namespace Krypton::UI::PluginHighlight
 
 		struct Shared
 		{
-			std::mutex             lock;
-			std::vector<Item>      items;
-			std::vector<PluginRow> plugins;
+			std::mutex                              lock;
+			std::shared_ptr<const std::vector<Item>> items{ std::make_shared<const std::vector<Item>>() };  // nearest first
+			std::vector<PluginRow>                  plugins;
+		};
+
+		// What the last collection was made for (render thread).
+		struct Request
+		{
+			float                 radius{ -1.0f };
+			bool                  lastChange{ false };
+			std::uint8_t          types{ 0 };
+			std::set<std::string> hidden;
+
+			bool operator==(const Request&) const = default;
 		};
 
 		Shared& Data()
@@ -67,6 +83,9 @@ namespace Krypton::UI::PluginHighlight
 		std::atomic<bool>                     g_pending{ false };
 		std::chrono::steady_clock::time_point g_last{};
 		bool                                  g_wasEnabled{ false };
+		std::atomic<bool>                     g_unfinished{ false };  // glows still to put on
+		Request                               g_request;
+		RE::NiPoint3                          g_lastPos{};
 
 		ImVec4 Rgb(std::size_t a_order)
 		{
@@ -89,18 +108,36 @@ namespace Krypton::UI::PluginHighlight
 		class Tinter
 		{
 		public:
-			// a_want: reference -> load order position (its color). Everything else loses our glow.
-			void Apply(const std::unordered_map<RE::FormID, std::size_t>& a_want)
+			// a_want: references, nearest first, and their load order position (the color). Everything else loses our glow.
+			void Apply(std::vector<std::pair<RE::FormID, std::size_t>> a_want)
 			{
+				std::unordered_set<RE::FormID> ids;
+				ids.reserve(a_want.size());
+				for (const auto& w : a_want) {
+					ids.insert(w.first);
+				}
 				for (auto it = applied_.begin(); it != applied_.end();) {
-					if (a_want.contains(it->first)) {
+					if (ids.contains(it->first)) {
 						++it;
 						continue;
 					}
 					Clear(it->first, it->second.root);
 					it = applied_.erase(it);
 				}
-				for (const auto& [id, order] : a_want) {
+				want_ = std::move(a_want);
+				next_ = 0;
+				Continue();
+			}
+
+			// Puts on as many glows as fit the time; Unfinished() until all are on.
+			void Continue()
+			{
+				const auto until = std::chrono::steady_clock::now() + kGlowBudget;
+				for (; next_ < want_.size(); ++next_) {
+					if (std::chrono::steady_clock::now() >= until) {
+						break;
+					}
+					const auto [id, order] = want_[next_];
 					auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
 					auto* root = ref && !ref->IsDeleted() && ref->Is3DLoaded() ? ref->Get3D(false) : nullptr;
 					if (!root) {
@@ -124,7 +161,11 @@ namespace Krypton::UI::PluginHighlight
 					Clear(id, entry.root);
 				}
 				applied_.clear();
+				want_.clear();
+				next_ = 0;
 			}
+
+			bool Unfinished() const { return next_ < want_.size(); }
 
 		private:
 			struct Entry
@@ -202,6 +243,8 @@ namespace Krypton::UI::PluginHighlight
 			std::unordered_map<std::size_t, RE::BSTSmartPointer<RE::BSEffectShaderData>> shaders_;
 			std::unordered_set<const RE::BSEffectShaderData*>                           ours_;
 			std::unordered_map<RE::FormID, Entry>                                        applied_;
+			std::vector<std::pair<RE::FormID, std::size_t>>                              want_;
+			std::size_t                                                                  next_{ 0 };
 		};
 
 		Tinter& T()
@@ -218,22 +261,25 @@ namespace Krypton::UI::PluginHighlight
 			if (!tes || !player || !dh) {
 				return;
 			}
-			std::unordered_map<std::string, std::size_t> order;
-			std::size_t                                  i = 0;
-			for (auto* f : dh->files) {
-				if (f) {
-					order.emplace(std::string{ f->GetFilename() }, i++);
+			// The load order does not change while the game runs.
+			static const auto order = [&]() {
+				std::unordered_map<const RE::TESFile*, std::size_t> out;
+				for (const auto* f : dh->files) {
+					if (f) {
+						out.emplace(f, out.size());
+					}
 				}
-			}
+				return out;
+			}();
 			struct Found
 			{
 				RE::FormID refID;
 				Item       item;
 			};
-			std::vector<Found>                             found;
-			std::vector<PluginRow>                         plugins;
-			std::unordered_map<std::string, std::uint16_t> index;
-			const auto                                     origin = player->GetPosition();
+			std::vector<Found>                                     found;
+			std::vector<PluginRow>                                 plugins;
+			std::unordered_map<const RE::TESFile*, std::uint16_t> index;  // null: created in game
+			const auto                                             origin = player->GetPosition();
 			tes->ForEachReferenceInRange(player, a_radius, [&](RE::TESObjectREFR* a_ref) {
 				if (!a_ref || a_ref == player || a_ref->IsDisabled() || a_ref->IsDeleted() || !a_ref->Get3D()) {
 					return RE::BSContainer::ForEachResult::kContinue;
@@ -242,60 +288,82 @@ namespace Krypton::UI::PluginHighlight
 				if (!base || (Vision::ClassifyFormTypeBit(base->GetFormType()) & a_types) == 0) {
 					return RE::BSContainer::ForEachResult::kContinue;
 				}
-				std::string name;
-				if (a_ref->IsDynamicForm()) {
-					name = kInGame;
-				} else if (auto* file = a_ref->GetFile(a_lastChange ? -1 : 0); file) {
-					name = file->GetFilename();
-				} else {
-					return RE::BSContainer::ForEachResult::kContinue;
+				const RE::TESFile* file = nullptr;
+				if (!a_ref->IsDynamicForm()) {
+					file = a_ref->GetFile(a_lastChange ? -1 : 0);
+					if (!file) {
+						return RE::BSContainer::ForEachResult::kContinue;
+					}
 				}
-				auto [it, added] = index.try_emplace(name, static_cast<std::uint16_t>(plugins.size()));
+				auto [it, added] = index.try_emplace(file, static_cast<std::uint16_t>(plugins.size()));
 				if (added) {
-					const auto o = order.find(name);
-					plugins.push_back({ name, 0, o != order.end() ? o->second : order.size() + plugins.size() });
+					const auto o = order.find(file);
+					plugins.push_back({ file ? std::string(file->GetFilename()) : std::string(kInGame), 0, o != order.end() ? o->second : order.size() + plugins.size() });
 				}
 				++plugins[it->second].count;
 				const auto box = B::MakeBox(base, a_ref->GetPosition(), a_ref->GetAngle(), a_ref->GetScale());
 				found.push_back({ a_ref->GetFormID(), { { box.center.x, box.center.y, box.Top() }, it->second, box.center.GetDistance(origin) } });
 				return RE::BSContainer::ForEachResult::kContinue;
 			});
-			std::ranges::sort(found, {}, [](const Found& f) { return f.item.dist; });
-			if (found.size() > kMaxObjects) {
-				found.resize(kMaxObjects);
-			}
-			std::unordered_map<RE::FormID, std::size_t> want;
-			std::vector<Item>                           items;
+			const auto count = std::min(found.size(), kMaxObjects);
+			std::ranges::partial_sort(found, found.begin() + static_cast<std::ptrdiff_t>(count), {}, [](const Found& f) { return f.item.dist; });
+			found.resize(count);
+			std::vector<std::pair<RE::FormID, std::size_t>> want;
+			std::vector<Item>                               items;
+			want.reserve(count);
+			items.reserve(count);
 			for (const auto& f : found) {
 				const auto& p = plugins[f.item.plugin];
 				if (!a_hidden.contains(p.name)) {
-					want.emplace(f.refID, p.order);
+					want.emplace_back(f.refID, p.order);
 					items.push_back(f.item);
 				}
 			}
-			T().Apply(want);
+			T().Apply(std::move(want));
 			auto&            d = Data();
 			std::scoped_lock lk(d.lock);
-			d.items = std::move(items);
+			d.items = std::make_shared<const std::vector<Item>>(std::move(items));
 			d.plugins = std::move(plugins);
 		}
 
 		void RequestCollect(const Vision::VisionSettings& a_cfg)
 		{
-			const auto now = std::chrono::steady_clock::now();
-			if (now - g_last < kRefresh || g_pending.exchange(true)) {
+			if (g_pending.load()) {
 				return;
 			}
-			g_last = now;
-			Core::QueueMainTask([radius = a_cfg.EffectiveLayerDistance(kMode), last = a_cfg.pluginLastChange,
-									types = a_cfg.layers[static_cast<std::size_t>(kMode)].typeMask, hidden = Hidden()]() {
+			Request     want{ a_cfg.EffectiveLayerDistance(kMode), a_cfg.pluginLastChange, a_cfg.layers[static_cast<std::size_t>(kMode)].typeMask, Hidden() };
+			const auto  now = std::chrono::steady_clock::now();
+			const auto* player = RE::PlayerCharacter::GetSingleton();
+			const auto  pos = player ? player->GetPosition() : RE::NiPoint3{};
+			const bool  moved = pos.GetDistance(g_lastPos) > 64.0f;
+			const bool  collect = now - g_last >= ((moved || !(want == g_request)) ? kRefresh : kRefreshStill);
+			if (!collect && !g_unfinished.load()) {
+				return;
+			}
+			if (collect) {
+				g_last = now;
+				g_lastPos = pos;
+				g_request = want;
+			}
+			g_pending.store(true);
+			Core::QueueMainTask([collect, want = std::move(want)]() {
+				struct Release
+				{
+					~Release()
+					{
+						g_unfinished.store(T().Unfinished());
+						g_pending.store(false);
+					}
+				} release;
+				Vision::ViewStats::Timer timer(Vision::ViewStats::Part::PluginColors);
 				// Switched off while this was waiting: do not put the glow back on.
-				if (Vision::VisionConfig::GetSingleton()->IsModeOn(kMode)) {
-					Collect(radius, last, types, hidden);
-				} else {
+				if (!Vision::VisionConfig::GetSingleton()->IsModeOn(kMode)) {
 					T().ClearAll();
+				} else if (collect) {
+					Collect(want.radius, want.lastChange, want.types, want.hidden);
+				} else {
+					T().Continue();
 				}
-				g_pending.store(false);
 			});
 		}
 	}
@@ -374,7 +442,7 @@ namespace Krypton::UI::PluginHighlight
 		g_wasEnabled = false;
 		Core::QueueMainTask([]() { T().ClearAll(); });
 		std::scoped_lock lk(Data().lock);
-		Data().items.clear();
+		Data().items = std::make_shared<const std::vector<Item>>();
 	}
 
 	void DrawOverlay(float a_viewW, float a_viewH)
@@ -390,23 +458,29 @@ namespace Krypton::UI::PluginHighlight
 		if (!cfg.layers[static_cast<std::size_t>(kMode)].showLabels || !cam || a_viewW <= 1.0f || a_viewH <= 1.0f) {
 			return;
 		}
-		std::vector<Item>      items;
-		std::vector<PluginRow> plugins;
+		std::shared_ptr<const std::vector<Item>> items;
+		std::vector<PluginRow>                   plugins;
 		{
 			auto&            d = Data();
 			std::scoped_lock lk(d.lock);
 			items = d.items;
 			plugins = d.plugins;
 		}
-		auto* dl = ImGui::GetBackgroundDrawList();
-		for (const auto& item : items) {
+		auto*       dl = ImGui::GetBackgroundDrawList();
+		std::size_t drawn = 0;
+		for (const auto& item : *items) {
+			if (drawn >= kMaxLabels) {
+				break;
+			}
 			if (item.plugin >= plugins.size()) {
 				continue;
 			}
 			float sx = 0.0f, sy = 0.0f, sz = 0.0f;
-			if (!RE::NiCamera::WorldPtToScreenPt3(cam->GetRuntimeData().worldToCam, cam->GetRuntimeData2().port, item.top, sx, sy, sz, 1e-5f) || sz <= 0.0f) {
+			if (!RE::NiCamera::WorldPtToScreenPt3(cam->GetRuntimeData().worldToCam, cam->GetRuntimeData2().port, item.top, sx, sy, sz, 1e-5f) || sz <= 0.0f ||
+				sx < -0.1f || sx > 1.1f || sy < -0.05f || sy > 1.05f) {
 				continue;
 			}
+			++drawn;
 			const auto&  name = plugins[item.plugin].name;
 			const ImVec2 ts = ImGui::CalcTextSize(name.c_str());
 			const ImVec2 p(sx * a_viewW - ts.x * 0.5f, (1.0f - sy) * a_viewH - ts.y - 4.0f);

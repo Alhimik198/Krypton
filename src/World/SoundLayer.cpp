@@ -102,7 +102,7 @@ namespace Krypton::World
 		return out;
 	}
 
-	std::vector<SoundSource> CollectSounds(const RE::NiPoint3& a_center, float a_maxDist)
+	std::vector<SoundSource> CollectSounds(const RE::NiPoint3& a_center, float a_maxDist, const std::function<bool(RE::FormType)>& a_accept)
 	{
 		std::vector<SoundSource> out;
 		auto*                    tes = RE::TES::GetSingleton();
@@ -110,47 +110,49 @@ namespace Krypton::World
 		if (!tes || !player) {
 			return out;
 		}
+		// The nearest ones first; names and radii are looked up only for those that are kept.
+		std::vector<std::pair<float, RE::TESObjectREFR*>> nearest;
 		tes->ForEachReferenceInRange(player, a_maxDist, [&](RE::TESObjectREFR* a_ref) {
-			if (!a_ref || a_ref->IsDisabled() || a_ref->IsDeleted() || a_ref->IsActor()) {
-				return RE::BSContainer::ForEachResult::kContinue;
+			if (a_ref && !a_ref->IsDisabled() && !a_ref->IsDeleted() && !a_ref->IsActor()) {
+				if (const auto* base = a_ref->GetBaseObject(); SoundDescriptorOf(base) && a_accept(base->GetFormType())) {
+					nearest.emplace_back(a_ref->GetPosition().GetDistance(a_center), a_ref);
+				}
 			}
-			auto* base = a_ref->GetBaseObject();
-			auto  info = SoundOf(base);
-			if (!info.valid) {
-				return RE::BSContainer::ForEachResult::kContinue;
-			}
+			return RE::BSContainer::ForEachResult::kContinue;
+		});
+		const auto count = std::min(nearest.size(), kMaxSounds);
+		std::ranges::partial_sort(nearest, nearest.begin() + static_cast<std::ptrdiff_t>(count), {}, &std::pair<float, RE::TESObjectREFR*>::first);
+		nearest.resize(count);
+		out.reserve(count);
+		const auto* engine = Runtime::SoundAttachEngine::GetSingleton();
+		for (const auto& [dist, ref] : nearest) {
+			auto*       base = ref->GetBaseObject();
 			SoundSource s;
-			s.refID = a_ref->GetFormID();
+			s.sound = SoundOf(base);
+			s.refID = ref->GetFormID();
 			s.baseID = base->GetFormID();
 			s.baseType = base->GetFormType();
-			s.pos = a_ref->GetPosition();
+			s.pos = ref->GetPosition();
 			s.label = NameOf(base);
-			s.plugin = a_ref->IsDynamicForm() ? std::string{} : FormUtils::GetPluginName(a_ref);
+			s.plugin = ref->IsDynamicForm() ? std::string{} : FormUtils::GetPluginName(ref);
 			s.marker = base->GetFormType() == RE::FormType::Sound;
-			s.sound = std::move(info);
 			if (!s.sound.fileKeys.empty()) {
 				s.file = SoundFiles::Find(s.sound.fileKeys.front());
 			}
-			if (const auto* er = a_ref->extraList.GetByType<RE::ExtraRadius>(); er && er->radius > 1.0f) {
+			if (const auto* er = ref->extraList.GetByType<RE::ExtraRadius>(); er && er->radius > 1.0f) {
 				s.sound.maxRadius = er->radius;
 				s.sound.minRadius = std::min(s.sound.minRadius, er->radius);
 				s.ownRadius = true;
 			}
-			if (const auto* es = a_ref->extraList.GetByType<RE::ExtraSound>(); es) {
+			if (const auto* es = ref->extraList.GetByType<RE::ExtraSound>(); es) {
 				s.playing = es->handle.IsPlaying();
 			}
-			const auto* engine = Runtime::SoundAttachEngine::GetSingleton();
 			s.known = Runtime::SoundAttachEngine::CanMute(base);
 			s.muted = engine->IsMuted(s.refID);
-			s.ruled = engine->ShouldApplyToRef(a_ref);
+			s.ruled = engine->ShouldApplyToRef(ref);
 			s.playing = s.playing && !s.muted;
-			s.dist = s.pos.GetDistance(a_center);
+			s.dist = dist;
 			out.push_back(std::move(s));
-			return RE::BSContainer::ForEachResult::kContinue;
-		});
-		std::ranges::sort(out, {}, &SoundSource::dist);
-		if (out.size() > kMaxSounds) {
-			out.resize(kMaxSounds);
 		}
 		return out;
 	}

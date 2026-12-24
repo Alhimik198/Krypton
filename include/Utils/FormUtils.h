@@ -16,6 +16,8 @@ namespace Krypton::FormUtils
 
 	const RE::TESFile* GetMasterFile(const RE::TESForm* a_form);
 	std::string        GetPluginName(const RE::TESForm* a_form);
+	// Builds the index behind GetEditorID on another thread, once: it takes about 0.1 s in a big load order.
+	void PrepareEditorIDs();
 	std::string        GetEditorID(const RE::TESForm* a_form);
 	std::string        FormatBosFormSpec(const RE::TESForm* a_form);
 	std::string        FormatHexFormID(RE::FormID a_formID);

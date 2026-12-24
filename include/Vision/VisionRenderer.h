@@ -18,8 +18,5 @@ namespace Krypton::Vision
 
 		// The sound source, light or marker drawn under this screen point in the last frame, or 0.
 		static RE::FormID MarkerAt(float a_x, float a_y);
-
-		static std::uint64_t GetLastRenderUs() noexcept;
-		static int           GetLastVtxCount() noexcept;
 	};
 }

@@ -2,6 +2,8 @@
 #include "Preview/PreviewSession.h"
 #include "UI/PanelRegistry.h"
 #include "UI/ViewModesUI.h"
+#include "Utils/FormUtils.h"
+#include "Vision/ViewStats.h"
 #include "Vision/NavPathfinder.h"
 #include "Vision/VisionConfig.h"
 #include "Vision/VisionRenderer.h"
@@ -30,8 +32,11 @@ namespace Krypton::UI::ViewModes
 		std::atomic<bool> g_resolvePending{ false };
 	}
 
-	void Tick(bool a_panelOpen)
+	void Tick(bool a_panelOpen, bool a_onScreen)
 	{
+		if (a_panelOpen) {
+			FormUtils::PrepareEditorIDs();  // in the background, before a mode or a list needs them
+		}
 		auto* mgr = Vision::VisionConfig::GetSingleton();
 		PluginHighlight::ReleaseIfOff(a_panelOpen);
 		mgr->MaybeSave();
@@ -50,10 +55,16 @@ namespace Krypton::UI::ViewModes
 			World::PlayingSounds::SetEnabled(listen);
 		}
 
+		Vision::ViewStats::Tick(a_onScreen && (scan || (shown && mgr->IsModeOn(Vision::VisionMode::PluginColors))));
+		if (!a_onScreen) {
+			return;  // a pause, a menu or a loading screen: what was found stays, nothing new is collected
+		}
+
 		const auto now = Clock::now();
 		if (listen && now - g.lastResolve > std::chrono::milliseconds(100) && !g_resolvePending.exchange(true)) {
 			g.lastResolve = now;
 			Core::QueueMainTask([]() {
+				Vision::ViewStats::Timer timer(Vision::ViewStats::Part::PlayedSounds);
 				World::PlayingSounds::Resolve();
 				g_resolvePending.store(false);
 			});
@@ -62,13 +73,13 @@ namespace Krypton::UI::ViewModes
 			return;
 		}
 		// A changed setting is seen at once, but a dragged slider does not cause a scan per frame.
+		bool force = false;
 		if (const auto rev = mgr->Revision(); rev != g.revision && now - g.lastForce > std::chrono::milliseconds(150)) {
 			g.revision = rev;
 			g.lastForce = now;
-			Vision::VisionScanner::GetSingleton()->ForceScan();
-		} else {
-			Vision::VisionScanner::GetSingleton()->RequestScanIfDue(a_panelOpen);
+			force = true;
 		}
+		Vision::VisionScanner::GetSingleton()->Update(a_panelOpen, force);
 	}
 
 	void Draw(const Preview::SessionSnapshot& a_snap, float a_viewW, float a_viewH, bool a_panelOpen)
@@ -80,7 +91,11 @@ namespace Krypton::UI::ViewModes
 		const auto cfg = Vision::VisionConfig::GetSingleton()->GetVision();
 		const auto frame = Vision::VisionScanner::GetSingleton()->GetSnapshot();
 		Vision::VisionRenderer::Render(*frame, cfg, a_viewW, a_viewH, a_panelOpen, a_snap.active ? a_snap.report.refFormID : 0);
+		if (!cfg.showRadar) {
+			return;
+		}
 		static const std::string s_noKey;
+		Vision::ViewStats::Timer timer(Vision::ViewStats::Part::DrawRadar);
 		Radar::Draw(*frame, cfg, PanelContext{ a_snap, s_noKey }, a_panelOpen);
 	}
 

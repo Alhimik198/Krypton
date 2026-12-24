@@ -145,7 +145,8 @@ namespace Krypton::Vision
 		const BatchScriptCache&                         a_scriptCache,
 		const std::unordered_set<RE::FormID>&           a_shadowConflicts,
 		FixedShapeCache&  a_fixedHavokCache,
-		std::size_t&                                    a_frameHavokTriBudget,
+		std::size_t&                                    a_newHavokTris,
+		std::size_t&                                    a_shownHavokTris,
 		int&                                            a_aiDetBudget,
 		const RE::PlayerCharacter*                      a_player,
 		const RE::NiPoint3&                             a_playerEyePos,
@@ -268,7 +269,47 @@ namespace Krypton::Vision
 							case RE::hkpMotion::MotionType::kCharacter: e.physicsMotionType = "Character"; break;
 							default: e.physicsMotionType = "Inertia"; break;
 							}
-							if (a_cfg.physicsShowAABB) {
+							bool overLimit = false;
+							if (a_cfg.physicsShowExactShapes) {
+								const bool        isFixed = (hkpRb->motion.type.get() == RE::hkpMotion::MotionType::kFixed);
+								const std::size_t wanted = (a_isSelected || a_dist < 800.0f) ? 256 : 72;
+								const auto        read = [&](HavokWireData& a_out) {
+									const std::size_t cap = std::min(wanted, a_newHavokTris);
+									HavokShapeExtractor::ExtractRigidBodyGeometry(rb, a_out, cap);
+									a_newHavokTris -= std::min(a_newHavokTris, a_out.triangles.size());
+									return cap;
+								};
+								if (isFixed) {
+									// The shapes are in world space: an object moved with Krypton needs new ones.
+									const FixedShapeKey key{ pos, a_ref->GetAngle(), e.scale };
+									auto                it = a_fixedHavokCache.find(e.refFormID);
+									const bool          same = it != a_fixedHavokCache.end() && it->second.key == key;
+									// A shape that was cut short is read again when more of it may be shown.
+									const bool complete = same && (!it->second.shapes.truncated || it->second.cap >= wanted);
+									if (!complete && a_newHavokTris > (same ? it->second.cap : 0)) {
+										FixedShapes fresh{ key, {}, 0 };
+										fresh.cap = read(fresh.shapes);
+										if (a_fixedHavokCache.size() >= 512 && it == a_fixedHavokCache.end()) {
+											a_fixedHavokCache.clear();
+										}
+										it = a_fixedHavokCache.insert_or_assign(e.refFormID, std::move(fresh)).first;
+									}
+									if (it != a_fixedHavokCache.end() && it->second.key == key) {
+										e.physicsShapes = it->second.shapes;
+									}
+								} else if (a_newHavokTris > 0) {
+									read(e.physicsShapes);
+								}
+								// Every triangle is drawn every frame: beyond the limit an object gets a box.
+								const auto tris = e.physicsShapes.triangles.size();
+								if (tris > a_shownHavokTris && !a_isSelected) {
+									e.physicsShapes = {};
+									overLimit = true;
+								} else {
+									a_shownHavokTris -= std::min(a_shownHavokTris, tris);
+								}
+							}
+							if (a_cfg.physicsShowAABB || overLimit) {
 								RE::hkAabb aabb{};
 								rb->GetAabbWorldspace(aabb);
 								const auto* mn = reinterpret_cast<const float*>(&aabb.min.quad);
@@ -281,31 +322,6 @@ namespace Krypton::Vision
 									e.physicsAabbMax[0] = mx[0] * invScale;
 									e.physicsAabbMax[1] = mx[1] * invScale;
 									e.physicsAabbMax[2] = mx[2] * invScale;
-								}
-							}
-							if (a_cfg.physicsShowExactShapes && a_frameHavokTriBudget > 0) {
-								const bool isFixed = (hkpRb->motion.type.get() == RE::hkpMotion::MotionType::kFixed);
-								if (isFixed) {
-									// The shapes are in world space: an object moved with Krypton needs new ones.
-									const FixedShapeKey key{ pos, a_ref->GetAngle(), e.scale };
-									if (const auto cit = a_fixedHavokCache.find(e.refFormID); cit != a_fixedHavokCache.end() && cit->second.key == key) {
-										e.physicsShapes = cit->second.shapes;
-									} else {
-										const std::size_t bodyCap = (a_isSelected || a_dist < 800.0f) ? 256 : 72;
-										const std::size_t cap = std::min(bodyCap, a_frameHavokTriBudget);
-										HavokShapeExtractor::ExtractRigidBodyGeometry(rb, e.physicsShapes, cap);
-										const std::size_t used = e.physicsShapes.triangles.size();
-										a_frameHavokTriBudget = (used >= a_frameHavokTriBudget) ? 0 : (a_frameHavokTriBudget - used);
-										if (a_fixedHavokCache.size() < 256) {
-											a_fixedHavokCache.insert_or_assign(e.refFormID, FixedShapes{ key, e.physicsShapes });
-										}
-									}
-								} else {
-									const std::size_t bodyCap = (a_isSelected || a_dist < 800.0f) ? 256 : 72;
-									const std::size_t cap = std::min(bodyCap, a_frameHavokTriBudget);
-									HavokShapeExtractor::ExtractRigidBodyGeometry(rb, e.physicsShapes, cap);
-									const std::size_t used = e.physicsShapes.triangles.size();
-									a_frameHavokTriBudget = (used >= a_frameHavokTriBudget) ? 0 : (a_frameHavokTriBudget - used);
 								}
 							}
 						}
