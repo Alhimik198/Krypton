@@ -1,4 +1,5 @@
 #include "UI/EffectsCommon.h"
+#include "World/WorldLayers.h"
 
 namespace Krypton::UI::EffectsTabs
 {
@@ -26,7 +27,7 @@ namespace Krypton::UI::EffectsTabs
 			const auto normSpec = Runtime::NormalizeSpecKey(a_spec);
 			if (std::ranges::any_of(s_edited.sounds, [&](const auto& e) { return e.soundSpec == normSpec; })) {
 				Widgets::Notify(Tr("This sound is already on the object."));
-				return;
+				return false;
 			}
 			StopAuditions();
 			Runtime::SoundAttachment s;
@@ -38,13 +39,78 @@ namespace Krypton::UI::EffectsTabs
 			s_edited.sounds.push_back(std::move(s));
 			s_edited.enabled = true;
 			changed = true;
+			return true;
 		};
 		auto listen = [](RE::FormID a_id, float a_vol) { Queue([a_id, a_vol]() { Session()->TestPlaySound(a_id, a_vol); }); };
-		const bool playingAny = a_snap.auditionSoundID != 0;
+		// The object's own constant sound: silencing it and adding another one is a replacement.
+		static RE::FormID       s_ownBase = 0;
+		static World::SoundInfo s_own;
+		static std::string      s_ownFile;
+		static bool             s_ownCanMute = false;
+		if (s_ownBase != r.currentBaseID) {
+			s_ownBase = r.currentBaseID;
+			const auto* base = RE::TESForm::LookupByID(r.currentBaseID);
+			s_own = World::SoundOf(base);
+			s_ownCanMute = s_own.valid && Runtime::SoundAttachEngine::CanMute(base);
+			s_ownFile.clear();
+		}
+		if (s_own.valid && s_ownFile.empty() && !s_own.fileKeys.empty()) {
+			s_ownFile = World::SoundFiles::Find(s_own.fileKeys.front());
+		}
+		if (s_own.valid) {
+			ImGui::TextColored(kAccent, "%s", Tr("Own sound of the object"));
+			ImGui::SameLine();
+			ImGui::TextUnformatted(s_own.descriptorName.c_str());
+			if (!s_ownFile.empty()) {
+				Widgets::Tooltip(s_ownFile.c_str());
+			}
+			ImGui::SameLine();
+			if (ImGui::SmallButton(a_snap.auditionSoundID == s_own.descriptor ? Tr("Stop##own") : Tr("Listen##own"))) {
+				listen(s_own.descriptor, 1.0f);
+			}
+			if (s_ownCanMute) {
+				if (ImGui::Checkbox(Tr("Silence it"), &s_edited.muteOriginal)) {
+					s_edited.enabled = changed = true;
+				}
+				Widgets::Tooltip(Tr("Always, whatever the conditions of the sounds below. Untick to bring the sound back."));
+				ImGui::SameLine();
+				ImGui::TextColored(kMuted, "%s", Tr("\"Replace\" in the list below silences it and plays the chosen sound instead."));
+			} else {
+				ImGui::TextColored(kWarn, "%s", Tr("This kind of object cannot be silenced: sounds can only be added to it."));
+			}
+		} else {
+			ImGui::TextColored(kMuted, "%s", Tr("The object has no constant sound of its own. Sounds of its animations and scripts cannot be replaced here."));
+			if (s_edited.muteOriginal && ImGui::Checkbox(Tr("Silence it"), &s_edited.muteOriginal)) {
+				changed = true;
+			}
+		}
+		// Replacing again swaps the sound put in place of the own one, it does not pile them up.
+		auto replaceSound = [&](std::string_view a_spec, std::string_view a_name, RE::FormID a_id) {
+			auto old = s_edited.sounds;
+			if (s_edited.muteOriginal && old.size() == 1) {
+				s_edited.sounds.clear();
+			}
+			if (attachSound(a_spec, a_name, a_id)) {
+				s_edited.muteOriginal = true;
+			} else {
+				s_edited.sounds = std::move(old);
+			}
+		};
+		auto rowActions = [&](std::string_view a_spec, std::string_view a_name, RE::FormID a_id) {
+			if (s_ownCanMute) {
+				if (ImGui::SmallButton(Tr("Replace##snR"))) replaceSound(a_spec, a_name, a_id);
+				Widgets::Tooltip(Tr("Plays this sound instead of the object's own one."));
+				ImGui::SameLine(0.0f, 3.0f);
+			}
+			if (ImGui::SmallButton(Tr("Add"))) attachSound(a_spec, a_name, a_id);
+		};
+		const float actionW = s_ownCanMute ? 160.0f : 76.0f;
+		const bool  playingAny = a_snap.auditionSoundID != 0;
 
 		const bool hasSaved = a_snap.hasSavedSoundForTarget;
 		DrawAppliedHeader("sn", Tr("On this object"), s_edited.sounds.size(), hasSaved, [&]() {
 			s_edited.sounds.clear();
+			s_edited.muteOriginal = false;
 			s_suppress = 4;
 			Queue([]() { Session()->RemoveActiveSounds(); });
 		});
@@ -83,8 +149,8 @@ namespace Krypton::UI::EffectsTabs
 				ImGui::SameLine(0.0f, 3.0f);
 				changed |= DrawConditionSelector("snC", snd.condition, 120.0f);
 				ImGui::TableNextColumn();
-				const bool removed = RemoveRowButton(s_edited.sounds.size() <= 1 && hasSaved, [&, i]() {
-					if (s_edited.sounds.size() <= 1) {
+				const bool removed = RemoveRowButton(s_edited.sounds.size() <= 1 && !s_edited.muteOriginal && hasSaved, [&, i]() {
+					if (s_edited.sounds.size() <= 1 && !s_edited.muteOriginal) {
 						s_edited.sounds.clear();
 						s_suppress = 4;
 						Queue([]() { Session()->RemoveActiveSounds(); });
@@ -125,7 +191,7 @@ namespace Krypton::UI::EffectsTabs
 					ImGui::TableSetupColumn(Tr("Type"), ImGuiTableColumnFlags_WidthFixed, 54.0f);
 					ImGui::TableSetupColumn(Tr("Group"), ImGuiTableColumnFlags_WidthFixed, 60.0f);
 					ImGui::TableSetupColumn(Tr("Plugin"), ImGuiTableColumnFlags_WidthStretch, 0.55f);
-					ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, 76.0f);
+					ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, actionW);
 					ImGui::TableHeadersRow();
 					ImGuiListClipper clip;
 					clip.Begin(static_cast<int>(s_st.rows.size()));
@@ -153,7 +219,7 @@ namespace Krypton::UI::EffectsTabs
 							ImGui::TableNextColumn();
 							ImGui::TextColored(kMuted, "%s", e.plugin.c_str());
 							ImGui::TableNextColumn();
-							if (ImGui::SmallButton(Tr("Add"))) attachSound(e.formSpec, e.editorID, e.formID);
+							rowActions(e.formSpec, e.editorID, e.formID);
 							ImGui::SameLine(0.0f, 3.0f);
 							const bool inLib = lib->ContainsSound(e.formSpec);
 							if (LibraryStar(inLib)) {
@@ -179,7 +245,7 @@ namespace Krypton::UI::EffectsTabs
 					ImGui::TableSetupColumn(Tr("Sound"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
 					ImGui::TableSetupColumn(Tr("Group"), ImGuiTableColumnFlags_WidthFixed, 70.0f);
 					ImGui::TableSetupColumn(Tr("Plugin"), ImGuiTableColumnFlags_WidthFixed, 110.0f);
-					ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, 76.0f);
+					ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, actionW);
 					ImGui::TableHeadersRow();
 					for (int i = 0; i < static_cast<int>(favs.size()); ++i) {
 						const auto&      f = favs[i];
@@ -198,7 +264,7 @@ namespace Krypton::UI::EffectsTabs
 						ImGui::TableNextColumn();
 						ImGui::TextColored(kMuted, "%s", f.plugin.c_str());
 						ImGui::TableNextColumn();
-						if (ImGui::SmallButton(Tr("Add"))) attachSound(f.formSpec, f.name, id);
+						rowActions(f.formSpec, f.name, id);
 						ImGui::SameLine(0.0f, 3.0f);
 						if (ImGui::SmallButton("x")) {
 							std::string msg;
@@ -225,7 +291,7 @@ namespace Krypton::UI::EffectsTabs
 					ImGui::TableSetupColumn(Tr("Distance"), ImGuiTableColumnFlags_WidthFixed, 64.0f);
 					ImGui::TableSetupColumn(Tr("Source"), ImGuiTableColumnFlags_WidthStretch, 0.85f);
 					ImGui::TableSetupColumn(Tr("Sound"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
-					ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, 76.0f);
+					ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, actionW);
 					ImGui::TableHeadersRow();
 					for (int i = 0; i < static_cast<int>(a_snap.nearbySoundHits.size()); ++i) {
 						const auto& n = a_snap.nearbySoundHits[i];
@@ -243,7 +309,7 @@ namespace Krypton::UI::EffectsTabs
 							listen(n.soundFormID, 1.0f);
 						}
 						ImGui::TableNextColumn();
-						if (ImGui::SmallButton(Tr("Add"))) attachSound(n.soundSpec, n.soundName, n.soundFormID);
+						rowActions(n.soundSpec, n.soundName, n.soundFormID);
 						ImGui::SameLine(0.0f, 3.0f);
 						const bool inLib = lib->ContainsSound(n.soundSpec);
 						if (LibraryStar(inLib)) {

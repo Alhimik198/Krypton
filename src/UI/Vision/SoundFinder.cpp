@@ -1,4 +1,6 @@
+#include "Core/MainTask.h"
 #include "Preview/PreviewSession.h"
+#include "Runtime/SoundAttachEngine.h"
 #include "UI/DiagnosticsUI.h"
 #include "UI/Localization.h"
 #include "UI/PanelRegistry.h"
@@ -39,6 +41,14 @@ namespace Krypton::UI::SoundFinder
 			return false;
 		}
 
+		const char* StateText(const World::SoundSource& a_s)
+		{
+			return a_s.muted   ? Tr("Silenced by a Krypton rule") :
+			       a_s.playing ? Tr("Playing now") :
+			       a_s.known   ? Tr("Not playing now") :
+			                     Tr("The game does not tell whether this one is playing");
+		}
+
 		void RowTooltip(const World::SoundSource& a_s)
 		{
 			const auto& i = a_s.sound;
@@ -53,6 +63,10 @@ namespace Krypton::UI::SoundFinder
 				ImGui::TextColored(Theme::kMuted, "%s", Tr("The radius is set on this copy."));
 			}
 			ImGui::TextColored(Theme::kMuted, "%s", TrF("{}, {} file(s), {:.1f} dB", i.looping ? Tr("looping") : Tr("one-shot"), i.files, -i.staticDb).c_str());
+			ImGui::TextUnformatted(StateText(a_s));
+			if (!a_s.known) {
+				ImGui::TextColored(Theme::kWarn, "%s", Tr("This kind of object cannot be silenced: sounds can only be added to it."));
+			}
 			if (!i.category.empty()) {
 				ImGui::TextColored(Theme::kMuted, "%s", TrF("Category: {}", i.category).c_str());
 			}
@@ -87,7 +101,8 @@ namespace Krypton::UI::SoundFinder
 		}
 
 		constexpr auto kFlags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable;
-		if (!ImGui::BeginTable("##sfList", 5, kFlags, ImVec2(0.0f, std::min(300.0f, 26.0f * (rows.size() + 1.5f))))) {
+		const auto listenID = a_ctx.snap.auditionSoundID;
+		if (!ImGui::BeginTable("##sfList", 6, kFlags, ImVec2(0.0f, std::min(300.0f, 26.0f * (rows.size() + 1.5f))))) {
 			return;
 		}
 		ImGui::TableSetupScrollFreeze(0, 1);
@@ -96,6 +111,7 @@ namespace Krypton::UI::SoundFinder
 		ImGui::TableSetupColumn(Tr("Object"), ImGuiTableColumnFlags_WidthStretch, 1.2f);
 		ImGui::TableSetupColumn(Tr("Plugin"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
 		ImGui::TableSetupColumn(Tr("Distance"), ImGuiTableColumnFlags_WidthFixed, 80.0f);
+		ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, 190.0f);
 		ImGui::TableHeadersRow();
 		ImGuiListClipper clipper;
 		clipper.Begin(static_cast<int>(rows.size()));
@@ -105,15 +121,16 @@ namespace Krypton::UI::SoundFinder
 				ImGui::PushID(static_cast<int>(s.refID));
 				ImGui::TableNextRow();
 				ImGui::TableNextColumn();
-				if (s.playing) {
+				if (s.playing || s.muted || !s.known) {
 					const ImVec2 p = ImGui::GetCursorScreenPos();
 					const float  h = ImGui::GetTextLineHeight();
-					ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + 7.0f, p.y + h * 0.5f), 4.0f, IM_COL32(85, 255, 210, 255));
+					ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + 7.0f, p.y + h * 0.5f), 4.0f,
+						s.playing ? IM_COL32(85, 255, 210, 255) : s.muted ? IM_COL32(230, 80, 80, 255) : IM_COL32(120, 120, 130, 255));
 				}
 				ImGui::TableNextColumn();
 				const auto file = FileName(s);
 				const auto text = file.empty() ? s.sound.descriptorName : std::format("{} ({})", s.sound.descriptorName, file);
-				if (ImGui::Selectable(text.c_str(), s.refID == selected, ImGuiSelectableFlags_SpanAllColumns)) {
+				if (ImGui::Selectable(text.c_str(), s.refID == selected, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) {
 					Diagnostics::SelectReference(a_ctx, s.refID);
 				}
 				if (ImGui::IsItemHovered()) {
@@ -125,6 +142,20 @@ namespace Krypton::UI::SoundFinder
 				ImGui::TextColored(Theme::kMuted, "%s", s.plugin.empty() ? Tr("made in game") : s.plugin.c_str());
 				ImGui::TableNextColumn();
 				ImGui::Text("%.0f", s.dist);
+				ImGui::TableNextColumn();
+				const bool listening = listenID != 0 && listenID == s.sound.descriptor;
+				if (ImGui::SmallButton(listening ? Tr("Stop##sf") : Tr("Listen##sf"))) {
+					// Beside the player: the source itself may be too far to hear.
+					Core::QueueMainTask([id = s.sound.descriptor]() { Runtime::SoundAttachEngine::GetSingleton()->TestPlaySound(id, {}, 1.0f); });
+				}
+				ImGui::SameLine(0.0f, 4.0f);
+				if (ImGui::SmallButton(s.ruled ? Tr("Edit...##sf") : Tr("Replace...##sf"))) {
+					PanelRegistry::GetSingleton()->SelectForTarget("SoundTab");
+					if (s.refID != selected) {
+						Diagnostics::SelectReference(a_ctx, s.refID);
+					}
+				}
+				Widgets::Tooltip(Tr("Selects the object and opens its Sound section."));
 				ImGui::PopID();
 			}
 		}

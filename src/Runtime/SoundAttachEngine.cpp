@@ -1,5 +1,6 @@
 #include "Runtime/SoundAttachEngine.h"
 
+#include "Core/MainTask.h"
 #include "Utils/FormUtils.h"
 
 #include <RE/B/BGSSoundCategory.h>
@@ -7,6 +8,9 @@
 #include <RE/B/BGSSoundDescriptorForm.h>
 #include <RE/B/BGSStandardSoundDef.h>
 #include <RE/B/BSAudioManager.h>
+#include <RE/E/ExtraSound.h>
+#include <RE/S/ScriptEventSourceHolder.h>
+#include <RE/T/TESCellFullyLoadedEvent.h>
 #include <nlohmann/json.hpp>
 
 namespace Krypton::Runtime
@@ -69,6 +73,35 @@ namespace Krypton::Runtime
 				   a_edidLower.find("loop") != std::string::npos || a_edidLower.find("amb") != std::string::npos;
 		}
 
+		// Sound markers may have no model; for them an attached cell is enough.
+		bool IsPlaced(RE::TESObjectREFR* a_ref)
+		{
+			if (!a_ref || a_ref->IsDisabled() || a_ref->IsDeleted()) {
+				return false;
+			}
+			if (a_ref->Get3D()) {
+				return true;
+			}
+			const auto* base = a_ref->GetBaseObject();
+			const auto* cell = a_ref->GetParentCell();
+			return base && base->Is(RE::FormType::Sound) && cell && cell->IsAttached();
+		}
+
+		class CellLoadSink : public RE::BSTEventSink<RE::TESCellFullyLoadedEvent>
+		{
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESCellFullyLoadedEvent* a_ev, RE::BSTEventSource<RE::TESCellFullyLoadedEvent>*) override
+			{
+				if (a_ev && a_ev->cell && SoundAttachEngine::GetSingleton()->HasAnyRule()) {
+					Core::QueueMainTask([id = a_ev->cell->GetFormID()]() {
+						if (auto* cell = RE::TESForm::LookupByID<RE::TESObjectCELL>(id); cell && cell->IsAttached()) {
+							SoundAttachEngine::GetSingleton()->OnCellLoaded(cell);
+						}
+					});
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+
 		SoundAttachment ParseSoundAttachmentJson(const nlohmann::json& a_j)
 		{
 			SoundAttachment s;
@@ -114,6 +147,12 @@ namespace Krypton::Runtime
 	{
 		LoadConfig();
 		EnsureCatalogBuilt();
+		static CellLoadSink sink;
+		static bool         installed = false;
+		if (auto* holder = RE::ScriptEventSourceHolder::GetSingleton(); holder && !installed) {
+			holder->AddEventSink<RE::TESCellFullyLoadedEvent>(&sink);
+			installed = true;
+		}
 		logger::info("[SoundAttachEngine] Initialized ({} saved sound rule(s), {} catalog entries).",
 			GetPersistentCount(), catalog_.size());
 	}
@@ -194,7 +233,7 @@ namespace Krypton::Runtime
 		hasAny_.store(
 			!store_.Empty(),
 			std::memory_order_relaxed);
-		hasActiveHandles_.store(!activeSounds_.empty(), std::memory_order_relaxed);
+		UpdateActiveLocked();
 
 		bool anyCond = false;
 		const auto scanMap = [&](const auto& a_map) {
@@ -220,6 +259,97 @@ namespace Krypton::Runtime
 		return store_.Resolve(a_ref);
 	}
 
+	void SoundAttachEngine::UpdateActiveLocked()
+	{
+		hasActiveHandles_.store(!activeSounds_.empty() || !muted_.empty(), std::memory_order_relaxed);
+		hasMutes_.store(!muted_.empty(), std::memory_order_relaxed);
+	}
+
+	bool SoundAttachEngine::CanMute(const RE::TESForm* a_base)
+	{
+		if (!a_base) {
+			return false;
+		}
+		// The types handled by the game's own play/stop function for reference sounds
+		// (id 19401 on 1.5.97, 19828 on 1.6.1170), read from both executables.
+		switch (a_base->GetFormType()) {
+		case RE::FormType::Sound:
+		case RE::FormType::Activator:
+		case RE::FormType::Door:
+		case RE::FormType::Light:
+		case RE::FormType::MovableStatic:
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	bool SoundAttachEngine::IsMuted(RE::FormID a_refID) const
+	{
+		std::shared_lock lock(mutex_);
+		return muted_.contains(a_refID);
+	}
+
+	// The volume is turned down rather than the sound stopped: turning it back up is a full undo.
+	void SoundAttachEngine::SetMutedLocked(RE::TESObjectREFR* a_ref, bool a_mute)
+	{
+		const auto refID = a_ref->GetFormID();
+		const auto it = muted_.find(refID);
+		if (!a_mute && it == muted_.end()) {
+			return;
+		}
+		auto* extra = a_ref->extraList.GetByType<RE::ExtraSound>();
+		auto* handle = extra && extra->handle.IsValid() ? &extra->handle : nullptr;
+		if (a_mute) {
+			auto& id = it != muted_.end() ? it->second : muted_.emplace(refID, RE::BSSoundHandle::kInvalidID).first->second;
+			if (handle && handle->soundID != id && handle->SetVolume(0.0f)) {
+				id = handle->soundID;
+			}
+		} else {
+			if (handle && handle->soundID == it->second) {
+				handle->SetVolume(1.0f);
+			}
+			muted_.erase(it);
+		}
+		UpdateActiveLocked();
+	}
+
+	void SoundAttachEngine::EnforceMutes()
+	{
+		std::unique_lock        lock(mutex_);
+		std::vector<RE::FormID> gone;
+		std::vector<RE::TESObjectREFR*> here;
+		for (const auto& [id, sound] : muted_) {
+			auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
+			if (IsPlaced(ref)) {
+				here.push_back(ref);
+			} else {
+				gone.push_back(id);
+			}
+		}
+		for (auto* ref : here) {
+			SetMutedLocked(ref, true);
+		}
+		for (const auto id : gone) {
+			muted_.erase(id);
+		}
+		UpdateActiveLocked();
+	}
+
+	void SoundAttachEngine::OnCellLoaded(RE::TESObjectCELL* a_cell)
+	{
+		std::vector<RE::ObjectRefHandle> todo;
+		a_cell->ForEachReference([&](RE::TESObjectREFR* a_ref) {
+			if (const auto* base = a_ref ? a_ref->GetBaseObject() : nullptr; base && base->Is(RE::FormType::Sound) && ShouldApplyToRef(a_ref)) {
+				todo.push_back(a_ref->GetHandle());
+			}
+			return RE::BSContainer::ForEachResult::kContinue;
+		});
+		for (const auto& h : todo) {
+			ApplyToHandle(h);
+		}
+	}
+
 	void SoundAttachEngine::StopRefSoundsLocked(RE::FormID a_refID)
 	{
 		const auto it = activeSounds_.find(a_refID);
@@ -232,7 +362,7 @@ namespace Krypton::Runtime
 			}
 		}
 		activeSounds_.erase(it);
-		hasActiveHandles_.store(!activeSounds_.empty(), std::memory_order_relaxed);
+		UpdateActiveLocked();
 	}
 
 	bool SoundAttachEngine::ShouldApplyToRef(const RE::TESObjectREFR* a_ref) const
@@ -242,7 +372,7 @@ namespace Krypton::Runtime
 		}
 		std::shared_lock lock(mutex_);
 		const auto       eff = ResolveEffectiveLocked(a_ref);
-		return eff.has_value() && eff->enabled && !eff->sounds.empty();
+		return eff.has_value() && eff->enabled && eff->HasContent();
 	}
 
 	bool SoundAttachEngine::ApplyToRef(RE::TESObjectREFR* a_ref)
@@ -266,7 +396,8 @@ namespace Krypton::Runtime
 		};
 		std::vector<DesiredSlot> desired;
 		bool                     hasCond = false;
-		if (root3D && !a_ref->IsDisabled() && effective && effective->enabled) {
+		const bool placed = IsPlaced(a_ref);
+		if (placed && effective && effective->enabled) {
 			for (const auto& s : effective->sounds) {
 				if (!s.enabled) {
 					continue;
@@ -293,6 +424,9 @@ namespace Krypton::Runtime
 		}
 
 		std::unique_lock lock(mutex_);
+		const bool       wasMuted = muted_.contains(refID);
+		const bool       mute = placed && effective && effective->enabled && effective->muteOriginal && CanMute(a_ref->GetBaseObject());
+		SetMutedLocked(a_ref, mute);
 		if (hasCond) {
 			trackedCondRefs_.insert(refID);
 		} else {
@@ -303,8 +437,8 @@ namespace Krypton::Runtime
 		if (desired.empty()) {
 			if (slots.empty()) {
 				activeSounds_.erase(refID);
-				hasActiveHandles_.store(!activeSounds_.empty(), std::memory_order_relaxed);
-				return false;
+				UpdateActiveLocked();
+				return mute || wasMuted;
 			}
 			StopRefSoundsLocked(refID);
 			return true;
@@ -340,7 +474,11 @@ namespace Krypton::Runtime
 			RE::BSSoundHandle h;
 			if (am->GetSoundHandle(h, desc, 0x1A)) {
 				h.SetVolume(d.volume);
-				h.SetObjectToFollow(root3D);
+				if (root3D) {
+					h.SetObjectToFollow(root3D);
+				} else {
+					h.SetPosition(a_ref->GetPosition());
+				}
 				if (h.Play()) {
 					slots.push_back(ActiveSoundSlot{ d.descID, h, d.volume });
 				}
@@ -350,7 +488,7 @@ namespace Krypton::Runtime
 		if (slots.empty()) {
 			activeSounds_.erase(refID);
 		}
-		hasActiveHandles_.store(!activeSounds_.empty(), std::memory_order_relaxed);
+		UpdateActiveLocked();
 		return true;
 	}
 
@@ -424,13 +562,18 @@ namespace Krypton::Runtime
 			for (const auto id : trackedCondRefs_) {
 				toCheck.insert(id);
 			}
+			for (const auto& [id, sound] : muted_) {
+				toCheck.insert(id);
+			}
 		}
 
 		for (const auto id : toCheck) {
 			auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
-			if (!ref || !ref->Get3D() || ref->IsDisabled()) {
+			if (!IsPlaced(ref)) {
 				std::unique_lock lock(mutex_);
 				StopRefSoundsLocked(id);
+				muted_.erase(id);
+				UpdateActiveLocked();
 			} else {
 				ApplyToRef(ref);
 			}
@@ -448,9 +591,17 @@ namespace Krypton::Runtime
 				}
 			}
 		}
+		for (const auto& [refID, soundID] : muted_) {
+			auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(refID);
+			auto* extra = ref ? ref->extraList.GetByType<RE::ExtraSound>() : nullptr;
+			if (extra && extra->handle.IsValid() && extra->handle.soundID == soundID) {
+				extra->handle.SetVolume(1.0f);
+			}
+		}
+		muted_.clear();
 		activeSounds_.clear();
 		trackedCondRefs_.clear();
-		hasActiveHandles_.store(false, std::memory_order_relaxed);
+		UpdateActiveLocked();
 	}
 
 	void SoundAttachEngine::RefreshAllLoaded()
@@ -461,7 +612,7 @@ namespace Krypton::Runtime
 		}
 		std::size_t applied = 0;
 		tes->ForEachReference([&](RE::TESObjectREFR* a_ref) -> RE::BSContainer::ForEachResult {
-			if (a_ref && a_ref->Get3D() && ApplyToRef(a_ref)) {
+			if (IsPlaced(a_ref) && ApplyToRef(a_ref)) {
 				++applied;
 			}
 			return RE::BSContainer::ForEachResult::kContinue;
@@ -479,7 +630,7 @@ namespace Krypton::Runtime
 		}
 		const std::string normKey = a_scope == EffectScope::ModelPath ? NormalizeModelKey(a_key) : NormalizeSpecKey(a_key);
 		tes->ForEachReference([&](RE::TESObjectREFR* a_ref) -> RE::BSContainer::ForEachResult {
-			if (a_ref && a_ref->Get3D() && RefMatchesRule(a_ref, a_scope, normKey, a_formID)) {
+			if (IsPlaced(a_ref) && RefMatchesRule(a_ref, a_scope, normKey, a_formID)) {
 				ApplyToRef(a_ref);
 			}
 			return RE::BSContainer::ForEachResult::kContinue;
@@ -527,7 +678,7 @@ namespace Krypton::Runtime
 		if (norm.scope != EffectScope::ModelPath && norm.formID == 0) {
 			norm.formID = FormUtils::ResolveFormSpec(norm.key);
 		}
-		if (norm.sounds.empty()) {
+		if (!norm.HasContent()) {
 			// Nothing in it and nothing saved before: there is nothing to remove either.
 			if (!FindPersistentRecord(norm.scope, norm.key)) {
 				a_outMessage = "Nothing to save: the list is empty and there is no saved rule.";
@@ -545,8 +696,8 @@ namespace Krypton::Runtime
 		if (!SaveConfig(a_outMessage)) {
 			return false;
 		}
-		a_outMessage = std::format("Saved {} 3D sound(s) ({}) for '{}'.",
-			norm.sounds.size(), ScopeToString(norm.scope), norm.key);
+		a_outMessage = std::format("Saved {} 3D sound(s){} ({}) for '{}'.",
+			norm.sounds.size(), norm.muteOriginal ? ", own sound silenced" : "", ScopeToString(norm.scope), norm.key);
 		logger::info("[SoundAttachEngine] {}", a_outMessage);
 		return true;
 	}
@@ -648,6 +799,7 @@ namespace Krypton::Runtime
 				}
 				rec.displayName = item.value("displayName", rec.key);
 				rec.enabled = item.value("enabled", true);
+				rec.muteOriginal = item.value("muteOriginal", false);
 				if (item.contains("entries") && item["entries"].is_array()) {
 					for (const auto& sj : item["entries"]) {
 						if (sj.is_object()) {
@@ -666,7 +818,7 @@ namespace Krypton::Runtime
 						}
 					}
 				}
-				if (rec.sounds.empty()) {
+				if (!rec.HasContent()) {
 					continue;
 				}
 				switch (rec.scope) {
@@ -708,6 +860,9 @@ namespace Krypton::Runtime
 			item["key"] = rec.key;
 			item["displayName"] = rec.displayName;
 			item["enabled"] = rec.enabled;
+			if (rec.muteOriginal) {
+				item["muteOriginal"] = true;
+			}
 			item["entries"] = nlohmann::json::array();
 			for (const auto& s : rec.sounds) {
 				item["entries"].push_back(SerializeSoundAttachmentJson(s));

@@ -68,7 +68,7 @@ namespace Krypton::UI
 				{ Mode::Audio, TrN("World"),
 					TrN("Everything around you that makes a constant sound: sound markers, fires, doors, machines. Click a source to select it."),
 					{ { IM_COL32(85, 255, 210, 255), TrN("playing now") }, { IM_COL32(235, 130, 255, 255), TrN("sound marker") },
-						{ IM_COL32(140, 215, 255, 255), TrN("object with a sound") }, { IM_COL32(255, 225, 65, 255), TrN("selected") } } },
+						{ IM_COL32(140, 215, 255, 255), TrN("object with a sound") }, { IM_COL32(150, 150, 160, 255), TrN("silenced by Krypton") }, { IM_COL32(255, 225, 65, 255), TrN("selected") } } },
 				{ Mode::Lights, TrN("World"),
 					TrN("Light sources with their radius and color, also the ones without a model."),
 					{ { Theme::kVisionRed32, TrN("too many shadow lights together") } } },

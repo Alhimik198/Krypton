@@ -344,7 +344,7 @@ namespace Krypton::Preview
 			soundDirty_ = false;
 			if (const auto effSnd = Runtime::SoundAttachEngine::GetSingleton()->FindEffectiveRecord(a_ref); effSnd) {
 				activeSounds_ = *effSnd;
-				soundActive_ = effSnd->enabled && !effSnd->sounds.empty();
+				soundActive_ = effSnd->enabled && effSnd->HasContent();
 				hasSavedSoundForTarget_ = Runtime::SoundAttachEngine::GetSingleton()->FindPersistentRecord(
 					activeSounds_.scope, activeSounds_.key).has_value();
 			} else {

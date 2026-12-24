@@ -1,3 +1,4 @@
+#include "Runtime/SoundAttachEngine.h"
 #include "Utils/FormUtils.h"
 #include "World/WorldLayers.h"
 
@@ -138,6 +139,11 @@ namespace Krypton::World
 			if (const auto* es = a_ref->extraList.GetByType<RE::ExtraSound>(); es) {
 				s.playing = es->handle.IsPlaying();
 			}
+			const auto* engine = Runtime::SoundAttachEngine::GetSingleton();
+			s.known = Runtime::SoundAttachEngine::CanMute(base);
+			s.muted = engine->IsMuted(s.refID);
+			s.ruled = engine->ShouldApplyToRef(a_ref);
+			s.playing = s.playing && !s.muted;
 			s.dist = s.pos.GetDistance(a_center);
 			out.push_back(std::move(s));
 			return RE::BSContainer::ForEachResult::kContinue;

@@ -38,6 +38,9 @@ namespace Krypton::World
 		std::string  file;    // first sound file, empty while unknown
 		bool         marker{ false };     // a sound marker (SOUN) rather than an object with a sound
 		bool         playing{ false };    // the game holds a playing sound for it
+		bool         known{ false };      // the game tells whether it plays, and it can be silenced
+		bool         muted{ false };      // silenced by a Krypton rule
+		bool         ruled{ false };      // has a Krypton sound rule
 		bool         ownRadius{ false };  // the radius is set on this copy
 		SoundInfo    sound;
 		float        dist{ 0.0f };

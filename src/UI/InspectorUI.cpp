@@ -943,6 +943,9 @@ namespace Krypton::UI
 					r.targetLabel = std::format("{} {}", sn.displayName, ScopeTag(sn.scope));
 					r.targetTooltip = TrF("Key: {}", sn.key);
 					r.ruleSummary = TrF("{} sound(s): {}", sn.sounds.size(), sn.sounds.empty() ? "" : sn.sounds.front().soundName);
+					if (sn.muteOriginal) {
+						r.ruleSummary += std::string(". ") + Tr("Own sound silenced");
+					}
 					r.bookmarkKey = sn.key;
 					if (sn.scope == Runtime::EffectScope::Reference) r.refSpecToSelect = sn.key;
 					r.onRevert = [sc = sn.scope, ky = sn.key]() { Session()->RevertSavedSoundRule(sc, ky); };

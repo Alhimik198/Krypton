@@ -78,6 +78,14 @@ namespace Krypton::UI
 		// The open section. Kept valid: falls back to the first available one.
 		const std::string& Selected() const { return selected_; }
 		void               Select(std::string_view a_id) { selected_ = a_id; }
+		// The section to show for the object being picked (or the one already picked).
+		void SelectForTarget(std::string_view a_id)
+		{
+			lastTargetSection_ = a_id;
+			if (lastHadTarget_) {
+				selected_ = a_id;
+			}
+		}
 		void               Validate(const PanelContext& a_ctx);
 
 		// Left dock: grouped list of sections with counts and unsaved marks.

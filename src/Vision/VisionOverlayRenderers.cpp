@@ -398,6 +398,7 @@ namespace Krypton::Vision::RenderDetail
 			const bool focus = selected || hovered;
 			const float fade = focus ? 1.0f : std::clamp(1.15f - s.pos.GetDistance(pc) / range, 0.28f, 1.0f);
 			const ImU32 col = focus     ? IM_COL32(255, 225, 65, 255) :
+			                  s.muted   ? IM_COL32(150, 150, 160, 255) :
 			                  s.playing ? IM_COL32(85, 255, 210, 255) :
 			                  s.marker  ? IM_COL32(235, 130, 255, 255) :
 			                              IM_COL32(140, 215, 255, 255);
@@ -432,6 +433,9 @@ namespace Krypton::Vision::RenderDetail
 						text += std::format(" ({})", file);
 					}
 					text += std::string(", ") + (s.sound.maxRadius > 1.0f ? TrF("heard within {:.0f}", s.sound.maxRadius) : std::string(Tr("heard everywhere")));
+				}
+				if (s.muted) {
+					text += std::string(", ") + Tr("silenced");
 				}
 				if (hovered) {
 					text += std::string(". ") + Tr("Click to select");

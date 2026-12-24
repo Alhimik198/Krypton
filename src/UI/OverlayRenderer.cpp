@@ -617,6 +617,17 @@ namespace Krypton::UI
 			});
 		}
 
+		static std::atomic<bool> s_mutePending{ false };
+		static auto              s_lastMute = now;
+		if (now - s_lastMute >= std::chrono::milliseconds(100) && Runtime::SoundAttachEngine::GetSingleton()->HasMutes() &&
+			!s_mutePending.exchange(true)) {
+			s_lastMute = now;
+			Core::QueueMainTask([]() {
+				Runtime::SoundAttachEngine::GetSingleton()->EnforceMutes();
+				s_mutePending.store(false);
+			});
+		}
+
 		if (now - self->lastCondTick_ >= std::chrono::milliseconds(1000)) {
 			self->lastCondTick_ = now;
 			const bool anyCond =

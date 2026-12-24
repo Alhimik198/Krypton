@@ -134,7 +134,7 @@ namespace Krypton::Preview
 		static bool& ActiveOf(PreviewSession& s) { return s.soundActive_; }
 		static bool& DirtyOf(PreviewSession& s) { return s.soundDirty_; }
 		static bool& SavedOf(PreviewSession& s) { return s.hasSavedSoundForTarget_; }
-		static bool  HasItems(const Rule& r) { return !r.sounds.empty(); }
+		static bool  HasItems(const Rule& r) { return r.HasContent(); }
 		static bool  IsOn(const Rule& r) { return r.enabled && HasItems(r); }
 		static void  SetPreview(Engine* e, RE::FormID id, const Rule& r) { e->SetPreviewRule(id, r); }
 		static void  ClearPreview(Engine* e, RE::FormID id) { e->ClearPreviewRule(id); }

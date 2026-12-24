@@ -33,7 +33,10 @@ namespace Krypton::Runtime
 		RE::FormID                   formID{ 0 };
 		std::string                  displayName;
 		bool                         enabled{ true };
+		bool                         muteOriginal{ false };  // silence the object's own constant sound
 		std::vector<SoundAttachment> sounds;
+
+		bool HasContent() const { return muteOriginal || !sounds.empty(); }
 	};
 
 	// Positional 3D sound emitter manager with browser catalog, live UI audition,
@@ -49,6 +52,16 @@ namespace Krypton::Runtime
 		bool HasConditionedRules() const { return hasConditioned_.load(std::memory_order_relaxed); }
 
 		const std::vector<SoundCatalogEntry>& GetCatalog();
+
+		// The object's own sound. The game keeps it in ExtraSound for five kinds of base objects only
+		// (sound marker, activator, door, light, movable static); others cannot be silenced one by one.
+		static bool CanMute(const RE::TESForm* a_base);
+		bool        IsMuted(RE::FormID a_refID) const;
+		bool        HasMutes() const { return hasMutes_.load(std::memory_order_relaxed); }
+		// ~10 Hz while something is silenced (main thread): the game restarts these sounds on its own
+		// when a cell attaches or a model is rebuilt.
+		void EnforceMutes();
+		void OnCellLoaded(RE::TESObjectCELL* a_cell);  // sound markers have no model to wait for
 
 		bool ShouldApplyToRef(const RE::TESObjectREFR* a_ref) const;
 		bool ApplyToRef(RE::TESObjectREFR* a_ref);
@@ -99,6 +112,8 @@ namespace Krypton::Runtime
 		void                     RecomputeFastPathLocked();
 		std::optional<SoundRule> ResolveEffectiveLocked(const RE::TESObjectREFR* a_ref) const;
 		void                     StopRefSoundsLocked(RE::FormID a_refID);
+		void                     SetMutedLocked(RE::TESObjectREFR* a_ref, bool a_mute);
+		void                     UpdateActiveLocked();
 
 		mutable std::shared_mutex                              mutex_;
 		std::atomic<bool>                                      hasAny_{ false };
@@ -110,6 +125,8 @@ namespace Krypton::Runtime
 		std::atomic<RE::FormID>                                auditionDescID_{ 0 };
 		std::unordered_map<RE::FormID, std::vector<ActiveSoundSlot>> activeSounds_;
 		std::unordered_set<RE::FormID>                         trackedCondRefs_;
+		std::unordered_map<RE::FormID, std::uint32_t>          muted_;  // reference -> id of the silenced sound
+		std::atomic<bool>                                      hasMutes_{ false };
 		ScopedRuleStore<SoundRule>                       store_;  // previews + saved rules by scope
 	};
 }
