@@ -919,8 +919,31 @@ namespace Krypton::Building::Esl
 			std::ranges::stable_sort(names, {}, order);
 			masters = std::move(names);
 		}
+		if (a_report) {
+			a_report->masters = masters;
+			std::set<std::string> seen;
+			const auto            note = [&](const PluginFile* a_src) {
+                if (a_src && seen.insert(Lower(a_src->Name())).second) {
+                    a_report->sources.push_back(a_src->Name());
+                }
+			};
+			for (const auto& w : worldRecs) {
+				note(w.src);
+			}
+			for (const auto& c : cellRecs) {
+				note(c.src);
+			}
+			for (const auto& list : refRecs) {
+				for (const auto& r : list) {
+					note(r.src);
+				}
+			}
+		}
 		if (masters.size() > 254) {
 			return UI::TrN("Too many master plugins.");
+		}
+		if (a_job.dryRun) {
+			return {};
 		}
 		const auto selfIndex = static_cast<std::uint32_t>(masters.size());
 		const MapFn map = [&](const std::string& a_file, std::uint32_t a_local) {
@@ -1132,26 +1155,6 @@ namespace Krypton::Building::Esl
 				return n;
 			}(),
 			a_job.cells.size(), masters.size(), file.size());
-		if (a_report) {
-			a_report->masters = masters;
-			std::set<std::string> seen;
-			const auto            note = [&](const PluginFile* a_src) {
-                if (a_src && seen.insert(Lower(a_src->Name())).second) {
-                    a_report->sources.push_back(a_src->Name());
-                }
-			};
-			for (const auto& w : worldRecs) {
-				note(w.src);
-			}
-			for (const auto& c : cellRecs) {
-				note(c.src);
-			}
-			for (const auto& list : refRecs) {
-				for (const auto& r : list) {
-					note(r.src);
-				}
-			}
-		}
 		return {};
 	}
 }

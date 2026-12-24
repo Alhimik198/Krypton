@@ -190,6 +190,8 @@ namespace Krypton::Building
 		void MigrateLegacyFile() const;
 
 		// PlacementSave.cpp
+		// Collects what the writer needs from the game. Returns an error text or empty.
+		std::string BuildJob(const std::string& a_name, const SetData& a_set, Esl::Job& a_job) const;
 		std::string WriteEsl(const std::string& a_name, const SetData& a_set, std::string& a_note) const;
 		// What keeps the plugin of a set from working as saved: disabled, too early in the load order for
 		// a_needed (its masters and the mods it changes), or an old .esl still enabled. Translated.

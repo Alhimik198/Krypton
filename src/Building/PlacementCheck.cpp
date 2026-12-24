@@ -57,6 +57,7 @@ namespace Krypton::Building
 		std::uint32_t          nextID = 0x800;
 		SetKind                kind = a_req.kind;
 		bool                   pluginLoaded = false;
+		std::string            plugin;  // file the set was last saved to
 		{
 			std::scoped_lock lk(mutex_);
 			const auto       it = std::ranges::find_if(sets_, [&](const auto& kv) { return FormUtils::IEquals(kv.first, a_req.name); });
@@ -64,6 +65,7 @@ namespace Krypton::Building
 				kind = it->second.kind;
 				nextID = it->second.nextID;
 				oldEdits = it->second.edits;
+				plugin = it->second.plugin;
 				pluginLoaded = std::ranges::contains(ActivePlugins(it->first), PluginFileOf(it->first));
 			}
 			for (const auto& p : items_) {
@@ -147,15 +149,13 @@ namespace Krypton::Building
 				cells.emplace(c->GetFormID(), c);
 			}
 		}
-		std::set<std::string> masters;
-		std::size_t           shared = 0;
+		std::size_t          shared = 0;
 		std::string           sharedList;
 		for (const auto& [id, cell] : cells) {
 			const auto from = FormKeys::Sources(cell, a_req.name);
 			if (from.empty()) {
 				continue;
 			}
-			masters.insert(from.front());
 			if (from.size() > 1) {
 				if (++shared <= kListMax) {
 					sharedList += std::format("{}{} ({})", sharedList.empty() ? "" : ", ", CellLabel(cell), from.front());
@@ -168,26 +168,37 @@ namespace Krypton::Building
 			                     "name); after changing the load order, save again: {}{}",
 				shared, sharedList, shared > kListMax ? ", ..." : ""));
 		}
-		for (const auto& p : target) {
-			if (auto* base = RE::TESForm::LookupByID(p.baseID); base) {
-				if (const auto key = FormKeys::KeyOf(base); key) {
-					masters.insert(key->file);
-				}
-			}
+		// The real writer without the writing: the masters also cover the lights, water and image spaces
+		// the copied cells name.
+		SetData would;
+		would.kind = SetKind::Esl;
+		would.plugin = plugin;
+		would.items = target;
+		would.edits = edits;
+		Esl::Job    job;
+		Esl::Report report;
+		auto        err = BuildJob(a_req.name, would, job);
+		if (err.empty()) {
+			job.dryRun = true;
+			err = Esl::Write(job, &report);
 		}
-		for (const auto& e : edits) {
-			masters.insert(e.source);
+		if (!err.empty()) {
+			add(L::Bad, UI::TrF("Saving would fail: {}", UI::Tr(err.c_str())));
 		}
 		std::string mlist;
-		for (const auto& m : masters) {
+		for (const auto& m : report.masters) {
 			mlist += (mlist.empty() ? "" : ", ") + m;
 		}
-		add(L::Info, UI::TrF("Master plugins it will need ({}): {}", masters.size(), mlist));
+		if (!mlist.empty()) {
+			add(L::Info, UI::TrF("Master plugins it will need ({}): {}", report.masters.size(), mlist));
+		}
 		if (pluginLoaded) {
 			add(L::Warn, UI::TrN("The game has this plugin loaded: the new version is put in place at the next game start."));
 		}
 		if (!a_req.isNew) {
-			for (auto& text : PluginWarnings(a_req.name, { masters.begin(), masters.end() })) {
+			auto needed = report.masters;
+			needed.insert(needed.end(), report.sources.begin(), report.sources.end());
+			for (auto& text : PluginWarnings(a_req.name, needed)) {
 				add(L::Warn, std::move(text));
 			}
 		}

@@ -125,6 +125,7 @@
   "No changes of existing objects to write.": "",
   "{} cell(s) are copied into the plugin from the plugins that win them now.": "",
   "{} of these cells are changed by more than one plugin. The new plugin keeps the current winner's version (lighting, water, name); after changing the load order, save again: {}{}": "",
+  "Saving would fail: {}": "",
   "Master plugins it will need ({}): {}": "",
   "The game has this plugin loaded: the new version is put in place at the next game start.": "",
   "{} and the old {} are both enabled and hold the same objects. Krypton hides the second copies; disable {}.": "",

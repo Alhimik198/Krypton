@@ -72,6 +72,7 @@ namespace Krypton::Building::Esl
 		std::vector<CellEntry>   cells;
 		std::vector<WorldEntry>  worlds;
 		std::uint32_t            nextID{ 0x800 };
+		bool                     dryRun{ false };  // only fill the report: nothing is written
 		// An exterior cell by its key (winning plugin, name, grid position), for a changed reference whose
 		// record turns out to sit in another cell than the game says. Empty function or result: the cell
 		// is copied from the reference's own source plugin.

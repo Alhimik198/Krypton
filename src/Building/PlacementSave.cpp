@@ -117,13 +117,12 @@ namespace Krypton::Building
 		}
 	}
 
-	std::string PlacementStore::WriteEsl(const std::string& a_name, const SetData& a_set, std::string& a_note) const
+	std::string PlacementStore::BuildJob(const std::string& a_name, const SetData& a_set, Esl::Job& job) const
 	{
 		auto* dh = RE::TESDataHandler::GetSingleton();
 		if (!dh) {
 			return UI::TrN("The game data is not ready.");
 		}
-		Esl::Job job;
 		job.fileName = PluginFileOf(a_name);
 		job.dataDir = DataDir();
 		job.outPath = Output::PathFor(job.fileName);
@@ -132,10 +131,6 @@ namespace Krypton::Building
 		if (std::error_code ec; !FormUtils::IEquals(a_set.plugin, job.fileName) && std::filesystem::exists(job.dataDir / job.fileName, ec) &&
 								!Esl::WrittenByKrypton(job.dataDir / job.fileName)) {
 			return UI::TrF("Another plugin named {} is already in Data. Rename it, or save to a new file.", job.fileName);
-		}
-		const bool inUse = IsPluginLoaded(job.fileName);
-		if (inUse) {
-			job.outPath += kPendingExt;
 		}
 		for (auto* file : dh->files) {
 			if (file) {
@@ -246,7 +241,7 @@ namespace Krypton::Building
 			r.scale = w.scale;
 			job.cells[std::get<std::size_t>(e)].refs.push_back(std::move(r));
 		}
-		job.describeCell = [&a_name](const Esl::FormKey& a_key) -> std::optional<Esl::CellEntry> {
+		job.describeCell = [a_name](const Esl::FormKey& a_key) -> std::optional<Esl::CellEntry> {
 			auto* cell = RE::TESForm::LookupByID<RE::TESObjectCELL>(FormUtils::ResolveFormSpec(std::format("0x{:X}~{}", a_key.local, a_key.file)));
 			auto* xy = cell && !cell->IsInteriorCell() ? cell->GetCoordinates() : nullptr;
 			if (!cell || !xy) {
@@ -260,6 +255,19 @@ namespace Krypton::Building
 			c.y = xy->cellY;
 			return c;
 		};
+		return {};
+	}
+
+	std::string PlacementStore::WriteEsl(const std::string& a_name, const SetData& a_set, std::string& a_note) const
+	{
+		Esl::Job job;
+		if (auto err = BuildJob(a_name, a_set, job); !err.empty()) {
+			return err;
+		}
+		const bool inUse = IsPluginLoaded(job.fileName);
+		if (inUse) {
+			job.outPath += kPendingExt;
+		}
 		const auto addNote = [&](const std::string& a_text) { a_note += (a_note.empty() ? "" : "\n") + a_text; };
 		Esl::Report report;
 		if (auto err = Esl::Write(job, &report); !err.empty()) {
