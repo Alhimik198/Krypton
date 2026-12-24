@@ -474,8 +474,8 @@ namespace Krypton::UI
 			if (visible) {
 				DrawTargetHighlight(snap, io.DisplaySize.x, io.DisplaySize.y);
 			}
-			WorldLayers::DrawOverlay(io.DisplaySize.x, io.DisplaySize.y);
-			PluginHighlight::DrawOverlay(io.DisplaySize.x, io.DisplaySize.y);
+			ViewModes::Draw(snap, io.DisplaySize.x, io.DisplaySize.y, visible);
+			BuildOverlay::Draw(io.DisplaySize.x, io.DisplaySize.y);
 
 			InspectorUI::Render();
 			if (visible) {
@@ -513,7 +513,13 @@ namespace Krypton::UI
 					const float vw = io.DisplaySize.x;
 					const float vh = io.DisplaySize.y;
 					if (mx >= 0.0f && my >= 0.0f && mx <= vw && my <= vh) {
-						InspectorUI::GuardedSwitch(snap, [mx, my, vw, vh]() {
+						// Sound markers and lights without a model cannot be hit by the picking ray.
+						const auto marker = ViewModes::MarkerAt(mx, my);
+						InspectorUI::GuardedSwitch(snap, [mx, my, vw, vh, marker]() {
+							if (marker != 0) {
+								Preview::PreviewSession::GetSingleton()->InspectByRefSpec(FormUtils::FormatHexFormID(marker));
+								return;
+							}
 							Core::QueueMainTask([mx, my, vw, vh]() {
 								Preview::PreviewSession::GetSingleton()->InspectAtScreenPoint(mx, my, vw, vh);
 							});
@@ -637,8 +643,7 @@ namespace Krypton::UI
 				self->InitImGui();
 			}
 			const bool panelOpen = self->IsVisible();
-			PluginHighlight::ReleaseIfOff(panelOpen);
-			Vision::VisionConfig::GetSingleton()->MaybeSave();
+			ViewModes::Tick(panelOpen);
 			if (self->imguiInitialized_ && (panelOpen || ViewModesInGame())) {
 				self->RenderFrame();
 			}

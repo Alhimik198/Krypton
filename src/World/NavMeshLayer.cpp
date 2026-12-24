@@ -5,7 +5,7 @@
 #include <RE/G/GridCellArray.h>
 #include <RE/N/NavMesh.h>
 
-// Navmesh reader (after X-Ray's NavMeshCollector): triangles of the navmeshes in the loaded cells.
+// Whether an object stands on the navmesh of the loaded cells. Drawing it: Vision/NavMeshCollector.
 
 namespace Krypton::World
 {
@@ -65,58 +65,6 @@ namespace Krypton::World
 				}
 			}
 		}
-	}
-
-	NavSnapshot CollectNavmesh(const RE::NiPoint3& a_center, float a_maxDist, std::size_t a_maxTris)
-	{
-		NavSnapshot out;
-		const float maxSq = a_maxDist * a_maxDist;
-		using TF = RE::BSNavmeshTriangle::TriangleFlag;
-		ForEachNavmesh(CellsAround(a_center, a_maxDist), [&](const RE::BSNavmesh& a_nm) {
-			++out.meshes;
-			const auto& verts = a_nm.vertices;
-			const auto& tris = a_nm.triangles;
-			out.total += tris.size();
-			std::unordered_set<std::uint16_t> doors;
-			for (const auto& dp : a_nm.doorPortals) {
-				doors.insert(dp.owningTriangleIndex);
-			}
-			const auto* obstacles = a_nm.triangleToObstacleMap;
-			for (std::size_t ti = 0; ti < tris.size(); ++ti) {
-				const auto& t = tris[ti];
-				if (t.vertices[0] >= verts.size() || t.vertices[1] >= verts.size() || t.vertices[2] >= verts.size() ||
-					t.triangleFlags.all(TF::kDeleted)) {
-					continue;
-				}
-				NavTri nt;
-				for (int k = 0; k < 3; ++k) {
-					const auto& p = verts[t.vertices[k]].location;
-					nt.v[k] = { p.x, p.y, p.z + 2.5f };
-				}
-				const RE::NiPoint3 c = (nt.v[0] + nt.v[1] + nt.v[2]) / 3.0f;
-				const RE::NiPoint3 d = c - a_center;
-				nt.dist = d.x * d.x + d.y * d.y + d.z * d.z;
-				if (nt.dist > maxSq) {
-					continue;
-				}
-				nt.flags = static_cast<std::uint16_t>(t.triangleFlags.underlying());
-				nt.link[0] = t.triangleFlags.all(TF::kEdge0_Link);
-				nt.link[1] = t.triangleFlags.all(TF::kEdge1_Link);
-				nt.link[2] = t.triangleFlags.all(TF::kEdge2_Link);
-				for (int e = 0; e < 3; ++e) {
-					nt.border[e] = !nt.link[e] && (t.triangles[e] == 0xFFFF || t.triangles[e] >= tris.size());
-				}
-				nt.door = doors.contains(static_cast<std::uint16_t>(ti));
-				nt.obstacle = obstacles && obstacles->find(static_cast<std::uint16_t>(ti)) != obstacles->end();
-				out.tris.push_back(nt);
-			}
-		});
-		if (out.tris.size() > a_maxTris) {
-			std::ranges::nth_element(out.tris, out.tris.begin() + static_cast<std::ptrdiff_t>(a_maxTris), {}, &NavTri::dist);
-			out.tris.resize(a_maxTris);
-		}
-		std::ranges::sort(out.tris, std::greater<>{}, &NavTri::dist);
-		return out;
 	}
 
 	bool NavmeshUnder(const Building::Box& a_box)

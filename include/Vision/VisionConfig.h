@@ -160,7 +160,7 @@ namespace Krypton::Vision
 		case VisionMode::Animation:
 			return { static_cast<std::uint8_t>(static_cast<std::uint8_t>(B::Actors) | maskAdo), 0.0f, -1.0f, true, true };
 		case VisionMode::NavMesh:
-			return { 0xFFu, 1800.0f, -1.0f, true, true };
+			return { 0xFFu, 3000.0f, -1.0f, true, true };
 		case VisionMode::TriggersZones:
 		case VisionMode::OcclusionRooms:
 			return { maskAdo, 0.0f, -1.0f, true, true };
@@ -225,8 +225,8 @@ namespace Krypton::Vision
 		bool  worldShowCellGrid{ true };
 		bool  worldShowTelemetryHud{ true };
 		bool  linksShowTeleports{ true };
-		float navMeshMaxDistance{ 1800.0f };
-		int   navMeshMaxTriangles{ 450 };
+		float navMeshMaxDistance{ 3000.0f };
+		int   navMeshMaxTriangles{ 2500 };
 		bool  navMeshShowBorders{ true };
 		bool  navMeshShowCover{ false };
 		bool  navMeshShowPortals{ true };
@@ -284,8 +284,16 @@ namespace Krypton::Vision
 		// Render thread, every frame: writes pending changes once they settle.
 		void MaybeSave();
 
+		std::uint32_t Revision() const noexcept { return revision_.load(std::memory_order_relaxed); }  // grows with every change
+
 		// Lock-free checks for every frame.
 		bool IsVisionOrRadarEnabled() const noexcept { return master_.load(std::memory_order_relaxed) || radar_.load(std::memory_order_relaxed); }
+		// Whether something needs the world to be read (plugin colors read it themselves).
+		bool NeedsScan() const noexcept
+		{
+			constexpr auto kOwn = 1u << static_cast<std::uint32_t>(VisionMode::PluginColors);
+			return radar_.load(std::memory_order_relaxed) || (master_.load(std::memory_order_relaxed) && (modeMask_.load(std::memory_order_relaxed) & ~kOwn) != 0);
+		}
 		bool IsHudOverlayActive() const noexcept { return keepActive_.load(std::memory_order_relaxed) && IsVisionOrRadarEnabled(); }
 		bool IsAiLosRayActive() const noexcept { return aiLos_.load(std::memory_order_relaxed); }
 		bool IsModeOn(VisionMode a_mode) const noexcept
@@ -306,5 +314,6 @@ namespace Krypton::Vision
 		std::atomic<bool>                     keepActive_{ false };
 		std::atomic<bool>                     aiLos_{ false };
 		std::atomic<std::uint32_t>            modeMask_{ 0 };
+		std::atomic<std::uint32_t>            revision_{ 1 };
 	};
 }

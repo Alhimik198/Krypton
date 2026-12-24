@@ -1,10 +1,12 @@
-#include "UI/BuildUI.h"
+#include "Preview/PreviewSession.h"
+#include "UI/DiagnosticsUI.h"
 #include "UI/Localization.h"
 #include "UI/PanelRegistry.h"
 #include "UI/Theme.h"
 #include "UI/ViewModesUI.h"
 #include "UI/Widgets.h"
 #include "Vision/VisionConfig.h"
+#include "Vision/VisionScanner.h"
 
 // "View modes" section: one switch for all modes, then the modes in groups. The box turns a mode on,
 // the row unfolds what it shows (legend), which kinds of objects it covers, its distance and its own
@@ -35,9 +37,62 @@ namespace Krypton::UI
 		const std::vector<ModeInfo>& Modes()
 		{
 			static const std::vector<ModeInfo> s_modes{
+				{ Mode::ObjectInfo, TrN("Objects"),
+					TrN("Name, kind, plugin and ID over the objects around you."),
+					{} },
+				{ Mode::ObjectBounds, TrN("Objects"),
+					TrN("The box the game keeps for each object. Occlusion, selection and placement use it."),
+					{} },
+				{ Mode::SceneGraph, TrN("Objects"),
+					TrN("What a model is built from: its nodes and shapes, and which of them are hidden."),
+					{ { Theme::kVisionCyan32, TrN("node") }, { Theme::kVisionGreen32, TrN("shape") }, { Theme::kVisionRed32, TrN("hidden") } } },
+				{ Mode::Material, TrN("Objects"),
+					TrN("Shader, textures and triangle count of the models."),
+					{} },
+				{ Mode::Physics, TrN("Objects"),
+					TrN("The collision shapes the game really uses, with mass, speed and collision layer. Actors also show their body and weapon reach."),
+					{ { Theme::kVisionGreen32, TrN("moves") }, { Theme::kVisionMuted32, TrN("fixed") }, { Theme::kVisionAmber32, TrN("other") } } },
+				{ Mode::Animation, TrN("Objects"),
+					TrN("Animation project and state of actors and moving objects."),
+					{} },
+				{ Mode::AIPerception, TrN("NPCs"),
+					TrN("How far each NPC near you sees and hears right now, worked out from the game's stealth settings, your light, noise and skill."),
+					{ { IM_COL32(45, 210, 255, 255), TrN("hearing") }, { IM_COL32(255, 192, 48, 255), TrN("sight") }, { IM_COL32(255, 130, 35, 255), TrN("alerted") },
+						{ IM_COL32(255, 68, 56, 255), TrN("sees you") } } },
+				{ Mode::NavMesh, TrN("NPCs"),
+					TrN("Where NPCs can walk. Objects placed on it get in their way: NPCs walk into them until the navmesh is rebuilt in the Creation Kit."),
+					{ { IM_COL32(65, 195, 255, 255), TrN("walkable") }, { Theme::kVisionGreen32, TrN("preferred path") }, { Theme::kVisionAmber32, TrN("door") },
+						{ Theme::kVisionOrange32, TrN("overlapping") }, { Theme::kVisionTeal32, TrN("no large creatures") }, { IM_COL32(235, 85, 225, 255), TrN("obstacle") },
+						{ Theme::kVisionRed32, TrN("deleted") }, { IM_COL32(255, 255, 255, 255), TrN("where it ends") } },
+					false },
+				{ Mode::Audio, TrN("World"),
+					TrN("Everything around you that makes a constant sound: sound markers, fires, doors, machines. Click a source to select it."),
+					{ { IM_COL32(85, 255, 210, 255), TrN("playing now") }, { IM_COL32(235, 130, 255, 255), TrN("sound marker") },
+						{ IM_COL32(140, 215, 255, 255), TrN("object with a sound") }, { IM_COL32(255, 225, 65, 255), TrN("selected") } } },
+				{ Mode::Lights, TrN("World"),
+					TrN("Light sources with their radius and color, also the ones without a model."),
+					{ { Theme::kVisionRed32, TrN("too many shadow lights together") } } },
+				{ Mode::TriggersZones, TrN("World"),
+					TrN("Invisible trigger boxes, map and idle markers, hazards."),
+					{ { Theme::kVisionOrange32, TrN("trigger") } } },
+				{ Mode::OcclusionRooms, TrN("World"),
+					TrN("Rooms and occlusion planes: what the game stops drawing when you cannot see it."),
+					{ { Theme::kVisionBlue32, TrN("room") }, { Theme::kVisionPurple32, TrN("occlusion plane") } } },
+				{ Mode::ReferenceLinks, TrN("World"),
+					TrN("Arrows from an object to what it depends on."),
+					{ { Theme::kVisionAmber32, TrN("enable parent") }, { Theme::kVisionPurple32, TrN("linked reference") }, { Theme::kVisionCyan32, TrN("where a door leads") } } },
+				{ Mode::WorldCells, TrN("World"),
+					TrN("Borders of the outdoor cells and the cell each object belongs to."),
+					{ { Theme::kVisionBlue32, TrN("this cell") }, { Theme::kVisionPurple32, TrN("next to it") } } },
 				{ Mode::PluginColors, TrN("Mods"),
 					TrN("Objects near you glow in the color of their plugin. Only the look changes, and only while this is on; "
 					    "objects that already carry an effect (spells, other mods' shaders) keep it."),
+					{} },
+				{ Mode::BosSwaps, TrN("Mods"),
+					TrN("Objects that Base Object Swapper replaced or moved."),
+					{ { IM_COL32(180, 95, 255, 255), TrN("swapped") }, { IM_COL32(75, 225, 195, 255), TrN("moved") } } },
+				{ Mode::ScriptsOverrides, TrN("Mods"),
+					TrN("Scripts on the objects, quest aliases, locks, and how many plugins change the object."),
 					{} },
 			};
 			return s_modes;
@@ -103,6 +158,77 @@ namespace Krypton::UI
 			return changed;
 		}
 
+		// Options only this mode has.
+		bool DrawOwnOptions(Mode a_mode, Vision::VisionSettings& a_cfg)
+		{
+			bool ch = false;
+			switch (a_mode) {
+			case Mode::ObjectBounds:
+				ch |= ImGui::Checkbox(Tr("Axes of the object"), &a_cfg.boundsShowAxes);
+				break;
+			case Mode::SceneGraph:
+				ch |= ImGui::Checkbox(Tr("Hidden parts too"), &a_cfg.sceneGraphShowHidden);
+				break;
+			case Mode::Physics:
+				ch |= ImGui::Checkbox(Tr("Exact shapes"), &a_cfg.physicsShowExactShapes);
+				ImGui::SameLine();
+				ch |= ImGui::Checkbox(Tr("Boxes where there is no exact shape"), &a_cfg.physicsShowAABB);
+				break;
+			case Mode::AIPerception:
+				ImGui::SetNextItemWidth(200.0f);
+				ch |= ImGui::SliderFloat(Tr("NPCs within"), &a_cfg.aiProximityDistance, 250.0f, 3000.0f, "%.0f");
+				ImGui::SetNextItemWidth(200.0f);
+				ch |= ImGui::SliderInt(Tr("At most NPCs"), &a_cfg.aiMaxNearbyNpcs, 1, 12);
+				ch |= ImGui::Checkbox(Tr("Only the selected NPC"), &a_cfg.aiOnlySelectedNpc);
+				if (ImGui::BeginTable("##vmAi", 2, ImGuiTableFlags_SizingStretchSame)) {
+					const auto box = [&](const char* a_name, bool& a_v) {
+						ImGui::TableNextColumn();
+						ch |= ImGui::Checkbox(a_name, &a_v);
+					};
+					box(Tr("Sight"), a_cfg.aiShowCone);
+					box(Tr("Sight in full light"), a_cfg.aiShowMaxVision);
+					box(Tr("Hearing"), a_cfg.aiShowHearingDisc);
+					box(Tr("Usual hearing distance"), a_cfg.aiShowBaselineHearing);
+					box(Tr("Hearing as a sphere"), a_cfg.aiShowHearingSphere);
+					box(Tr("Flat on the ground"), a_cfg.aiFlatGroundMode);
+					box(Tr("What blocks the view of you"), a_cfg.aiShowLosRay);
+					box(Tr("Combat target"), a_cfg.aiShowTargetLine);
+					box(Tr("Line over the head"), a_cfg.aiShowDetectionBadge);
+					ImGui::EndTable();
+				}
+				break;
+			case Mode::Audio:
+				ch |= ImGui::Checkbox(Tr("Hearing radius of every source"), &a_cfg.audioShowStaticRadii);
+				Widgets::Tooltip(Tr("Off: only the source under the mouse and the selected one show their radius."));
+				ch |= ImGui::Checkbox(Tr("Short sounds as they play"), &a_cfg.audioShowDynamicSounds);
+				Widgets::Tooltip(Tr("Steps, hits, voices. Turning this on hooks the game's sound object once per session."));
+				break;
+			case Mode::NavMesh:
+				ImGui::SetNextItemWidth(200.0f);
+				ch |= ImGui::SliderInt(Tr("At most triangles"), &a_cfg.navMeshMaxTriangles, 100, 6000);
+				ch |= ImGui::Checkbox(Tr("Edges"), &a_cfg.navMeshShowBorders);
+				ImGui::SameLine();
+				ch |= ImGui::Checkbox(Tr("Cover"), &a_cfg.navMeshShowCover);
+				ImGui::SameLine();
+				ch |= ImGui::Checkbox(Tr("Doors and links"), &a_cfg.navMeshShowPortals);
+				break;
+			case Mode::Lights:
+				ch |= ImGui::Checkbox(Tr("Radius"), &a_cfg.lightsShowRadii);
+				ImGui::SameLine();
+				ch |= ImGui::Checkbox(Tr("Lights without a model"), &a_cfg.lightsShowInvisibleCores);
+				break;
+			case Mode::WorldCells:
+				ch |= ImGui::Checkbox(Tr("Cell borders"), &a_cfg.worldShowCellGrid);
+				break;
+			case Mode::ReferenceLinks:
+				ch |= ImGui::Checkbox(Tr("Where doors lead"), &a_cfg.linksShowTeleports);
+				break;
+			default:
+				break;
+			}
+			return ch;
+		}
+
 		// The settings of one mode, inside its unfolded row. True when a_cfg changed.
 		bool DrawMode(const ModeInfo& a_info, Vision::VisionSettings& a_cfg)
 		{
@@ -127,10 +253,102 @@ namespace Krypton::UI
 			Widgets::Tooltip(Tr("Puts this mode's distance and filters back to their defaults."));
 			const char* labels = a_info.mode == Mode::PluginColors ? Tr("Plugin names over the objects") : Tr("Text over the objects");
 			changed |= ImGui::Checkbox(labels, &layer.showLabels);
+			if (a_info.mode != Mode::PluginColors) {
+				ImGui::SameLine();
+				changed |= ImGui::Checkbox(Tr("Shapes##vm"), &layer.showGeometry);
+			}
+			changed |= DrawOwnOptions(a_info.mode, a_cfg);
 			if (a_info.types) {
 				changed |= DrawTypeFilter(layer);
 			}
 			return changed;
+		}
+
+		void DrawProfiles()
+		{
+			struct Profile
+			{
+				const char* key;
+				const char* name;
+			};
+			static constexpr Profile kProfiles[] = {
+				{ "Overview", TrN("Overview") }, { "Models and materials", TrN("Models and materials") }, { "Collision and physics", TrN("Collision and physics") },
+				{ "NPCs and stealth", TrN("NPCs and stealth") }, { "World", TrN("World") }, { "Paths", TrN("Paths") }, { "Light and rooms", TrN("Light and rooms") },
+				{ "Mods and scripts", TrN("Mods and scripts") }, { "Sounds only", TrN("Sounds") }
+			};
+			ImGui::TextColored(Theme::kMuted, "%s", Tr("Ready sets of modes"));
+			const float right = ImGui::GetWindowPos().x + ImGui::GetContentRegionMax().x;
+			bool        first = true;
+			for (const auto& p : kProfiles) {
+				const char* name = Tr(p.name);
+				const float w = ImGui::CalcTextSize(name).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+				if (!first && ImGui::GetItemRectMax().x + 6.0f + w < right) {
+					ImGui::SameLine(0.0f, 6.0f);
+				}
+				first = false;
+				ImGui::PushID(p.key);
+				if (ImGui::SmallButton(name)) {
+					Vision::VisionConfig::GetSingleton()->ApplyProfile(p.key);
+				}
+				ImGui::PopID();
+			}
+		}
+
+		bool DrawCommon(Vision::VisionSettings& a_cfg)
+		{
+			bool ch = false;
+			if (!ImGui::CollapsingHeader(Tr("Settings of all modes###vmCommon"))) {
+				return false;
+			}
+			ImGui::PushItemWidth(200.0f);
+			ch |= ImGui::SliderFloat(Tr("Distance##vmc"), &a_cfg.maxDistance, 300.0f, 10000.0f, "%.0f");
+			Widgets::Tooltip(Tr("For modes that have no distance of their own."));
+			ch |= ImGui::SliderInt(Tr("At most objects"), &a_cfg.maxObjects, 4, 150);
+			Widgets::Tooltip(Tr("The nearest objects are shown. More objects cost more time per frame."));
+			ch |= ImGui::SliderFloat(Tr("Fill of shapes"), &a_cfg.fillOpacity, 0.0f, 0.5f, "%.2f");
+			const char* detail[] = { Tr("Little"), Tr("Medium"), Tr("Everything") };
+			ch |= ImGui::Combo(Tr("Details in the text"), &a_cfg.density, detail, 3);
+			ImGui::PopItemWidth();
+			ch |= ImGui::Checkbox(Tr("Only what is in view"), &a_cfg.fovOnly);
+			ch |= ImGui::Checkbox(Tr("Keep texts apart"), &a_cfg.avoidOverlap);
+			ImGui::SameLine();
+			ch |= ImGui::Checkbox(Tr("Lines from text to object"), &a_cfg.showLeaderLines);
+			ch |= ImGui::Checkbox(Tr("Text in the color of the plugin"), &a_cfg.colorByPlugin);
+			ch |= ImGui::Checkbox(Tr("Status in the corner with the panel closed"), &a_cfg.worldShowTelemetryHud);
+			return ch;
+		}
+
+		void DrawFound(const PanelContext& a_ctx, const Vision::VisionFrameData& a_frame)
+		{
+			if (a_frame.entries.empty() || !ImGui::CollapsingHeader(std::format("{}###vmFound", TrF("Objects shown: {} of {}", a_frame.entries.size(), a_frame.totalCandidates)).c_str())) {
+				return;
+			}
+			constexpr auto kFlags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV;
+			if (!ImGui::BeginTable("##vmFoundT", 4, kFlags, ImVec2(0.0f, std::min(260.0f, 26.0f * (a_frame.entries.size() + 1.5f))))) {
+				return;
+			}
+			ImGui::TableSetupScrollFreeze(0, 1);
+			ImGui::TableSetupColumn(Tr("Object"), ImGuiTableColumnFlags_WidthStretch, 1.6f);
+			ImGui::TableSetupColumn(Tr("Type"), ImGuiTableColumnFlags_WidthStretch, 0.8f);
+			ImGui::TableSetupColumn(Tr("Plugin"), ImGuiTableColumnFlags_WidthStretch, 1.2f);
+			ImGui::TableSetupColumn(Tr("Distance"), ImGuiTableColumnFlags_WidthFixed, 80.0f);
+			ImGui::TableHeadersRow();
+			for (const auto& e : a_frame.entries) {
+				ImGui::PushID(static_cast<int>(e.refFormID));
+				ImGui::TableNextRow();
+				ImGui::TableNextColumn();
+				if (ImGui::Selectable(e.displayName.c_str(), e.isSelected, ImGuiSelectableFlags_SpanAllColumns)) {
+					Diagnostics::SelectReference(a_ctx, e.refFormID);
+				}
+				ImGui::TableNextColumn();
+				ImGui::TextColored(Theme::kMuted, "%s", e.formTypeName.c_str());
+				ImGui::TableNextColumn();
+				ImGui::TextColored(Theme::kMuted, "%s", e.pluginName.c_str());
+				ImGui::TableNextColumn();
+				ImGui::Text("%.0f", e.distance);
+				ImGui::PopID();
+			}
+			ImGui::EndTable();
 		}
 
 		void Draw(const PanelContext& a_ctx)
@@ -147,6 +365,17 @@ namespace Krypton::UI
 			ImGui::SameLine();
 			changed |= ImGui::Checkbox(Tr("Also with the panel closed##vm"), &cfg.showWhenMenuClosed);
 			Widgets::Tooltip(Tr("Keeps the modes on screen while you walk around with Krypton closed."));
+
+			ImGui::SameLine();
+			changed |= ImGui::Checkbox(Tr("Radar##vm"), &cfg.showRadar);
+			Widgets::Tooltip(Tr("A map of the surroundings in its own window, with search and a walk test: whether an NPC could get there."));
+			if (changed) {
+				mgr->SetVision(cfg);
+				changed = false;
+			}
+			DrawProfiles();
+			cfg = mgr->GetVision();
+			const auto frame = Vision::VisionScanner::GetSingleton()->GetSnapshot();
 
 			const char* group = "";
 			for (const auto& info : Modes()) {
@@ -184,6 +413,8 @@ namespace Krypton::UI
 						if (info.mode == Mode::PluginColors) {
 							PluginHighlight::DrawOptions();
 							cfg = mgr->GetVision();
+						} else if (info.mode == Mode::Audio && cfg.masterEnabled && cfg.modes[idx]) {
+							SoundFinder::Draw(a_ctx, *frame);
 						}
 					}
 					ImGui::EndChild();
@@ -192,11 +423,14 @@ namespace Krypton::UI
 				ImGui::PopID();
 			}
 			g_openMode = -1;
+			ImGui::Spacing();
+			changed |= DrawCommon(cfg);
 			if (changed) {
 				mgr->SetVision(cfg);
 			}
-			ImGui::Spacing();
-			WorldLayers::DrawSection(a_ctx);
+			if (cfg.masterEnabled) {
+				DrawFound(a_ctx, *frame);
+			}
 		}
 	}
 

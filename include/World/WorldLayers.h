@@ -1,9 +1,8 @@
 #pragma once
 
-// World layers drawn over the scene while building: the navmesh (where NPCs can walk) and sound
-// sources (sound markers and objects with a looping sound, with their hearing radius), plus the
-// sounds being played right now. Gathered on the main thread a few times a second; the overlay
-// reads copies. Ideas and readers come from X-Ray.
+// Readers of the world used while building and by the Sounds view mode: whether an object stands on
+// the navmesh, which objects make a sound (sound markers and objects with a looping sound, with
+// their hearing radius), and the sounds being played right now. Ideas and readers come from X-Ray.
 
 namespace Krypton::Building
 {
@@ -12,24 +11,6 @@ namespace Krypton::Building
 
 namespace Krypton::World
 {
-	struct NavTri
-	{
-		RE::NiPoint3  v[3];
-		std::uint16_t flags{ 0 };  // BSNavmeshTriangle::TriangleFlag
-		bool          border[3]{};  // edge with nothing beyond it
-		bool          link[3]{};    // edge that continues into a neighbouring navmesh
-		bool          door{ false };
-		bool          obstacle{ false };
-		float         dist{ 0.0f };
-	};
-
-	struct NavSnapshot
-	{
-		std::vector<NavTri> tris;  // farthest first
-		std::size_t         meshes{ 0 };
-		std::size_t         total{ 0 };  // triangles in the loaded navmeshes
-	};
-
 	struct SoundInfo
 	{
 		bool        valid{ false };
@@ -43,15 +24,21 @@ namespace Krypton::World
 		bool        looping{ false };
 		float       staticDb{ 0.0f };
 		std::size_t files{ 0 };
+		std::vector<std::uint64_t> fileKeys;  // first few files, see SoundFiles::Find
 	};
 
 	struct SoundSource
 	{
 		RE::FormID   refID{ 0 };
+		RE::FormID   baseID{ 0 };
+		RE::FormType baseType{ RE::FormType::None };
 		RE::NiPoint3 pos{};
 		std::string  label;   // the reference's object
 		std::string  plugin;
-		bool         marker{ false };  // a sound marker (SOUN) rather than an object with a sound
+		std::string  file;    // first sound file, empty while unknown
+		bool         marker{ false };     // a sound marker (SOUN) rather than an object with a sound
+		bool         playing{ false };    // the game holds a playing sound for it
+		bool         ownRadius{ false };  // the radius is set on this copy
 		SoundInfo    sound;
 		float        dist{ 0.0f };
 	};
@@ -68,50 +55,23 @@ namespace Krypton::World
 		bool         playing{ true };
 	};
 
-	struct LayerSettings
-	{
-		bool  navmesh{ false };
-		bool  navBorders{ true };   // red edges where the navmesh ends
-		bool  sounds{ false };
-		bool  playing{ false };     // sounds being played (needs a hook on the game's sound object)
-		float distance{ 3000.0f };
-	};
-
-	class WorldLayers
-	{
-	public:
-		static WorldLayers* GetSingleton();
-
-		LayerSettings Settings() const;
-		void          SetSettings(const LayerSettings& a_s);  // any thread
-
-		// Render thread, every frame: asks the main thread for fresh data when due.
-		void RequestRefresh();
-
-		std::shared_ptr<const NavSnapshot>              Navmesh() const;
-		std::shared_ptr<const std::vector<SoundSource>> Sounds() const;
-		std::vector<PlayingSound>                       Playing() const;
-
-	private:
-		WorldLayers() = default;
-		void Collect(LayerSettings a_s);  // main thread
-
-		mutable std::mutex                              lock_;
-		LayerSettings                                   settings_;
-		std::shared_ptr<const NavSnapshot>              nav_{ std::make_shared<NavSnapshot>() };
-		std::shared_ptr<const std::vector<SoundSource>> sounds_{ std::make_shared<std::vector<SoundSource>>() };
-		std::atomic<bool>                               pending_{ false };
-		std::chrono::steady_clock::time_point           last_{};
-	};
-
-	// Main thread. Navmesh of the loaded cells around a_center.
-	NavSnapshot CollectNavmesh(const RE::NiPoint3& a_center, float a_maxDist, std::size_t a_maxTris);
 	// Main thread. True when the box sits on walkable navmesh (NPCs would walk through it).
 	bool NavmeshUnder(const Building::Box& a_box);
 
-	// Sound of a base object (sound marker, light, activator, door, moving static, hazard).
-	SoundInfo SoundOf(const RE::TESForm* a_base);
+	// The looping sound of a base object (sound marker, light, activator, door, moving static, hazard).
+	const RE::BGSSoundDescriptorForm* SoundDescriptorOf(const RE::TESForm* a_base);
+	SoundInfo                         SoundOf(const RE::TESForm* a_base);
+	// Main thread. Nearest first.
 	std::vector<SoundSource> CollectSounds(const RE::NiPoint3& a_center, float a_maxDist);
+
+	// Sound descriptors keep only hashes of their files. The paths behind them come from an index of
+	// all sound files, built on a worker thread the first time it is asked for.
+	namespace SoundFiles
+	{
+		std::uint64_t Key(const RE::BSResource::ID& a_id);
+		void          Prepare();                  // any thread, returns at once
+		std::string   Find(std::uint64_t a_key);  // "sound\fx\...wav", or empty
+	}
 
 	// Sounds being played (PlayingSounds.cpp). Hooks are installed the first time it is turned on.
 	namespace PlayingSounds

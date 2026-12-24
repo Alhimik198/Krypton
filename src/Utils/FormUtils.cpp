@@ -173,6 +173,73 @@ namespace Krypton::FormUtils
 		return "Unknown";
 	}
 
+	std::string TruncateUtf8(std::string_view a_str, std::size_t a_maxChars)
+	{
+		std::size_t chars = 0;
+		std::size_t keep = 0;  // bytes of the first a_maxChars - 1 characters
+		for (std::size_t i = 0; i < a_str.size(); ++i) {
+			if ((static_cast<unsigned char>(a_str[i]) & 0xC0u) == 0x80u) {
+				continue;
+			}
+			if (++chars == a_maxChars) {
+				keep = i;
+			} else if (chars > a_maxChars) {
+				return std::string(a_str.substr(0, keep)) + "...";
+			}
+		}
+		return std::string(a_str);
+	}
+
+	std::size_t GetFormOverrideCount(const RE::TESForm* a_form)
+	{
+		if (!a_form || a_form->IsDynamicForm()) {
+			return 1;
+		}
+		const auto* master = GetMasterFile(a_form);
+		if (const auto* files = a_form->sourceFiles.array; files && !files->empty()) {
+			std::size_t count = files->size();
+			if (master) {
+				const auto mName = master->GetFilename();
+				bool       hasMaster = false;
+				for (const auto* f : *files) {
+					if (f == master || (f && IEquals(f->GetFilename(), mName))) {
+						hasMaster = true;
+						break;
+					}
+				}
+				if (!hasMaster) {
+					++count;
+				}
+			}
+			return count;
+		}
+		return 1;
+	}
+	ImU32 PluginColor32(std::string_view a_pluginName)
+	{
+		if (a_pluginName.empty() || a_pluginName == "Skyrim.esm") {
+			return IM_COL32(95, 175, 235, 240);
+		}
+		if (a_pluginName == "Update.esm" || a_pluginName == "Dawnguard.esm" ||
+		    a_pluginName == "HearthFires.esm" || a_pluginName == "Dragonborn.esm") {
+			return IM_COL32(125, 200, 145, 240);
+		}
+		std::uint32_t h = 2166136261u;
+		for (unsigned char c : a_pluginName) {
+			h ^= static_cast<unsigned char>(std::tolower(c));
+			h *= 16777619u;
+		}
+		const float hue = static_cast<float>(h % 360u) / 360.0f;
+		const float sat = 0.72f + static_cast<float>((h >> 12) % 20u) * 0.01f;
+		const float val = 0.92f;
+		float r = 0.0f, g = 0.0f, b = 0.0f;
+		ImGui::ColorConvertHSVtoRGB(hue, sat, val, r, g, b);
+		return IM_COL32(
+			static_cast<int>(r * 255.0f),
+			static_cast<int>(g * 255.0f),
+			static_cast<int>(b * 255.0f),
+			240);
+	}
 	std::vector<std::string> GetFormOverrideChain(const RE::TESForm* a_form)
 	{
 		std::vector<std::string> out;

@@ -10,6 +10,8 @@ namespace Krypton::FormUtils
 	std::string              FormatTimestampNow();
 	std::string              FormatDateTimeNow();
 	std::string              FormatFilenameTimestampNow();
+	// The first a_maxChars characters (not bytes), with "..." when something was cut.
+	std::string              TruncateUtf8(std::string_view a_str, std::size_t a_maxChars);
 	std::string              PathToUtf8(const std::filesystem::path& a_path);
 
 	const RE::TESFile* GetMasterFile(const RE::TESForm* a_form);
@@ -24,6 +26,8 @@ namespace Krypton::FormUtils
 	std::string        GetDisplayName(const RE::TESForm* a_form);
 	// Every plugin that defines or overrides the form, master first, winning override last.
 	std::vector<std::string> GetFormOverrideChain(const RE::TESForm* a_form);
+	std::size_t              GetFormOverrideCount(const RE::TESForm* a_form);  // plugins that carry the record, at least 1
+	ImU32                    PluginColor32(std::string_view a_pluginName);     // stable color per plugin name
 
 	bool IsSafeSwapTarget(const RE::TESObjectREFR* a_ref, std::string& a_outWarning);
 }

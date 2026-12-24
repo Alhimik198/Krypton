@@ -30,6 +30,14 @@ namespace Krypton::BOS
 
 		std::optional<RuntimeObservation> GetObservation(RE::FormID a_refFormID) const;
 
+		// Runs a_fn over the whole map under one read lock. No engine calls inside.
+		template <class Fn>
+		void WithObservations(Fn&& a_fn) const
+		{
+			std::shared_lock lk(mutex_);
+			a_fn(observations_);
+		}
+
 		std::uint64_t GetTotalInitItemsObserved() const { return totalInitItemsObserved_.load(); }
 		std::uint64_t GetTotalBaseSwapsObserved() const { return totalBaseSwapsObserved_.load(); }
 		std::uint64_t GetTotalTransformChangesObserved() const { return totalTransformChangesObserved_.load(); }

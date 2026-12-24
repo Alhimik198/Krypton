@@ -29,11 +29,10 @@ namespace Krypton::UI
 		bool IsOpen();
 	}
 
-	// Navmesh and sound layers over the world (World/WorldLayers.h). Render thread.
-	namespace WorldLayers
+	// Over the scene while building: radii of the object in hand and the ruler. Render thread.
+	namespace BuildOverlay
 	{
-		void DrawSection(const PanelContext& a_ctx);
-		void DrawOverlay(float a_viewW, float a_viewH);
+		void Draw(float a_viewW, float a_viewH);
 	}
 
 	// "EditorID" (or name) of a base object from the build catalog; render-thread safe.

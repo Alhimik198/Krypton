@@ -41,6 +41,20 @@ namespace Krypton::UI::Theme
 	inline constexpr ImU32 kTargetWarnCol32 = IM_COL32(255, 194, 71, 240);
 	inline constexpr ImU32 kTargetGoodCol32 = IM_COL32(87, 214, 122, 240);
 
+	// View modes over the world (from X-Ray)
+	inline constexpr ImVec4 kCyan{ 0.235f, 0.855f, 0.960f, 1.000f };
+	inline constexpr ImVec4 kPurple{ 0.720f, 0.520f, 0.980f, 1.000f };
+	inline constexpr ImU32 kVisionGlassBg32 = IM_COL32(13, 18, 24, 212);
+	inline constexpr ImU32 kVisionCyan32 = IM_COL32(60, 218, 245, 235);
+	inline constexpr ImU32 kVisionTeal32 = IM_COL32(55, 230, 175, 230);
+	inline constexpr ImU32 kVisionOrange32 = IM_COL32(245, 139, 54, 235);
+	inline constexpr ImU32 kVisionAmber32 = IM_COL32(255, 198, 72, 235);
+	inline constexpr ImU32 kVisionGreen32 = IM_COL32(87, 214, 122, 235);
+	inline constexpr ImU32 kVisionRed32 = IM_COL32(238, 84, 77, 240);
+	inline constexpr ImU32 kVisionPurple32 = IM_COL32(184, 132, 250, 235);
+	inline constexpr ImU32 kVisionBlue32 = IM_COL32(95, 165, 255, 235);
+	inline constexpr ImU32 kVisionMuted32 = IM_COL32(150, 160, 175, 200);
+
 	inline void PushActiveButtonStyle()
 	{
 		ImGui::PushStyleColor(ImGuiCol_Button, kOrange);

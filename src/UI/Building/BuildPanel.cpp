@@ -844,7 +844,7 @@ namespace Krypton::UI
 				Tr("The ways to look at the world have their own section, View modes. They work while building too."));
 			ImGui::PopTextWrapPos();
 			auto* mgr = Vision::VisionConfig::GetSingleton();
-			for (const auto mode : { Vision::VisionMode::PluginColors }) {
+			for (const auto mode : { Vision::VisionMode::PluginColors, Vision::VisionMode::NavMesh, Vision::VisionMode::Audio, Vision::VisionMode::Lights }) {
 				const auto idx = static_cast<std::size_t>(mode);
 				ImGui::PushID(static_cast<int>(idx));
 				bool on = mgr->IsModeOn(mode);

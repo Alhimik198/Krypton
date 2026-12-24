@@ -1,4 +1,3 @@
-#include "Core/MainTask.h"
 #include "Utils/FormUtils.h"
 #include "World/WorldLayers.h"
 
@@ -6,45 +5,46 @@
 #include <RE/B/BGSSoundDescriptorForm.h>
 #include <RE/B/BGSSoundOutput.h>
 #include <RE/B/BGSStandardSoundDef.h>
+#include <RE/E/ExtraRadius.h>
+#include <RE/E/ExtraSound.h>
 #include <RE/T/TESSound.h>
 
-// Sound sources around the player (after X-Ray's audio layer) and the layers' refresh cycle.
+// Sound sources around the player (after X-Ray's audio layer).
 
 namespace Krypton::World
 {
 	namespace
 	{
-		constexpr auto        kRefresh = std::chrono::milliseconds(400);
-		constexpr std::size_t kMaxNavTris = 6000;
 		constexpr std::size_t kMaxSounds = 300;
-
-		const RE::BGSSoundDescriptorForm* DescriptorOf(const RE::TESForm* a_base)
-		{
-			if (!a_base) {
-				return nullptr;
-			}
-			switch (a_base->GetFormType()) {
-			case RE::FormType::Sound:
-				return a_base->As<RE::TESSound>()->descriptor;
-			case RE::FormType::Light:
-				return a_base->As<RE::TESObjectLIGH>()->sound;
-			case RE::FormType::Activator:
-				return a_base->As<RE::TESObjectACTI>()->soundLoop;
-			case RE::FormType::Door:
-				return a_base->As<RE::TESObjectDOOR>()->loopSound;
-			case RE::FormType::MovableStatic:
-				return a_base->As<RE::BGSMovableStatic>()->soundLoop;
-			case RE::FormType::Hazard:
-				return a_base->As<RE::BGSHazard>()->data.sound;
-			default:
-				return nullptr;
-			}
-		}
+		constexpr std::size_t kMaxFileKeys = 8;
 
 		std::string NameOf(const RE::TESForm* a_form)
 		{
 			auto s = FormUtils::GetEditorID(a_form);
 			return s.empty() ? FormUtils::GetDisplayName(a_form) : s;
+		}
+	}
+
+	const RE::BGSSoundDescriptorForm* SoundDescriptorOf(const RE::TESForm* a_base)
+	{
+		if (!a_base) {
+			return nullptr;
+		}
+		switch (a_base->GetFormType()) {
+		case RE::FormType::Sound:
+			return a_base->As<RE::TESSound>()->descriptor;
+		case RE::FormType::Light:
+			return a_base->As<RE::TESObjectLIGH>()->sound;
+		case RE::FormType::Activator:
+			return a_base->As<RE::TESObjectACTI>()->soundLoop;
+		case RE::FormType::Door:
+			return a_base->As<RE::TESObjectDOOR>()->loopSound;
+		case RE::FormType::MovableStatic:
+			return a_base->As<RE::BGSMovableStatic>()->soundLoop;
+		case RE::FormType::Hazard:
+			return a_base->As<RE::BGSHazard>()->data.sound;
+		default:
+			return nullptr;
 		}
 	}
 
@@ -54,7 +54,7 @@ namespace Krypton::World
 		static std::unordered_map<RE::FormID, SoundInfo> cache;
 
 		SoundInfo   out;
-		const auto* sdf = DescriptorOf(a_base);
+		const auto* sdf = SoundDescriptorOf(a_base);
 		if (!sdf) {
 			return out;
 		}
@@ -77,6 +77,11 @@ namespace Krypton::World
 		}
 		if (def) {
 			out.files = def->soundFiles.size();
+			for (const auto& f : def->soundFiles) {
+				if (out.fileKeys.size() < kMaxFileKeys) {
+					out.fileKeys.push_back(SoundFiles::Key(f));
+				}
+			}
 			out.looping = def->lengthCharacteristics.looping.any(RE::BGSStandardSoundDef::LengthCharacteristics::Looping::kLoop);
 			out.staticDb = static_cast<float>(def->soundCharacteristics.staticAttenuation) * 0.01f;
 			if (def->category) {
@@ -115,11 +120,24 @@ namespace Krypton::World
 			}
 			SoundSource s;
 			s.refID = a_ref->GetFormID();
+			s.baseID = base->GetFormID();
+			s.baseType = base->GetFormType();
 			s.pos = a_ref->GetPosition();
 			s.label = NameOf(base);
 			s.plugin = a_ref->IsDynamicForm() ? std::string{} : FormUtils::GetPluginName(a_ref);
 			s.marker = base->GetFormType() == RE::FormType::Sound;
 			s.sound = std::move(info);
+			if (!s.sound.fileKeys.empty()) {
+				s.file = SoundFiles::Find(s.sound.fileKeys.front());
+			}
+			if (const auto* er = a_ref->extraList.GetByType<RE::ExtraRadius>(); er && er->radius > 1.0f) {
+				s.sound.maxRadius = er->radius;
+				s.sound.minRadius = std::min(s.sound.minRadius, er->radius);
+				s.ownRadius = true;
+			}
+			if (const auto* es = a_ref->extraList.GetByType<RE::ExtraSound>(); es) {
+				s.playing = es->handle.IsPlaying();
+			}
 			s.dist = s.pos.GetDistance(a_center);
 			out.push_back(std::move(s));
 			return RE::BSContainer::ForEachResult::kContinue;
@@ -129,97 +147,5 @@ namespace Krypton::World
 			out.resize(kMaxSounds);
 		}
 		return out;
-	}
-
-	// ---- refresh ----
-
-	WorldLayers* WorldLayers::GetSingleton()
-	{
-		static WorldLayers instance;
-		return &instance;
-	}
-
-	LayerSettings WorldLayers::Settings() const
-	{
-		std::scoped_lock lk(lock_);
-		return settings_;
-	}
-
-	void WorldLayers::SetSettings(const LayerSettings& a_s)
-	{
-		{
-			std::scoped_lock lk(lock_);
-			settings_ = a_s;
-			if (!a_s.navmesh) {
-				nav_ = std::make_shared<NavSnapshot>();
-			}
-			if (!a_s.sounds) {
-				sounds_ = std::make_shared<std::vector<SoundSource>>();
-			}
-		}
-		PlayingSounds::SetEnabled(a_s.playing);
-		last_ = {};
-	}
-
-	void WorldLayers::RequestRefresh()
-	{
-		const auto s = Settings();
-		if (!s.navmesh && !s.sounds && !s.playing) {
-			return;
-		}
-		const auto now = std::chrono::steady_clock::now();
-		const auto every = (s.navmesh || s.sounds) ? kRefresh : std::chrono::milliseconds(100);
-		if (now - last_ < every || pending_.exchange(true)) {
-			return;
-		}
-		last_ = now;
-		Core::QueueMainTask([this, s]() {
-			Collect(s);
-			pending_.store(false);
-		});
-	}
-
-	void WorldLayers::Collect(LayerSettings a_s)
-	{
-		auto* player = RE::PlayerCharacter::GetSingleton();
-		if (!player) {
-			return;
-		}
-		const auto center = player->GetPosition();
-		std::shared_ptr<const NavSnapshot>              nav;
-		std::shared_ptr<const std::vector<SoundSource>> sounds;
-		if (a_s.navmesh) {
-			nav = std::make_shared<NavSnapshot>(CollectNavmesh(center, a_s.distance, kMaxNavTris));
-		}
-		if (a_s.sounds) {
-			sounds = std::make_shared<std::vector<SoundSource>>(CollectSounds(center, a_s.distance));
-		}
-		if (a_s.playing) {
-			PlayingSounds::Resolve();
-		}
-		std::scoped_lock lk(lock_);
-		if (nav && settings_.navmesh) {
-			nav_ = std::move(nav);
-		}
-		if (sounds && settings_.sounds) {
-			sounds_ = std::move(sounds);
-		}
-	}
-
-	std::shared_ptr<const NavSnapshot> WorldLayers::Navmesh() const
-	{
-		std::scoped_lock lk(lock_);
-		return nav_;
-	}
-
-	std::shared_ptr<const std::vector<SoundSource>> WorldLayers::Sounds() const
-	{
-		std::scoped_lock lk(lock_);
-		return sounds_;
-	}
-
-	std::vector<PlayingSound> WorldLayers::Playing() const
-	{
-		return Settings().playing ? PlayingSounds::Snapshot() : std::vector<PlayingSound>{};
 	}
 }

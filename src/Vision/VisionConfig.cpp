@@ -192,6 +192,7 @@ namespace Krypton::Vision
 			mask |= settings_.modes[i] ? 1u << i : 0u;
 		}
 		modeMask_.store(mask);
+		revision_.fetch_add(1);
 		master_.store(settings_.masterEnabled);
 		radar_.store(settings_.showRadar);
 		keepActive_.store(settings_.showWhenMenuClosed);

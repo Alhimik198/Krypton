@@ -2347,7 +2347,9 @@ namespace Krypton::Preview
 		Core::QueueMainTask([this, spec]() {
 			const auto formID = FormUtils::ResolveFormSpec(spec);
 			auto*      ref = formID != 0 ? RE::TESForm::LookupByID<RE::TESObjectREFR>(formID) : nullptr;
-			if (!ref || ref->IsDeleted() || ref->IsDisabled() || !ref->Get3D()) {
+			// Sound markers, triggers and lights have no model: a loaded cell is enough for them.
+			const auto* cell = ref ? ref->GetParentCell() : nullptr;
+			if (!ref || ref->IsDeleted() || ref->IsDisabled() || (!ref->Get3D() && !(cell && cell->IsAttached()))) {
 				std::scoped_lock lock(mutex_);
 				statusMessage_ = std::format("Reference '{}' is not loaded nearby (use TP to travel there).", spec);
 				return;
