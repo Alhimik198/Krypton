@@ -38,7 +38,7 @@ namespace Krypton::Building::Esl
 		std::string source;
 		std::string name;              // map marker name in the game's language (localized sources)
 		bool        keepPose{ false };  // leave position, rotation and scale as the source has them
-		bool        disable{ false };
+		bool        disable{ false };  // deleted: initially disabled, sunk below the world, no enable parent
 	};
 
 	struct CellEntry
@@ -77,6 +77,9 @@ namespace Krypton::Building::Esl
 		// record turns out to sit in another cell than the game says. Empty function or result: the cell
 		// is copied from the reference's own source plugin.
 		std::function<std::optional<CellEntry>(const FormKey&)> describeCell;
+		// The cell of a worldspace at a grid position, for an object moved across a cell border. Empty
+		// function or result: the object stays in the cell it came from.
+		std::function<std::optional<CellEntry>(const FormKey& a_world, std::int32_t a_x, std::int32_t a_y)> cellAt;
 	};
 
 	struct Report

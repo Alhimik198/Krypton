@@ -5,7 +5,8 @@ Usage: python tools/esl_check.py path/to/Name.esp [path/to/Name.json]
 Walks every group and record, checks sizes and nesting (CELL top group -> interior blocks ->
 sub-blocks -> CELL + its children; WRLD -> world children -> exterior blocks -> sub-blocks -> CELL),
 that every new REFR sits in a temporary-children group of a CELL written just before it with a light
-plugin id, that changed objects belong to a master, and that the header has the light flag only (no
+plugin id, that objects outdoors stand in the cell they are written to, that deleted ones are sunk and
+have no enable parent, that changed objects belong to a master, and that the header has the light flag only (no
 master flag, no ONAM). With the set's JSON it also compares ids and poses. Prints the masters and a
 short summary; exits 1 on a problem.
 """
@@ -65,6 +66,7 @@ def main(path, set_path=None):
 
     stats = {"records": 0, "groups": 0, "new": 0, "changed": 0, "CELL": 0, "WRLD": 0}
     last_cell = [None]
+    last_grid = [None]  # (x, y) of an exterior grid cell
 
     def walk(start, end, parent_type, depth):
         o = start
@@ -93,6 +95,8 @@ def main(path, set_path=None):
             if t == b"CELL":
                 stats["CELL"] += 1
                 last_cell[0] = b
+                grid = dict(fl).get(b"XCLC")
+                last_grid[0] = struct.unpack_from("<ii", grid) if grid and parent_type == 5 else None
                 if parent_type not in (3, 5, 1):
                     problems.append(f"CELL {b:08X} under group type {parent_type}")
             elif t == b"WRLD":
@@ -118,7 +122,17 @@ def main(path, set_path=None):
                     continue
                 key = b & 0xFFFFFF if new else (masters[b >> 24].lower(), b & 0xFFFFFF)
                 scale = struct.unpack("<f", d[b"XSCL"])[0] if b"XSCL" in d else 1.0
-                poses[key] = (struct.unpack("<6f", d[b"DATA"]), scale, (masters[base >> 24].lower(), base & 0xFFFFFF))
+                pose = struct.unpack("<6f", d[b"DATA"])
+                if a & 0x800 and not new:
+                    if b"XESP" in d:
+                        problems.append(f"{t.decode()} {b:08X} is deleted but its enable parent can turn it back on")
+                    if pose[2] != -30000.0:
+                        problems.append(f"{t.decode()} {b:08X} is deleted but not sunk (z {pose[2]:.0f})")
+                elif last_grid[0] and parent_type == 9:
+                    at = (math.floor(pose[0] / 4096), math.floor(pose[1] / 4096))
+                    if at != last_grid[0]:
+                        problems.append(f"{t.decode()} {b:08X} stands in {at} but is written to cell {last_grid[0]}")
+                poses[key] = (pose, scale, (masters[base >> 24].lower(), base & 0xFFFFFF))
             o += 24 + size
 
     walk(24 + size, len(data), 0, 0)
@@ -148,7 +162,7 @@ def compare(j, poses, path, problems):
         pose, scale, got_base = poses[k]
         if base and base != got_base:
             problems.append(f"{k}: base {got_base}, the set has {base}")
-        if "pos" in o:
+        if "pos" in o and not o.get("disable"):
             rot = [math.radians(r) for r in o["rot"]]
             if any(abs(a - b) > 1e-2 for a, b in zip(pose[:3], o["pos"])) or any(abs(a - b) > 1e-4 for a, b in zip(pose[3:], rot)) or \
                     abs(scale - o.get("scale", 1.0)) > 1e-4:

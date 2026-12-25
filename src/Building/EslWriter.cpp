@@ -643,7 +643,11 @@ namespace Krypton::Building::Esl
 			return static_cast<std::uint32_t>(static_cast<std::uint16_t>(a_y)) | (static_cast<std::uint32_t>(static_cast<std::uint16_t>(a_x)) << 16);
 		}
 
-		// A copied reference with its pose replaced (unless kept) and "initially disabled" set if asked.
+		constexpr float kCellSize = 4096.0f;
+		constexpr float kSunkZ = -30000.0f;  // where deleted objects go, as with a deletion through BOS
+
+		// A copied reference with its pose replaced (unless kept). A deleted one is initially disabled, sunk far
+		// below the world and freed from its enable parent, which would otherwise switch it back on.
 		Bytes PatchRef(const Bytes& a_rec, const RefEntry& a_r)
 		{
 			const auto type = Get<std::uint32_t>(a_rec.data());
@@ -662,6 +666,15 @@ namespace Krypton::Building::Esl
                 wroteData = true;
 			};
 			PluginFile::ForEachField(data, [&](std::uint32_t a_field, const std::uint8_t* a_p, std::size_t a_n) {
+				if (a_r.disable && a_field == Tag("XESP")) {
+					return;
+				}
+				if (a_r.disable && a_field == Tag("DATA") && a_n >= 24) {
+					Bytes pose(a_p, a_p + a_n);
+					std::memcpy(pose.data() + 8, &kSunkZ, 4);
+					PutField(body, a_field, pose.data(), pose.size());
+					return;
+				}
 				if (!a_r.keepPose && a_field == Tag("XSCL")) {
 					return;
 				}
@@ -803,6 +816,47 @@ namespace Krypton::Building::Esl
 				}
 				logger::info("[ESL] {:X}~{} belongs to cell {:X}~{} ({}): written there.", r.ref.local, r.ref.file, home.local, home.file,
 					to->persistentCell ? "persistent cell" : std::format("at {}, {}", to->x, to->y));
+				to->refs.push_back(r);
+				a_job.cells[i].refs.erase(a_job.cells[i].refs.begin() + static_cast<std::ptrdiff_t>(j));
+			}
+		}
+		// An object moved across a cell border outdoors goes to the cell it now stands in: the game loads and
+		// draws it with the cell its record is in. Persistent ones stay in the worldspace's persistent cell.
+		for (std::size_t i = 0, count = a_job.cells.size(); i < count; ++i) {
+			if (a_job.cells[i].interior || a_job.cells[i].persistentCell) {
+				continue;
+			}
+			for (std::size_t j = 0; j < a_job.cells[i].refs.size();) {
+				const RefEntry r = a_job.cells[i].refs[j];
+				const FormKey  world = a_job.cells[i].world;
+				const auto     x = static_cast<std::int32_t>(std::floor(r.pos.x / kCellSize));
+				const auto     y = static_cast<std::int32_t>(std::floor(r.pos.y / kCellSize));
+				if (!r.isEdit || r.keepPose || r.disable || (x == a_job.cells[i].x && y == a_job.cells[i].y)) {
+					++j;
+					continue;
+				}
+				auto to = std::ranges::find_if(a_job.cells, [&](const CellEntry& a_c) {
+					return !a_c.interior && !a_c.persistentCell && a_c.x == x && a_c.y == y && sameKey(a_c.world, world);
+				});
+				if (to == a_job.cells.end()) {
+					auto n = a_job.cellAt ? a_job.cellAt(world, x, y) : std::nullopt;
+					if (!n) {
+						logger::warn("[ESL] {:X}~{} was moved to ({}, {}), where the worldspace has no cell: left in its cell at ({}, {}).", r.ref.local,
+							r.ref.file, x, y, a_job.cells[i].x, a_job.cells[i].y);
+						++j;
+						continue;
+					}
+					n->interior = false;
+					n->persistentCell = false;
+					n->world = world;
+					n->x = x;
+					n->y = y;
+					n->refs.clear();
+					a_job.cells.push_back(std::move(*n));
+					to = std::prev(a_job.cells.end());
+				}
+				logger::info("[ESL] {:X}~{} was moved from the cell at ({}, {}) to {:X}~{} at ({}, {}): written there.", r.ref.local, r.ref.file,
+					a_job.cells[i].x, a_job.cells[i].y, to->cell.local, to->cell.file, x, y);
 				to->refs.push_back(r);
 				a_job.cells[i].refs.erase(a_job.cells[i].refs.begin() + static_cast<std::ptrdiff_t>(j));
 			}

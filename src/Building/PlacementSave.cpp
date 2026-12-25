@@ -14,6 +14,15 @@ namespace Krypton::Building
 	namespace
 	{
 		constexpr float kCellSize = 4096.0f;
+
+		RE::TESObjectCELL* CellAt(RE::TESWorldSpace* a_world, std::int32_t a_x, std::int32_t a_y)
+		{
+			if (!a_world) {
+				return nullptr;
+			}
+			const auto it = a_world->cellMap.find(RE::CellID(static_cast<std::int16_t>(a_y), static_cast<std::int16_t>(a_x)));
+			return it != a_world->cellMap.end() ? it->second : nullptr;
+		}
 		using Esl::kPendingExt;
 
 		std::filesystem::path DataDir() { return std::filesystem::path{ "Data" }; }
@@ -192,12 +201,7 @@ namespace Krypton::Building
 				world = RE::TESForm::LookupByID<RE::TESWorldSpace>(p.worldID);
 				x = static_cast<std::int32_t>(std::floor(p.pos.x / kCellSize));
 				y = static_cast<std::int32_t>(std::floor(p.pos.y / kCellSize));
-				if (world) {
-					if (const auto it = world->cellMap.find(RE::CellID(static_cast<std::int16_t>(y), static_cast<std::int16_t>(x)));
-						it != world->cellMap.end()) {
-						cell = it->second;
-					}
-				}
+				cell = CellAt(world, x, y);
 				if (!world) {
 					return UI::TrF("The worldspace of '{}' is not part of any plugin.", p.label);
 				}
@@ -241,19 +245,26 @@ namespace Krypton::Building
 			r.scale = w.scale;
 			job.cells[std::get<std::size_t>(e)].refs.push_back(std::move(r));
 		}
-		job.describeCell = [a_name](const Esl::FormKey& a_key) -> std::optional<Esl::CellEntry> {
-			auto* cell = RE::TESForm::LookupByID<RE::TESObjectCELL>(FormUtils::ResolveFormSpec(std::format("0x{:X}~{}", a_key.local, a_key.file)));
-			auto* xy = cell && !cell->IsInteriorCell() ? cell->GetCoordinates() : nullptr;
-			if (!cell || !xy) {
+		const auto describe = [a_name](RE::TESObjectCELL* a_cell) -> std::optional<Esl::CellEntry> {
+			auto*      xy = a_cell && !a_cell->IsInteriorCell() ? a_cell->GetCoordinates() : nullptr;
+			const auto key = xy ? KeyOf(a_cell) : std::nullopt;
+			if (!key) {
 				return std::nullopt;
 			}
 			Esl::CellEntry c;
-			c.fallbacks = FormKeys::Sources(cell, a_name);
-			c.source = c.fallbacks.empty() ? a_key.file : c.fallbacks.front();
-			c.name = NameOf(cell);
+			c.cell = *key;
+			c.fallbacks = FormKeys::Sources(a_cell, a_name);
+			c.source = c.fallbacks.empty() ? key->file : c.fallbacks.front();
+			c.name = NameOf(a_cell);
 			c.x = xy->cellX;
 			c.y = xy->cellY;
 			return c;
+		};
+		job.describeCell = [describe](const Esl::FormKey& a_key) {
+			return describe(RE::TESForm::LookupByID<RE::TESObjectCELL>(FormUtils::ResolveFormSpec(std::format("0x{:X}~{}", a_key.local, a_key.file))));
+		};
+		job.cellAt = [describe](const Esl::FormKey& a_world, std::int32_t a_x, std::int32_t a_y) {
+			return describe(CellAt(RE::TESForm::LookupByID<RE::TESWorldSpace>(FormUtils::ResolveFormSpec(std::format("0x{:X}~{}", a_world.local, a_world.file))), a_x, a_y));
 		};
 		return {};
 	}
