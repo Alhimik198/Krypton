@@ -2,6 +2,8 @@
 
 #include "UI/Localization.h"
 
+#include <nlohmann/json_fwd.hpp>
+
 // View modes: ways to look at the world (what each object is made of, what it sounds like, which
 // plugin it comes from...). The modes, their filters and options live here and are kept in
 // Data/SKSE/Plugins/Krypton/Krypton_ViewModes.json. Modes and options come from X-Ray (same author).
@@ -283,6 +285,14 @@ namespace Krypton::Vision
 		// Saved to disk about a second after the last change (see MaybeSave).
 		void SetVision(const VisionSettings& a_vision);
 		void ApplyProfile(std::string_view a_profileName);
+		// For scripts (API/SpfWorldCommands.cpp): shown at once, never written to disk. The first one keeps the
+		// player's settings aside; EndScripted() puts them back with every mode off.
+		void SetScripted(const VisionSettings& a_vision);
+		void EndScripted();
+		bool IsScripted() const;
+		static nlohmann::json OptionsJson(const VisionSettings& a_s);
+		// Sets one option by the name OptionsJson has. False: no such option, or a value of another kind.
+		static bool SetOption(VisionSettings& a_s, std::string_view a_name, const nlohmann::json& a_value);
 		// Render thread, every frame: writes pending changes once they settle.
 		void MaybeSave();
 
@@ -306,9 +316,11 @@ namespace Krypton::Vision
 	private:
 		VisionConfig() = default;
 		void SyncLocked();
+		void PutLocked(const VisionSettings& a_vision);
 
 		mutable std::mutex                    lock_;
 		VisionSettings                        settings_;
+		std::optional<VisionSettings>         players_;  // while a script shows its own
 		std::atomic<bool>                     dirty_{ false };
 		std::atomic<std::int64_t>             dirtySinceMs_{ 0 };
 		std::atomic<bool>                     master_{ false };

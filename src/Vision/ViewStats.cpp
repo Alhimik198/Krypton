@@ -1,6 +1,8 @@
 #include "Vision/ViewStats.h"
 #include "Vision/VisionConfig.h"
 
+#include <nlohmann/json.hpp>
+
 namespace Krypton::Vision::ViewStats
 {
 	namespace
@@ -45,6 +47,22 @@ namespace Krypton::Vision::ViewStats
 
 		std::mutex g_lock;
 		Window     g_w;
+		Window     g_last;      // the one the last line was about
+		double     g_lastSec{ 0.0 };
+
+		nlohmann::json ToJson(const Window& a_w, double a_seconds)
+		{
+			const auto     ms = [](double a_v) { return std::round(a_v * 1000.0) / 1000.0; };
+			nlohmann::json parts = nlohmann::json::object();
+			for (std::size_t i = 0; i < kParts; ++i) {
+				if (const auto& p = a_w.parts[i]; p.count > 0) {
+					parts[kNames[i]] = { { "count", p.count }, { "avg_ms", ms(p.Avg()) }, { "max_ms", ms(p.Max()) } };
+				}
+			}
+			return { { "seconds", ms(a_seconds) }, { "scans", a_w.scans.count },
+				{ "frames_per_scan", ms(a_w.scans.count ? static_cast<double>(a_w.scanFrames) / a_w.scans.count : 0.0) }, { "scan_avg_ms", ms(a_w.scans.Avg()) },
+				{ "scan_max_ms", ms(a_w.scans.Max()) }, { "frame_max_ms", ms(a_w.steps.Max()) }, { "objects", a_w.objects }, { "vertices", a_w.vertices }, { "parts", parts } };
+		}
 
 		void Log(const Window& a_w, Clock::duration a_span)
 		{
@@ -99,6 +117,13 @@ namespace Krypton::Vision::ViewStats
 		g_w.vertices = std::max(g_w.vertices, a_count);
 	}
 
+	nlohmann::json Json()
+	{
+		std::scoped_lock lk(g_lock);
+		return { { "now", g_w.running ? ToJson(g_w, std::chrono::duration<double>(Clock::now() - g_w.start).count()) : nlohmann::json(nullptr) },
+			{ "last", g_lastSec > 0.0 ? ToJson(g_last, g_lastSec) : nlohmann::json(nullptr) } };
+	}
+
 	void Tick(bool a_shown)
 	{
 		static bool s_running = false;  // render thread
@@ -122,6 +147,10 @@ namespace Krypton::Vision::ViewStats
 				return;
 			}
 			done = g_w;
+			if (span >= kShortest) {
+				g_last = g_w;
+				g_lastSec = std::chrono::duration<double>(span).count();
+			}
 			g_w = {};
 			g_w.start = now;
 			g_w.running = a_shown;

@@ -28,6 +28,7 @@ namespace Krypton::UI::Widgets
 	void TrackStatus(const std::string& a_status);
 	void Notify(const std::string& a_text);  // UI-side message (already translated)
 	void DrawToasts();                        // bottom-right corner of the screen
+	std::vector<std::pair<std::string, std::string>> RecentMessages(std::size_t a_max);  // time and text, newest first. Render thread.
 	void DrawStatusBar(const char* a_idleHint);
 	std::string TranslateStatus(std::string_view a_status);
 

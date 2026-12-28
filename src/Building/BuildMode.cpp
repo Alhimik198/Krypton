@@ -419,6 +419,29 @@ namespace Krypton::Building
 		}
 	}
 
+	std::optional<Placement> BuildMode::PlacementHere(RE::TESBoundObject* a_base, std::string& a_error)
+	{
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		auto* cell = player ? player->GetParentCell() : nullptr;
+		Placement pl;
+		pl.baseSpec = FormUtils::FormatBosFormSpec(a_base);
+		if (pl.baseSpec.empty()) {
+			a_error = UI::TrN("This object was created during the game and cannot be placed.");
+			return std::nullopt;
+		}
+		if (cell && cell->IsInteriorCell()) {
+			pl.cellSpec = FormUtils::FormatBosFormSpec(cell);
+		} else if (auto* world = cell ? player->GetWorldspace() : nullptr; world) {
+			pl.worldSpec = FormUtils::FormatBosFormSpec(world);
+		}
+		if (pl.cellSpec.empty() && pl.worldSpec.empty()) {
+			a_error = UI::TrN("Objects cannot be placed in this location.");
+			return std::nullopt;
+		}
+		pl.label = BuildCatalog::Label(a_base);
+		return pl;
+	}
+
 	void BuildMode::PlaceCurrent()
 	{
 		auto*        base = RE::TESForm::LookupByID<RE::TESBoundObject>(base_.load());
@@ -455,26 +478,16 @@ namespace Krypton::Building
 			}
 			return;
 		}
-		Placement pl;
-		pl.baseSpec = FormUtils::FormatBosFormSpec(base);
-		if (pl.baseSpec.empty()) {
-			Message(UI::TrN("This object was created during the game and cannot be placed."));
+		std::string why;
+		auto        pl = PlacementHere(base, why);
+		if (!pl) {
+			Message(std::move(why));
 			return;
 		}
-		if (cell->IsInteriorCell()) {
-			pl.cellSpec = FormUtils::FormatBosFormSpec(cell);
-		} else if (auto* world = player->GetWorldspace(); world) {
-			pl.worldSpec = FormUtils::FormatBosFormSpec(world);
-		}
-		if (pl.cellSpec.empty() && pl.worldSpec.empty()) {
-			Message(UI::TrN("Objects cannot be placed in this location."));
-			return;
-		}
-		pl.pos = r.pos;
-		pl.rotDeg = r.rotDeg;
-		pl.scale = GetParams().scale;
-		pl.label = BuildCatalog::Label(base);
-		PlacementStore::GetSingleton()->Add(std::move(pl));
+		pl->pos = r.pos;
+		pl->rotDeg = r.rotDeg;
+		pl->scale = GetParams().scale;
+		PlacementStore::GetSingleton()->Add(std::move(*pl));
 		neighbors_.Invalidate();  // the new object is a neighbour now
 		SetPinned(false);         // the next one follows the mouse again
 	}

@@ -8,6 +8,7 @@ namespace Krypton::UI
 	{
 	public:
 		static void Render();
+		static void RegisterSections();  // render thread; done by the first Render at the latest
 
 		// Toggle key / [X]: closes the panel, asking first when there are unsaved previews.
 		// Thread-safe (sets a flag picked up by the next Render).

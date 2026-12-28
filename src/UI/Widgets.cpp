@@ -203,6 +203,18 @@ namespace Krypton::UI::Widgets
 		}
 	}
 
+	std::vector<std::pair<std::string, std::string>> RecentMessages(std::size_t a_max)
+	{
+		std::vector<std::pair<std::string, std::string>> out;
+		for (const auto& e : s_log) {
+			if (out.size() >= a_max) {
+				break;
+			}
+			out.emplace_back(e.time, e.text);
+		}
+		return out;
+	}
+
 	void DrawToasts()
 	{
 		if (s_toasts.empty()) {

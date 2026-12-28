@@ -3,6 +3,8 @@
 // What the view modes cost, for the log: a line every 30 seconds while something is shown, and one when it
 // stops. PerfMonitor sees the same work, but only as "a task" and "the overlay".
 
+#include <nlohmann/json_fwd.hpp>
+
 namespace Krypton::Vision::ViewStats
 {
 	enum class Part : std::uint8_t
@@ -29,6 +31,7 @@ namespace Krypton::Vision::ViewStats
 	void AddScan(std::uint32_t a_frames, std::uint64_t a_us, std::size_t a_objects);
 	void AddVertices(int a_count);
 	void Tick(bool a_shown);  // every frame
+	nlohmann::json Json();    // any thread: the numbers since the last line of the log, and those of that line
 
 	class Timer
 	{

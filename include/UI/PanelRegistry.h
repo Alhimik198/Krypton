@@ -73,6 +73,7 @@ namespace Krypton::UI
 
 		// Sections available now, sorted by order.
 		std::vector<const PanelDesc*>   Visible(const PanelContext& a_ctx) const;
+		const std::vector<PanelDesc>&   All() const { return panels_; }
 		std::vector<const ToolbarItem*> Toolbar(ToolbarAlign a_align) const;
 
 		// The open section. Kept valid: falls back to the first available one.

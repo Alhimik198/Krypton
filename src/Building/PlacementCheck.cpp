@@ -70,6 +70,9 @@ namespace Krypton::Building
 			}
 			for (const auto& p : items_) {
 				if (p.set.empty() || !sets_.contains(p.set)) {
+					if (a_req.only && !a_req.only->contains(p.id)) {
+						continue;
+					}
 					fresh.push_back(p);
 					target.push_back(p);
 				} else if (it != sets_.end() && p.set == it->first) {

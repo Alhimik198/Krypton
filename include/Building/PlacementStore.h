@@ -86,6 +86,9 @@ namespace Krypton::Building
 		SetKind     kind{ SetKind::Json };
 		bool        isNew{ true };
 		bool        worldEdits{ false };  // ESL: also write the changes of existing objects (WorldEdits.h)
+		// When given, only the new objects with these ids go to the set and no other set is written; every
+		// other unsaved edit stays unsaved.
+		std::optional<std::set<std::string>> only;
 	};
 
 	// What the save window shows before writing (PlacementCheck.cpp).
@@ -144,6 +147,9 @@ namespace Krypton::Building
 		// (English, translated by the caller) or empty on success.
 		std::string Save(const SaveRequest& a_req);
 		std::string LastSaveNote() const;                             // any thread; extra info of the last save (translated)
+		std::vector<std::string> LastSaveFiles() const;               // any thread; files the last save wrote, also when it failed later
+		// Deletes a saved set: its objects from the world, its .json and the plugin Krypton wrote for it. Error text or empty.
+		std::string DeleteSet(const std::string& a_name);
 		std::vector<CheckLine> Check(const SaveRequest& a_req) const;  // main thread; what a save would write and what to watch for
 		void        Revert();
 		PendingInfo Pending() const;                                   // any thread
@@ -214,6 +220,7 @@ namespace Krypton::Building
 
 		std::atomic<std::uint32_t>                  revertCount_{ 0 };
 		std::string                                 lastSaveNote_;  // guarded by mutex_
+		std::vector<std::string>                    lastSaveFiles_;  // guarded by mutex_
 		mutable std::mutex                          mutex_;
 		std::vector<Placement>                      items_;   // working list
 		std::map<std::string, SetData>              sets_;    // saved sets by name

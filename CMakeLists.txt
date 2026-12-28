@@ -4,7 +4,7 @@ cmake_policy(SET CMP0091 NEW)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>" CACHE STRING "" FORCE)
 
 set(PRODUCT_NAME "Krypton")
-project(${PRODUCT_NAME} VERSION 1.10.0 LANGUAGES CXX)
+project(${PRODUCT_NAME} VERSION 1.11.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -84,9 +84,24 @@ target_include_directories(
         ${CMAKE_CURRENT_BINARY_DIR}/generated
 )
 
+# Dear ImGui's core from extern/imgui (the same version as vcpkg's: headers and backends still come from there), built
+# with the marks its tests use, for src/UI/UiItems.cpp. Before imgui::imgui, so that its own core is not taken.
+add_library(krypton_imgui STATIC
+    extern/imgui/imgui.cpp extern/imgui/imgui_draw.cpp extern/imgui/imgui_tables.cpp extern/imgui/imgui_widgets.cpp)
+target_compile_definitions(krypton_imgui PRIVATE IMGUI_ENABLE_TEST_ENGINE)
+target_include_directories(krypton_imgui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/extern/imgui $<TARGET_PROPERTY:imgui::imgui,INTERFACE_INCLUDE_DIRECTORIES>)
+find_path(KRYPTON_IMGUI_H imgui.h REQUIRED)
+file(STRINGS ${KRYPTON_IMGUI_H}/imgui.h _imgui_have REGEX "define IMGUI_VERSION +\"")
+string(REGEX MATCH "[0-9]+\\.[0-9.]+[0-9]" _imgui_have "${_imgui_have}")
+file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/extern/imgui/imgui.cpp _imgui_core LIMIT_COUNT 1)
+if(NOT _imgui_have OR NOT _imgui_core MATCHES "v${_imgui_have}")
+    message(FATAL_ERROR "extern/imgui is '${_imgui_core}', the installed imgui is '${_imgui_have}': they must be the same version")
+endif()
+
 target_link_libraries(
     ${PROJECT_NAME}
     PRIVATE
+        krypton_imgui
         spdlog::spdlog
         imgui::imgui
         ZLIB::ZLIB

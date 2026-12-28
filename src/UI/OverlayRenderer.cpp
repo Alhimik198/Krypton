@@ -18,6 +18,9 @@
 #include "UI/ViewModesUI.h"
 #include "Vision/VisionConfig.h"
 #include "UI/ModelPreview.h"
+#include "UI/ScriptPointer.h"
+#include "UI/UiItems.h"
+#include "API/SpfBridge.h"
 #include "Utils/FormUtils.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -429,7 +432,7 @@ namespace Krypton::UI
 			ImGuiIO&   io = ImGui::GetIO();
 			const bool visible = visible_.load();
 			const bool freeLook = freeLook_.load();
-			const bool hasFocus = (::GetForegroundWindow() == hwnd_) && !freeLook;
+			bool       hasFocus = (::GetForegroundWindow() == hwnd_) && !freeLook;
 			io.MouseDrawCursor = visible && !freeLook;
 			io.FontGlobalScale = Settings::GetSingleton()->Get().uiScale;
 
@@ -437,7 +440,11 @@ namespace Krypton::UI
 			ImGui_ImplWin32_NewFrame();
 			io.DisplaySize = ImVec2(static_cast<float>(width), static_cast<float>(height));
 
-			if (visible && hasFocus) {
+			UiItems::GetSingleton()->BeginFrame();
+			if (ScriptPointer::GetSingleton()->Drive(io, visible && !freeLook, hwnd_)) {
+				hasFocus = true;  // a script has the pointer: the scene answers to it, the real mouse is left out
+				pendingWheel_.store(0.0f);
+			} else if (visible && hasFocus) {
 				POINT cursor{};
 				RECT  client{};
 				if (::GetCursorPos(&cursor) && ::ScreenToClient(hwnd_, &cursor) && ::GetClientRect(hwnd_, &client)) {
@@ -539,6 +546,8 @@ namespace Krypton::UI
 			if (visible) {
 				Widgets::DrawToasts();
 			}
+			ScriptPointer::GetSingleton()->Read();
+			UiItems::GetSingleton()->EndFrame();
 			ImGui::Render();
 			ModelPreview::RenderPending(device_, context_);  // pictures used by this frame's draw data
 
@@ -653,6 +662,7 @@ namespace Krypton::UI
 			if (!self->imguiInitialized_) {
 				self->InitImGui();
 			}
+			API::SpfBridge::DrainRender();
 			const bool panelOpen = self->IsVisible();
 			const bool onScreen = panelOpen || ViewModesInGame();
 			ViewModes::Tick(panelOpen, onScreen);
@@ -678,7 +688,8 @@ namespace Krypton::UI
 				return TRUE;
 			}
 
-			{
+			// While a script has the pointer the real mouse and keyboard reach neither the panel nor the game.
+			if (!ScriptPointer::GetSingleton()->Held()) {
 				ScopedContext ctx(self->imguiContext_);
 				if (ImGui_ImplWin32_WndProcHandler(a_hwnd, a_msg, a_wParam, a_lParam)) {
 					return TRUE;

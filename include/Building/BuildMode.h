@@ -2,6 +2,7 @@
 
 #include "Building/Clearance.h"
 #include "Building/GhostModel.h"
+#include "Building/PlacementStore.h"
 
 namespace Krypton::Building
 {
@@ -88,6 +89,9 @@ namespace Krypton::Building
 		void FreeLookClick();        // LMB while looking around (the overlay has no mouse then)
 		void Nudge(float a_forward, float a_right, float a_up);  // move the pinned object, camera-relative
 		void DropToFloor();          // pin it resting on the highest support under its footprint
+
+		// Main thread. An entry for a base object where the player is, without a pose. nullopt: a_error says why (English).
+		static std::optional<Placement> PlacementHere(RE::TESBoundObject* a_base, std::string& a_error);
 
 		// Render thread, every overlay frame while active. Reads mouse / keys, queues the ray and the
 		// actions. Returns true: the scene click / wheel belongs to build mode.

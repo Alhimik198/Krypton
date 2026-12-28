@@ -52,5 +52,14 @@ namespace Krypton::UI
 		void DrawOverlay(float a_viewW, float a_viewH);
 		// Every frame, also when nothing is drawn: takes the glow off once the mode is no longer shown.
 		void ReleaseIfOff(bool a_panelOpen);
+
+		struct Glowing
+		{
+			RE::FormID   ref{ 0 };
+			std::string  plugin;
+			RE::NiPoint3 pos{};
+			float        dist{ 0.0f };
+		};
+		std::vector<Glowing> Found();  // any thread: what the last collection lit, nearest first
 	}
 }

@@ -38,6 +38,7 @@ namespace Krypton::UI::PluginHighlight
 			RE::NiPoint3  top{};  // where a label goes
 			std::uint16_t plugin{ 0 };
 			float         dist{ 0.0f };
+			RE::FormID    ref{ 0 };
 		};
 
 		struct PluginRow
@@ -302,7 +303,7 @@ namespace Krypton::UI::PluginHighlight
 				}
 				++plugins[it->second].count;
 				const auto box = B::MakeBox(base, a_ref->GetPosition(), a_ref->GetAngle(), a_ref->GetScale());
-				found.push_back({ a_ref->GetFormID(), { { box.center.x, box.center.y, box.Top() }, it->second, box.center.GetDistance(origin) } });
+				found.push_back({ a_ref->GetFormID(), { { box.center.x, box.center.y, box.Top() }, it->second, box.center.GetDistance(origin), a_ref->GetFormID() } });
 				return RE::BSContainer::ForEachResult::kContinue;
 			});
 			const auto count = std::min(found.size(), kMaxObjects);
@@ -431,6 +432,18 @@ namespace Krypton::UI::PluginHighlight
 			}
 			ImGui::EndChild();
 		}
+	}
+
+	std::vector<Glowing> Found()
+	{
+		auto&                d = Data();
+		std::scoped_lock     lk(d.lock);
+		std::vector<Glowing> out;
+		out.reserve(d.items->size());
+		for (const auto& i : *d.items) {
+			out.push_back({ i.ref, i.plugin < d.plugins.size() ? d.plugins[i.plugin].name : std::string{}, i.top, i.dist });
+		}
+		return out;
 	}
 
 	void ReleaseIfOff(bool a_panelOpen)

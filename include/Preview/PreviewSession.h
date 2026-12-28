@@ -154,6 +154,7 @@ namespace Krypton::Preview
 
 		void ConfirmAndSave();
 		void CancelAndClose();
+		void Deselect();  // drops the object and its unsaved previews, the panel stays open
 		void DeleteTarget();
 		void UndoLastDelete();
 
@@ -243,6 +244,8 @@ namespace Krypton::Preview
 
 	private:
 		PreviewSession() = default;
+
+		void EndSession(bool a_closePanel);
 
 		// Shared life cycle of the five effect tabs (light, VFX, material, shader, sound);
 		// see PreviewEffects.cpp. Each *Axis struct tells the templates where its state lives.

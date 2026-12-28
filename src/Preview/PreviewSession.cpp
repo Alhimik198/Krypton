@@ -1326,7 +1326,10 @@ namespace Krypton::Preview
 		}
 	}
 
-	void PreviewSession::CancelAndClose()
+	void PreviewSession::CancelAndClose() { EndSession(true); }
+	void PreviewSession::Deselect() { EndSession(false); }
+
+	void PreviewSession::EndSession(bool a_closePanel)
 	{
 		bool                shouldRevert = false;
 		bool                shouldRevertMesh = false;
@@ -1455,6 +1458,9 @@ namespace Krypton::Preview
 			});
 		}
 
+		if (!a_closePanel) {
+			return;
+		}
 		UI::OverlayRenderer::GetSingleton()->SetVisible(false);
 		UI::OverlayRenderer::GetSingleton()->LockGameControls(false);
 		logger::info("[PreviewSession] Panel closed (controls restored, revertForm={}, revertMesh={}).",

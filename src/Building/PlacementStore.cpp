@@ -198,6 +198,12 @@ namespace Krypton::Building
 		return lastSaveNote_;
 	}
 
+	std::vector<std::string> PlacementStore::LastSaveFiles() const
+	{
+		std::scoped_lock lk(mutex_);
+		return lastSaveFiles_;
+	}
+
 	std::size_t PlacementStore::Count() const
 	{
 		std::scoped_lock lk(mutex_);
@@ -415,6 +421,10 @@ namespace Krypton::Building
 		logger::info("[Placements] Save requested: target '{}' ({}, {} file), changes of existing objects: {}. Unsaved: {} new, {} moved, {} removed{}{}.",
 			a_req.name, a_req.kind == SetKind::Esl ? "ESL" : "JSON", a_req.isNew ? "new" : "existing", a_req.worldEdits ? "yes" : "no",
 			pending.added, pending.moved, pending.removed, touched.empty() ? "" : "; sets touched: ", touched);
+		{
+			std::scoped_lock lk(mutex_);
+			lastSaveFiles_.clear();
+		}
 		const auto t0 = std::chrono::steady_clock::now();
 		auto       err = SaveImpl(a_req);
 		const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
@@ -452,7 +462,14 @@ namespace Krypton::Building
 
 		// New objects go to the target; each object then lands in its set's new list.
 		std::map<std::string, std::vector<Placement>> lists;
+		const auto leftOut = [&](const Placement& a_p) {  // see SaveRequest::only
+			const bool fresh = a_p.set.empty() || !sets.contains(a_p.set);
+			return a_req.only && (fresh ? !a_req.only->contains(a_p.id) : a_p.set != target);
+		};
 		for (auto& p : items) {
+			if (leftOut(p)) {
+				continue;
+			}
 			if (p.set.empty() || !sets.contains(p.set)) {
 				p.set = target;
 				p.eslID = 0;
@@ -480,6 +497,9 @@ namespace Krypton::Building
 		// Sets whose content changed.
 		std::vector<std::string> changed;
 		for (auto& [name, set] : sets) {
+			if (a_req.only && name != target) {
+				continue;
+			}
 			auto& now = lists[name];
 			bool  same = now.size() == set.items.size();
 			for (std::size_t i = 0; same && i < now.size(); ++i) {
@@ -494,6 +514,11 @@ namespace Krypton::Building
 		// Plugins first. A failure later on names the files already written; the edits stay unsaved and get
 		// the same ids again, so saving once more completes the set.
 		std::vector<std::string> written;
+		const auto wrote = [&](std::string a_file) {
+			written.push_back(std::move(a_file));
+			std::scoped_lock lk(mutex_);
+			lastSaveFiles_ = written;
+		};
 		const auto failed = [&](const std::string& a_err, const std::string& a_file) {
 			if (written.empty()) {
 				return a_err;
@@ -510,7 +535,7 @@ namespace Krypton::Building
 				if (auto err = WriteEsl(name, set, note); !err.empty()) {
 					return failed(err, PluginFileOf(name));
 				}
-				written.push_back(PluginFileOf(name));
+				wrote(PluginFileOf(name));
 				set.plugin = PluginFileOf(name);
 			}
 		}
@@ -518,7 +543,7 @@ namespace Krypton::Building
 			if (!WriteSetFile(name, sets[name])) {
 				return failed(UI::TrN("Could not write the file. See Krypton.log."), name + ".json");
 			}
-			written.push_back(name + ".json");
+			wrote(name + ".json");
 		}
 		{
 			std::scoped_lock lk(mutex_);

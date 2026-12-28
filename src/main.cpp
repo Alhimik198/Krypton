@@ -1,5 +1,6 @@
 #include "PCH.h"
 #include "Core/MainTask.h"
+#include "API/SpfBridge.h"
 #include "Core/SaveGuard.h"
 
 #include "KryptonVersion.h"
@@ -139,6 +140,7 @@ namespace
 				logger::info("[Lifecycle] Step 5/6: Activating the overlay (hook installed at plugin load)...");
 				Krypton::UI::OverlayRenderer::GetSingleton()->Install();  // no-op if already hooked
 				Krypton::UI::OverlayRenderer::GetSingleton()->Activate();
+				Krypton::API::SpfBridge::Request();  // commands for The Elder Python Scrolls, if it is there
 				logger::info("[Lifecycle] Companion DLLs (kDataLoaded): po3_BaseObjectSwapper={}, po3_Tweaks={}",
 					::GetModuleHandleW(L"po3_BaseObjectSwapper.dll") != nullptr,
 					::GetModuleHandleW(L"po3_Tweaks.dll") != nullptr);
@@ -264,6 +266,10 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	if (!messaging || !messaging->RegisterListener(MessageHandler)) {
 		logger::error("[Lifecycle] Failed to register SKSE messaging listener.");
 		return false;
+	}
+
+	if (!messaging->RegisterListener(nullptr, Krypton::API::SpfBridge::OnMessage)) {  // answers of other plugins
+		logger::warn("[SPF] Messages of other plugins cannot be heard; no commands for The Elder Python Scrolls.");
 	}
 
 	logger::info("[Lifecycle] Krypton registered successfully.");

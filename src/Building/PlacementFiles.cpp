@@ -141,6 +141,58 @@ namespace Krypton::Building
 		WriteState();
 	}
 
+	std::string PlacementStore::DeleteSet(const std::string& a_name)
+	{
+		std::vector<std::string> ids;
+		SetKind                  kind{};
+		{
+			std::scoped_lock lk(mutex_);
+			const auto       it = sets_.find(a_name);
+			if (it == sets_.end()) {
+				return "This file does not exist.";
+			}
+			kind = it->second.kind;
+			for (const auto& p : items_) {
+				if (p.set == a_name) {
+					ids.push_back(p.id);
+				}
+			}
+		}
+		if (kind == SetKind::Esl && (IsPluginLoaded(PluginFileOf(a_name)) || IsPluginLoaded(LegacyPluginOf(a_name)))) {
+			return "The game has the plugin of this set loaded.";
+		}
+		std::vector<std::filesystem::path> files{ WritePath(a_name + ".json") };
+		if (kind == SetKind::Esl) {
+			const auto plugin = Output::PathFor(PluginFileOf(a_name));
+			if (Esl::WrittenByKrypton(plugin)) {
+				files.push_back(plugin);
+			}
+			if (auto pending = plugin; Esl::WrittenByKrypton(pending += Esl::kPendingExt)) {
+				files.push_back(pending);
+			}
+		}
+		for (const auto& f : files) {
+			std::error_code ec;
+			std::filesystem::remove(f, ec);
+			if (ec) {
+				logger::error("[Placements] Could not delete {}: {}", FormUtils::PathToUtf8(f), ec.message());
+				return "Could not delete the file. See Krypton.log.";
+			}
+			logger::info("[Placements] Deleted {}.", FormUtils::PathToUtf8(f));
+		}
+		for (const auto& id : ids) {
+			Remove(id, false);
+		}
+		{
+			std::scoped_lock lk(mutex_);
+			sets_.erase(a_name);
+		}
+		++revertCount_;  // undo steps of its objects would bring them back
+		WriteState();
+		logger::info("[Placements] Set '{}' deleted with {} object(s).", a_name, ids.size());
+		return {};
+	}
+
 	bool PlacementStore::ReadSetFile(const std::filesystem::path& a_path, SetData& a_out) const
 	{
 		const auto j = ReadJson(a_path);

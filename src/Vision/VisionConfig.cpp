@@ -212,13 +212,72 @@ namespace Krypton::Vision
 	void VisionConfig::SetVision(const VisionSettings& a_vision)
 	{
 		std::scoped_lock lk(lock_);
+		PutLocked(a_vision);
+		if (players_) {
+			return;  // the panel used by a script: not the player's choice
+		}
+		dirtySinceMs_.store(NowMs());
+		dirty_.store(true);
+	}
+
+	void VisionConfig::PutLocked(const VisionSettings& a_vision)
+	{
 		if (!(ScanPart(settings_) == ScanPart(a_vision))) {
 			revision_.fetch_add(1);
 		}
 		settings_ = a_vision;
 		SyncLocked();
-		dirtySinceMs_.store(NowMs());
-		dirty_.store(true);
+	}
+
+	void VisionConfig::SetScripted(const VisionSettings& a_vision)
+	{
+		if (dirty_.load()) {
+			SaveAsync();  // what the player changed a moment ago
+		}
+		std::scoped_lock lk(lock_);
+		if (!players_) {
+			players_ = settings_;
+		}
+		auto s = a_vision;
+		Clamp(s);
+		PutLocked(s);
+	}
+
+	void VisionConfig::EndScripted()
+	{
+		std::scoped_lock lk(lock_);
+		auto s = players_ ? *players_ : settings_;
+		players_.reset();
+		s.masterEnabled = false;
+		s.showRadar = false;
+		PutLocked(s);
+	}
+
+	bool VisionConfig::IsScripted() const
+	{
+		std::scoped_lock lk(lock_);
+		return players_.has_value();
+	}
+
+	nlohmann::json VisionConfig::OptionsJson(const VisionSettings& a_s)
+	{
+		nlohmann::json j;
+		ForEachOption(a_s, [&](const char* a_key, const auto& a_value) { j[a_key] = a_value; });
+		return j;
+	}
+
+	bool VisionConfig::SetOption(VisionSettings& a_s, std::string_view a_name, const nlohmann::json& a_value)
+	{
+		bool done = false;
+		ForEachOption(a_s, [&](const char* a_key, auto& a_field) {
+			using T = std::decay_t<decltype(a_field)>;
+			if (a_name != a_key || (std::is_same_v<T, bool> ? !a_value.is_boolean() : std::is_same_v<T, int> ? !a_value.is_number_integer() : !a_value.is_number())) {
+				return;
+			}
+			a_field = a_value.get<T>();
+			done = true;
+		});
+		return done;
 	}
 
 	void VisionConfig::SyncLocked()

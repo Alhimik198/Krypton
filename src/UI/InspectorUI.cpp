@@ -1528,6 +1528,8 @@ namespace Krypton::UI
 
 	}
 
+	void InspectorUI::RegisterSections() { RegisterBuiltins(); }
+
 	void InspectorUI::Render()
 	{
 		if (!OverlayRenderer::GetSingleton()->IsVisible()) {
