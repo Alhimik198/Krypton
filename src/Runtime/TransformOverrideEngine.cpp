@@ -1,4 +1,5 @@
 #include "Runtime/TransformOverrideEngine.h"
+#include "Building/PlacementStore.h"
 #include "Core/SaveGuard.h"
 
 #include "Runtime/Reference3DRefresher.h"
@@ -1108,6 +1109,34 @@ namespace Krypton::Runtime
 			norm.refSpec,
 			FormUtils::PathToUtf8(GetConfigFilePath()));
 		logger::info("[TransformOverrideEngine] {}", a_outMessage);
+		Building::PlacementStore::GetSingleton()->ClaimEdit(norm.refSpec, false);
+		return true;
+	}
+
+	bool TransformOverrideEngine::HandOver(std::string_view a_refSpec)
+	{
+		const std::string            key = NormalizeSpecKey(a_refSpec);
+		std::optional<TransformRule> old;
+		{
+			std::unique_lock lock(mutex_);
+			const auto       it = byRefKey_.find(key);
+			if (it == byRefKey_.end() || it->second.staticLock || it->second.disableCollision) {
+				return false;
+			}
+			old = it->second;
+			byRefKey_.erase(it);
+			RecomputeFastPathLocked();
+		}
+		std::string msg;
+		if (!SaveConfig(msg)) {
+			logger::error("[TransformOverrideEngine] {} stays: {}", key, msg);
+			std::unique_lock lock(mutex_);
+			byRefKey_[key] = *old;
+			RecomputeFastPathLocked();
+			return false;
+		}
+		std::unique_lock lock(mutex_);
+		virginTransformByRef_.erase(old->refFormID != 0 ? old->refFormID : FormUtils::ResolveFormSpec(key));
 		return true;
 	}
 
@@ -1130,6 +1159,7 @@ namespace Krypton::Runtime
 		if (!SaveConfig(a_outMessage)) {
 			return false;
 		}
+		Building::PlacementStore::GetSingleton()->ClaimEdit(normSpec, true);
 
 		const RE::FormID id = oldRule->refFormID != 0 ? oldRule->refFormID : FormUtils::ResolveFormSpec(normSpec);
 		if (id != 0) {

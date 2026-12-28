@@ -105,8 +105,39 @@ namespace Krypton::Building
 		for (const auto& entry : std::filesystem::directory_iterator(PlacementStore::Folder(), ec)) {
 			if (entry.path().extension() == PlacementStore::kDeleteMark) {
 				// A set deleted while the game held its plugin open.
-				const auto      plugin = Output::RealPath(DataDir() / (entry.path().stem().wstring() + L".esp"));
+				// The mark names only the set (it was deleted), or, on two lines, the old plugin and the one an export wrote
+				// into a mod: the old one hides it and is put aside.
+				std::string     text, newer;
+				{
+					std::ifstream in(entry.path(), std::ios::binary);
+					std::getline(in, text);
+					std::getline(in, newer);
+				}
+				const bool full = text.find(':') != std::string::npos;
+				const auto plugin = full ? std::filesystem::path{ std::u8string(text.begin(), text.end()) } :
+				                           Output::RealPath(DataDir() / (entry.path().stem().wstring() + L".esp"));
 				std::error_code err;
+				if (!newer.empty()) {
+					const auto by = std::filesystem::path{ std::u8string(newer.begin(), newer.end()) };
+					if (!Esl::WrittenByKrypton(by)) {
+						logger::warn("[ESL] {} stays: the exported plugin {} is not there.", text, newer);
+					} else if (Esl::WrittenByKrypton(plugin)) {
+						auto aside = plugin;
+						aside += L".moved";
+						for (int n = 2; std::filesystem::exists(aside, err) && n < 100; ++n) {
+							aside = plugin;
+							aside += std::format(L".moved{}", n);
+						}
+						std::filesystem::rename(plugin, aside, err);
+						if (err) {
+							logger::error("[ESL] Could not put {} aside: {}. Trying again at the next start.", text, err.message());
+							continue;
+						}
+						logger::info("[ESL] {} is put aside as {}: the project has its plugin in the mod now.", text, FormUtils::PathToUtf8(aside.filename()));
+					}
+					std::filesystem::remove(entry.path(), err);
+					continue;
+				}
 				if (!plugin.empty() && Esl::WrittenByKrypton(plugin)) {
 					if (std::filesystem::remove(plugin, err); err) {
 						logger::error("[ESL] Could not delete {} of a deleted set: {}. Trying again at the next start.", FormUtils::PathToUtf8(plugin), err.message());

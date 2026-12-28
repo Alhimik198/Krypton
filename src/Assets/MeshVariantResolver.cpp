@@ -1,4 +1,5 @@
 #include "Assets/MeshVariantResolver.h"
+#include "Core/DataPlace.h"
 #include "Utils/FormUtils.h"
 
 namespace Krypton::Assets
@@ -263,6 +264,19 @@ namespace Krypton::Assets
 			materialized_[key] = true;
 		}
 		a_variant.materialized = true;
+
+		// The game must see the file in Data at once, which is wherever MO2 puts it. A copy goes to the place of
+		// Krypton's data, where it stays when another mod is replaced; Data shows it from the next start.
+		if (const auto place = Core::DataPlace::Get(); !a_forPreview && place.canChoose && place.state != Core::DataPlace::State::Old && Core::DataPlace::CanWrite()) {
+			const auto keep = place.root / "meshes" / std::filesystem::path(target);
+			if (!std::filesystem::exists(keep, ec)) {
+				std::filesystem::create_directories(keep.parent_path(), ec);
+				std::filesystem::copy_file(destination, keep, ec);
+				if (ec) {
+					logger::warn("[MeshVariantResolver] No copy of '{}' in the place of Krypton's data: {}", target, ec.message());
+				}
+			}
+		}
 
 		logger::info("[MeshVariantResolver] Materialized ({}) '{}' from {} '{}' -> 'meshes\\{}' ({} bytes).",
 			a_forPreview ? "PREVIEW" : "PERMANENT",

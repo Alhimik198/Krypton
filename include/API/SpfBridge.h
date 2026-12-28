@@ -36,6 +36,7 @@ namespace Krypton::API::SpfBridge
 	std::span<const Command> UiCommands();     // SpfUiCommands.cpp
 	std::span<const Command> WorldCommands();  // SpfWorldCommands.cpp
 	std::span<const Command> EditCommands();   // SpfEditCommands.cpp
+	std::span<const Command> ProjectCommands();  // SpfProjectCommands.cpp
 
 	// Run there and bring back what it returned or threw. "timeout": it never began and never will;
 	// "no_answer": it began but did not end in time.

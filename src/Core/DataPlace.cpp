@@ -199,7 +199,11 @@ namespace Krypton::Core::DataPlace
 		auto       it = std::ranges::find_if(found, [](const Marker& m) { return ShownInData(m.root); });
 		const bool shown = it != found.end();
 		if (!shown) {
-			it = found.begin();
+			// The panel's settings (language, size) come from there even so: prefer a folder that has them.
+			it = std::ranges::find_if(found, [](const Marker& m) { std::error_code fec; return fs::exists(m.root / kDir / "Krypton_Settings.json", fec); });
+			if (it == found.end()) {
+				it = found.begin();
+			}
 		}
 		for (const auto& m : found) {
 			if (&m != &*it) {
@@ -236,10 +240,76 @@ namespace Krypton::Core::DataPlace
 	fs::path WorkDir() { return CanWrite() ? SettingsDir() : SettingsDir() / "_off"; }
 	fs::path BosFile() { return CanWrite() ? Root() / kBos : WorkDir() / kBos; }
 
-	std::string CheckModName(const std::string& a_name)
+	bool IsFolderName(const std::string& a_name)
 	{
 		const auto bad = [](unsigned char c) { return c < 32 || std::strchr("<>:\"/\\|?*", c) != nullptr; };
-		if (a_name.empty() || a_name.size() > 100 || a_name.front() == ' ' || a_name.back() == ' ' || a_name.back() == '.' || std::ranges::any_of(a_name, bad)) {
+		return !a_name.empty() && a_name.size() <= 100 && a_name.front() != ' ' && a_name.back() != ' ' && a_name.back() != '.' && !std::ranges::any_of(a_name, bad);
+	}
+
+	fs::path ModsDir()
+	{
+		std::scoped_lock lk(g_lock);
+		return g_info.canChoose ? g_layout.mods : fs::path{};
+	}
+
+	std::vector<fs::path> MovedFiles()
+	{
+		std::vector<fs::path> out;
+		std::scoped_lock      lk(g_lock);
+		if (g_info.state != State::Ready || !g_info.canChoose) {
+			return out;
+		}
+		const auto isMoved = [](const fs::path& a_p) {
+			auto n = Fold(a_p.filename());
+			while (!n.empty() && std::iswdigit(n.back())) {
+				n.pop_back();
+			}
+			return n.ends_with(Fold(kMovedExt));
+		};
+		std::error_code       ec;
+		std::vector<fs::path> roots{ g_layout.overwrite };
+		for (const auto& e : fs::directory_iterator(g_layout.mods, ec)) {
+			roots.push_back(e.path());
+		}
+		for (const auto& e : fs::directory_iterator(g_layout.overwrite, ec)) {  // plugins replaced by an exported mod
+			if (std::error_code fec; e.is_regular_file(fec) && Fold(e.path().filename()).find(L".esp.moved") != std::wstring::npos) {
+				out.push_back(e.path());
+			}
+		}
+		for (const auto& r : roots) {
+			auto bos = r / kBos;
+			for (int n = 1; n < 100; ++n) {
+				auto p = bos;
+				p += n == 1 ? std::string(kMovedExt) : std::format("{}{}", kMovedExt, n);
+				if (!fs::exists(p, ec)) {
+					break;
+				}
+				out.push_back(p);
+			}
+			std::error_code dec;
+			for (auto it = fs::recursive_directory_iterator(r / kDir, dec); !dec && it != fs::recursive_directory_iterator(); it.increment(dec)) {
+				if (std::error_code fec; it->is_regular_file(fec) && isMoved(it->path())) {
+					out.push_back(it->path());
+				}
+			}
+		}
+		return out;
+	}
+
+	std::size_t DeleteMoved()
+	{
+		std::size_t n = 0;
+		for (const auto& p : MovedFiles()) {
+			std::error_code ec;
+			n += fs::remove(p, ec) ? 1 : 0;
+		}
+		logger::info("[DataPlace] Deleted {} old file(s) (*{}) as the player asked.", n, kMovedExt);
+		return n;
+	}
+
+	std::string CheckModName(const std::string& a_name)
+	{
+		if (!IsFolderName(a_name)) {
 			return "This cannot be the name of a folder.";
 		}
 		std::scoped_lock lk(g_lock);

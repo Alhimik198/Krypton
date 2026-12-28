@@ -60,6 +60,7 @@ namespace Krypton::Building
 		bool                   pluginLoaded = false;
 		std::string            plugin;  // file the set was last saved to
 		std::map<std::string, SetData> sets;    // copy, to see which set gets which change
+		std::map<std::string, std::string> claims;
 		std::string                    name = a_req.name;
 		std::string                    damaged;
 		{
@@ -73,6 +74,7 @@ namespace Krypton::Building
 				pluginLoaded = std::ranges::contains(ActivePlugins(it->first), PluginFileOf(it->first));
 			}
 			sets = sets_;
+			claims = claims_;
 			if (it != sets_.end()) {
 				name = it->first;
 			}
@@ -130,7 +132,7 @@ namespace Krypton::Building
 			std::size_t skipped = 0;
 			sets[name].kind = SetKind::Esl;
 			const auto others = EditOwners(sets, name);
-			const auto rewritten = GatherEdits(sets, name, a_req, skipped);
+			const auto rewritten = GatherEdits(sets, name, a_req, claims, skipped);
 			edits = sets[name].edits;
 			std::map<std::string, std::size_t> stay;
 			for (const auto& [other, set] : sets) {

@@ -183,6 +183,7 @@ namespace Krypton::Building
 			if (const auto s = sets_.find(p.set); s != sets_.end()) {
 				const auto saved = std::ranges::find(s->second.items, p.id, &Placement::id);
 				row.changed = saved == s->second.items.end() || !saved->SamePose(p);
+				row.off = AwayLocked(p.set);
 			}
 			out.push_back(std::move(row));
 		}
@@ -196,7 +197,7 @@ namespace Krypton::Building
 		for (const auto& [name, set] : sets_) {
 			const auto active = ActivePlugins(name);
 			out.push_back({ name, set.kind, set.items.size(), std::ranges::contains(active, PluginFileOf(name)),
-				std::ranges::contains(active, LegacyPluginOf(name)), set.nextID, set.edits.size() });
+				std::ranges::contains(active, LegacyPluginOf(name)), set.nextID, set.edits.size(), set.off, set.mod, set.modStale, set.lives, set.lives && active.empty() });
 		}
 		return out;
 	}
@@ -251,6 +252,7 @@ namespace Krypton::Building
 				}
 			}
 		}
+		out.edits = claims_.size();
 		out.touchedSets.assign(touched.begin(), touched.end());
 		return out;
 	}
@@ -462,9 +464,11 @@ namespace Krypton::Building
 		std::map<std::string, SetData> sets;
 		std::vector<Placement>         items;
 		std::set<std::string>          broken;
+		std::map<std::string, std::string> claims;
 		std::string                    target = a_req.name;
 		{
 			std::scoped_lock lk(mutex_);
+			claims = claims_;
 			broken = broken_;
 			sets = sets_;
 			items = items_;
@@ -507,15 +511,16 @@ namespace Krypton::Building
 			lists[p.set].push_back(p);
 		}
 
-		// Changes of existing objects, for an ESL target.
+		// Changes of existing objects.
 		std::string note;
 		if (const auto kept = std::ranges::count_if(items, [&](const Placement& p) { return broken.contains(p.set); }); kept > 0) {
 			note = UI::TrF("{} object(s) were left out: the file of their set is damaged.", kept);
 		}
 		std::vector<std::string> otherSets;
-		if (a_req.worldEdits && sets[target].kind == SetKind::Esl) {
+		const auto editsBefore = sets[target].edits;
+		if (!a_req.only || a_req.worldEdits) {
 			std::size_t skipped = 0;
-			otherSets = GatherEdits(sets, target, a_req, skipped);
+			otherSets = GatherEdits(sets, target, a_req, claims, skipped);
 			if (skipped) {
 				note += (note.empty() ? "" : "\n") + UI::TrF("{} changed object(s) were left out: their cell is not loaded and they were never saved before. Visit them and "
 				                                             "save again.", skipped);
@@ -534,6 +539,8 @@ namespace Krypton::Building
 				same = now[i].id == set.items[i].id && now[i].SamePose(set.items[i]) && now[i].eslID == set.items[i].eslID;
 			}
 			set.items = std::move(now);
+			const bool otherEdits = std::ranges::contains(otherSets, name) || (name == target && !WorldEdits::Same(editsBefore, set.edits));
+			set.modStale |= !set.mod.empty() && (!same || otherEdits);
 			if (!same || name == target || std::ranges::contains(otherSets, name)) {
 				changed.push_back(name);
 			}
@@ -585,14 +592,31 @@ namespace Krypton::Building
 			for (auto& p : items) {
 				ResolveLocked(p);
 			}
+			std::erase_if(claims_, [&](const auto& kv) {
+				if (std::ranges::contains(changed, kv.second) && !a_req.only) {
+					return true;
+				}
+				return std::ranges::any_of(sets[target].edits, [&](const WorldEdit& e) { return Runtime::NormalizeSpecKey(e.refSpec) == kv.first; });
+			});
 			sets_ = std::move(sets);
 			items_ = std::move(items);
+			if (!a_req.only) {
+				current_ = target;
+			}
 			lastSaveNote_ = std::move(note);
 		}
 		if (!WriteState()) {
 			std::scoped_lock lk(mutex_);
 			lastSaveNote_ += (lastSaveNote_.empty() ? "" : "\n") +
 			                 std::string(UI::Tr("The set is saved, but the list of unsaved edits could not be written. The saved files win at the next start; edits not saved to a set may be lost."));
+		}
+		{
+			std::unique_lock lk(mutex_);
+			const bool       off = sets_.at(target).off;
+			lk.unlock();
+			if (off) {
+				SyncLoaded();  // the objects just saved into a project that is switched off
+			}
 		}
 		logger::info("[Placements] Saved {} file(s): {}.", changed.size(), [&] {
 			std::string s;
@@ -614,7 +638,7 @@ namespace Krypton::Building
 		}
 		std::map<std::string, std::string> out;
 		for (const auto& [name, set] : a_sets) {
-			if (name == a_target || set.kind != SetKind::Esl) {
+			if (name == a_target) {
 				continue;
 			}
 			for (const auto& e : set.edits) {
@@ -627,30 +651,63 @@ namespace Krypton::Building
 	}
 
 	std::vector<std::string> PlacementStore::GatherEdits(std::map<std::string, SetData>& a_sets, const std::string& a_target, const SaveRequest& a_req,
-		std::size_t& a_skipped)
+		const std::map<std::string, std::string>& a_claims, std::size_t& a_skipped)
 	{
 		const auto owners = EditOwners(a_sets, a_target);
 		auto&      target = a_sets[a_target];
+		std::set<std::string> mine;
+		for (const auto& e : target.edits) {
+			mine.insert(Runtime::NormalizeSpecKey(e.refSpec));
+		}
+		// Changes of a project that lives in its mod are in no rule file any more: the project's own list is the only one.
+		const auto keepHanded = [](SetData& a_set, std::vector<WorldEdit> a_before) {
+			if (!a_set.lives) {
+				return;
+			}
+			for (auto& e : a_before) {
+				const auto key = Runtime::NormalizeSpecKey(e.refSpec);
+				if (std::ranges::none_of(a_set.edits, [&](const WorldEdit& n) { return Runtime::NormalizeSpecKey(n.refSpec) == key; })) {
+					a_set.edits.push_back(std::move(e));
+				}
+			}
+			std::ranges::sort(a_set.edits, {}, [](const WorldEdit& e) { return Runtime::NormalizeSpecKey(e.refSpec); });
+		};
+		const auto targetBefore = target.edits;
+		const bool unowned = a_req.unowned || (!a_req.only && a_req.worldEdits);
+		target.edits = WorldEdits::Collect(target.edits, a_skipped, [&](const std::string& a_spec) {
+			if (owners.contains(a_spec)) {
+				return false;
+			}
+			if (mine.contains(a_spec) || a_req.onlyEdits.contains(a_spec)) {
+				return true;
+			}
+			const auto claim = a_claims.find(a_spec);
+			return claim != a_claims.end() ? claim->second == a_target : unowned;
+		});
+		keepHanded(target, targetBefore);
 		if (a_req.only) {
-			target.edits = WorldEdits::Collect(target.edits, a_skipped,
-				[&](const std::string& a_spec) { return a_req.onlyEdits.contains(a_spec) && !owners.contains(a_spec); });
 			return {};
 		}
-		target.edits = WorldEdits::Collect(target.edits, a_skipped, [&](const std::string& a_spec) { return !owners.contains(a_spec); });
 		// The others keep theirs, brought up to date.
 		std::vector<std::string> changed;
 		for (auto& [name, set] : a_sets) {
-			if (name == a_target || set.edits.empty()) {
+			const bool claims = std::ranges::any_of(a_claims, [&](const auto& kv) { return kv.second == name; });
+			if (name == a_target || (set.edits.empty() && !claims)) {
 				continue;
 			}
 			std::size_t ignored = 0;
 			auto        now = WorldEdits::Collect(set.edits, ignored, [&](const std::string& a_spec) {
                 const auto it = owners.find(a_spec);
-                return it != owners.end() && it->second == name;
+                if (it != owners.end()) {
+                    return it->second == name;
+                }
+                const auto claim = a_claims.find(a_spec);  // made for it and not saved yet
+                return claim != a_claims.end() && claim->second == name;
 			});
-			WorldEdits::AvoidOwnSource(now, name);
-			if (!std::ranges::equal(now, set.edits, [](const WorldEdit& a, const WorldEdit& b) { return WorldEdits::ToJson(a) == WorldEdits::ToJson(b); })) {
-				set.edits = std::move(now);
+			const auto before = std::exchange(set.edits, std::move(now));
+			keepHanded(set, before);
+			WorldEdits::AvoidOwnSource(set.edits, name);
+			if (!WorldEdits::Same(before, set.edits)) {
 				changed.push_back(name);
 			}
 		}

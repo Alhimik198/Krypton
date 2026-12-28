@@ -5,8 +5,8 @@
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 
-// Saving the build edits: the "unsaved edits" line of the Build section and the window that picks
-// where they go (a new or an existing file, JSON or a light plugin).
+// Saving the build edits: the "unsaved edits" line of the Build section and the window that asks for the project.
+// What the save does in detail (the check) is folded and opens by itself only for a real problem.
 
 namespace Krypton::UI::BuildSave
 {
@@ -17,20 +17,17 @@ namespace Krypton::UI::BuildSave
 		struct State
 		{
 			bool        open{ false };
-			bool        existing{ false };
+			bool        fresh{ false };  // a new project
 			char        name[49]{};
-			bool        esl{ false };
-			int         pick{ -1 };  // index into Sets()
+			std::string project;         // an existing one
 			std::string error;
 			bool        busy{ false };
-			// ESL: also write changes of existing objects. A new file starts without them: they may belong elsewhere.
-			bool        worldEditsNew{ false };
-			bool        worldEditsOld{ true };
 
 			// Check results (main thread -> render thread).
 			std::vector<B::CheckLine> check;
 			bool                      checking{ false };
-			std::string               checkedFor;  // request it was made for
+			bool                      showDetails{ false };  // open them once: a problem was found
+			std::string               checkedFor;            // request it was made for
 		};
 
 		State& S()
@@ -45,41 +42,37 @@ namespace Krypton::UI::BuildSave
 		std::string                              g_resultTarget;
 		std::optional<std::vector<B::CheckLine>> g_check;
 
-		std::string RequestKey(const B::SaveRequest& a_r)
-		{
-			return std::format("{}|{}|{}|{}", a_r.name, static_cast<int>(a_r.kind), a_r.isNew, a_r.worldEdits);
-		}
+		std::string RequestKey(const B::SaveRequest& a_r) { return std::format("{}|{}", a_r.name, a_r.isNew); }
 
 		void StartCheck(const B::SaveRequest& a_req)
 		{
 			auto& s = S();
 			if (s.checkedFor != RequestKey(a_req)) {
-				s.check.clear();  // about another file or format
+				s.check.clear();  // about another project
 			}
 			s.checking = true;
 			s.checkedFor = RequestKey(a_req);
 			Core::QueueMainTask([req = a_req]() {
 				auto lines = B::PlacementStore::GetSingleton()->Check(req);
+				std::ranges::stable_sort(lines, [](const B::CheckLine& a, const B::CheckLine& b) { return a.level > b.level; });  // the worst first
 				std::scoped_lock lk(g_resultLock);
 				g_check = std::move(lines);
 			});
 		}
-
-		const char* KindLabel(B::SetKind a_kind) { return a_kind == B::SetKind::Esl ? "ESP" : "JSON"; }
 
 		void Open()
 		{
 			auto& s = S();
 			s.open = true;
 			s.error.clear();
-			const auto sets = B::PlacementStore::GetSingleton()->Sets();
-			s.existing = !sets.empty();
-			if (s.pick < 0 || s.pick >= static_cast<int>(sets.size())) {
-				s.pick = sets.empty() ? -1 : 0;
+			s.checkedFor.clear();
+			auto* store = B::PlacementStore::GetSingleton();
+			s.project = store->Current();
+			const auto sets = store->Sets();
+			if (s.project.empty() && !sets.empty()) {
+				s.project = sets.front().name;
 			}
-			if (s.name[0] == '\0') {
-				std::snprintf(s.name, sizeof(s.name), "%s", "KryptonBuild");
-			}
+			s.fresh = s.project.empty();
 		}
 
 		void StartSave(B::SaveRequest a_req)
@@ -91,7 +84,7 @@ namespace Krypton::UI::BuildSave
 				auto err = B::PlacementStore::GetSingleton()->Save(req);
 				std::scoped_lock lk(g_resultLock);
 				g_result = std::move(err);
-				g_resultTarget = req.kind == B::SetKind::Esl ? B::PluginFileOf(req.name) : req.name + ".json";
+				g_resultTarget = req.name;
 			});
 		}
 
@@ -99,31 +92,29 @@ namespace Krypton::UI::BuildSave
 		{
 			std::optional<std::string> result;
 			std::string                target;
+			auto&                      s = S();
 			{
 				std::scoped_lock lk(g_resultLock);
 				result.swap(g_result);
 				target = g_resultTarget;
-			}
-			{
-				std::scoped_lock lk(g_resultLock);
 				if (g_check) {
-					S().check = std::move(*g_check);
-					S().checking = false;
+					s.check = std::move(*g_check);
+					s.checking = false;
+					s.showDetails = std::ranges::any_of(s.check, [](const B::CheckLine& l) { return l.level == B::CheckLine::Level::Bad; });
 					g_check.reset();
 				}
 			}
 			if (!result) {
 				return;
 			}
-			auto& s = S();
 			s.busy = false;
 			if (result->empty()) {
 				s.open = false;
-				s.checkedFor.clear();
+				s.name[0] = '\0';
 				const auto note = B::PlacementStore::GetSingleton()->LastSaveNote();
-				Widgets::Notify(note.empty() ? TrF("Saved to {}.", target) : TrF("Saved to {}.", target) + "\n" + note);
+				Widgets::Notify(TrF("Saved in the project \"{}\".", target) + (note.empty() ? "" : "\n" + note));
 			} else {
-				s.error = Tr(result->c_str());
+				s.error = Widgets::TranslateStatus(*result);
 			}
 		}
 	}
@@ -136,25 +127,21 @@ namespace Krypton::UI::BuildSave
 		const auto pending = store->Pending();
 		if (!pending.Any()) {
 			ImGui::TextColored(Theme::kMuted, "%s", Tr("All build edits are saved."));
-			if (const auto we = B::WorldEdits::Count(); we.Total() > 0) {
-				ImGui::SameLine();
-				if (ImGui::SmallButton(Tr("Save changes of existing objects to a plugin...##bsWE"))) {
-					Open();
-					S().esl = true;
-					S().worldEditsNew = S().worldEditsOld = true;
-				}
-				Widgets::Tooltip(TrF("{} moved and {} deleted objects from plugins (Position tab, Delete object) can go into a plugin as overrides.",
-					we.moved, we.hidden).c_str());
-			}
 			return;
 		}
-		ImGui::TextColored(Theme::kWarn, "%s", TrF("Unsaved: {} new, {} moved, {} removed", pending.added, pending.moved, pending.removed).c_str());
-		ImGui::SameLine();
+		std::string text = TrF("Unsaved: {} new, {} moved, {} removed", pending.added, pending.moved, pending.removed);
+		if (pending.edits > 0) {
+			text += ", " + TrF("{} change(s) of existing objects", pending.edits);
+		}
+		ImGui::PushTextWrapPos(0.0f);
+		ImGui::TextColored(Theme::kWarn, "%s", text.c_str());
+		ImGui::PopTextWrapPos();
 		if (Widgets::PrimaryButton(Tr("Save...##bsave"))) {
 			Open();
 		}
-		Widgets::Tooltip(Tr("Write the edits made since the last save to a JSON file or a plugin."));
+		Widgets::Tooltip(Tr("Save the edits in a project."));
 		ImGui::SameLine();
+		ImGui::BeginDisabled(!pending.Objects());
 		if (Widgets::DangerButton(Tr("Revert##bsave"))) {
 			Widgets::Confirm(Tr("Revert build edits"),
 				TrF("Throw away the edits made since the last save ({} new, {} moved, {} removed)? New objects disappear, moved ones go back, "
@@ -162,6 +149,7 @@ namespace Krypton::UI::BuildSave
 					pending.added, pending.moved, pending.removed),
 				Tr("Revert"), []() { Core::QueueMainTask([]() { B::PlacementStore::GetSingleton()->Revert(); }); });
 		}
+		ImGui::EndDisabled();
 	}
 
 	void DrawDialog()
@@ -180,9 +168,8 @@ namespace Krypton::UI::BuildSave
 			ImVec2(0.5f, 0.5f));
 		// The height follows the contents every frame (the check arrives later and changes its length); on
 		// a small screen it stops at the screen's height and the window scrolls. The width follows the font.
-		const float maxH = vp->WorkSize.y * 0.94f;
-		ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, maxH));
-		ImGui::SetNextWindowSize(ImVec2(std::min(ImGui::GetFontSize() * 40.0f, vp->WorkSize.x * 0.95f), 0.0f), ImGuiCond_Always);
+		ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, vp->WorkSize.y * 0.94f));
+		ImGui::SetNextWindowSize(ImVec2(std::min(ImGui::GetFontSize() * 34.0f, vp->WorkSize.x * 0.95f), 0.0f), ImGuiCond_Always);
 		bool keep = true;
 		if (!ImGui::Begin(std::format("{}###KryptonBuildSave", Tr("Save build edits")).c_str(), &keep,
 				ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
@@ -193,136 +180,106 @@ namespace Krypton::UI::BuildSave
 		if (const auto at = ImGui::GetWindowPos(); at.y + ImGui::GetWindowSize().y > vp->WorkPos.y + vp->WorkSize.y) {
 			ImGui::SetWindowPos(ImVec2(at.x, std::max(vp->WorkPos.y, vp->WorkPos.y + vp->WorkSize.y - ImGui::GetWindowSize().y)));  // grew past the bottom
 		}
-		ImGui::TextUnformatted(TrF("{} new, {} moved, {} removed", pending.added, pending.moved, pending.removed).c_str());
-		ImGui::Separator();
+		ImGui::PushTextWrapPos(0.0f);
 
-		if (ImGui::RadioButton(Tr("New file"), !s.existing)) {
-			s.existing = false;
+		// Where to: a project or a new one.
+		auto it = std::ranges::find(sets, s.project, &B::SetInfo::name);
+		if (it == sets.end()) {
+			s.fresh = true;
 		}
-		ImGui::SameLine();
-		ImGui::BeginDisabled(sets.empty());
-		if (ImGui::RadioButton(Tr("Existing file"), s.existing)) {
-			s.existing = true;
-		}
-		ImGui::EndDisabled();
-
-		B::SaveRequest req;
-		if (!s.existing || sets.empty()) {
-			ImGui::TextUnformatted(Tr("Name"));
-			ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
-			ImGui::SetNextItemWidth(-1.0f);
-			ImGui::InputText("##bsName", s.name, sizeof(s.name));
-			if (const auto why = store->ValidateSetName({ s.name, s.esl ? B::SetKind::Esl : B::SetKind::Json, true }); !why.empty()) {
-				ImGui::PushTextWrapPos(0.0f);
-				ImGui::TextColored(Theme::kBad, "%s", Tr(why.c_str()));
-				ImGui::PopTextWrapPos();
-			}
-			ImGui::TextUnformatted(Tr("Format"));
-			ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
-			if (ImGui::RadioButton("JSON##bsK", !s.esl)) {
-				s.esl = false;
-			}
-			ImGui::SameLine();
-			if (ImGui::RadioButton("ESP##bsK", s.esl)) {
-				s.esl = true;
-			}
-			req = { s.name, s.esl ? B::SetKind::Esl : B::SetKind::Json, true };
-			ImGui::PushTextWrapPos(0.0f);
-			ImGui::TextColored(Theme::kMuted, "%s",
-				s.esl ? TrF("Data\\{}.esp: a light plugin (no plugin slot) with the objects. Enable it in your mod manager and put it at the end of the load order; until then "
-				             "Krypton places them itself.", s.name).c_str() :
-				        TrF("Data\\SKSE\\Plugins\\Krypton\\Placements\\{}.json: Krypton places the objects when their cell loads. No plugin slot is used.", s.name).c_str());
-			ImGui::PopTextWrapPos();
-		} else {
-			s.pick = std::clamp(s.pick, 0, static_cast<int>(sets.size()) - 1);
-			const auto label = [](const B::SetInfo& a_s) {
-				return std::format("{}.{}  ({})", a_s.name, a_s.kind == B::SetKind::Esl ? "esp" : "json", a_s.count);
-			};
-			ImGui::SetNextItemWidth(-1.0f);
-			if (ImGui::BeginCombo("##bsPick", label(sets[s.pick]).c_str())) {
-				for (int i = 0; i < static_cast<int>(sets.size()); ++i) {
-					if (ImGui::Selectable(label(sets[i]).c_str(), i == s.pick)) {
-						s.pick = i;
-					}
+		ImGui::TextUnformatted(Tr("Project"));
+		ImGui::SetNextItemWidth(-1.0f);
+		if (ImGui::BeginCombo("##bsProject", s.fresh ? Tr("New project...") : s.project.c_str())) {
+			for (const auto& set : sets) {
+				if (ImGui::Selectable(std::format("{}  ({})##bsp_{}", set.name, set.count, set.name).c_str(), !s.fresh && set.name == s.project)) {
+					s.project = set.name;
+					s.fresh = false;
 				}
-				ImGui::EndCombo();
 			}
-			const auto& set = sets[s.pick];
-			req = { set.name, set.kind, false };
-			ImGui::PushTextWrapPos(0.0f);
-			ImGui::TextColored(Theme::kMuted, "%s", TrF("New objects are added to {} ({}).", set.name, KindLabel(set.kind)).c_str());
-			if (set.kind == B::SetKind::Esl && set.pluginActive) {
-				ImGui::TextColored(Theme::kWarn, "%s",
-					Tr("The game has this plugin loaded: the new version is put in place at the next game start. Until then Krypton places the "
-					   "new objects itself."));
+			if (ImGui::Selectable(Tr("New project..."), s.fresh)) {
+				s.fresh = true;
 			}
-			if (set.legacyActive) {
-				ImGui::TextColored(Theme::kWarn, "%s", B::LegacyNote(set.name, set.pluginActive).c_str());
-			}
-			ImGui::PopTextWrapPos();
+			ImGui::EndCombo();
 		}
-		if (!pending.touchedSets.empty()) {
+		it = std::ranges::find(sets, s.project, &B::SetInfo::name);
+		B::SaveRequest req;
+		std::string    why;
+		if (s.fresh || it == sets.end()) {
+			ImGui::SetNextItemWidth(-1.0f);
+			ImGui::InputTextWithHint("##bsName", Tr("Name of the new project"), s.name, sizeof(s.name));
+			req = { .name = s.name, .kind = B::SetKind::Json, .isNew = true };
+			// Checked as a plugin: a later export needs the name.
+			why = store->ValidateSetName({ .name = s.name, .kind = B::SetKind::Esl, .isNew = true });
+			if (!why.empty() && s.name[0] != '\0') {
+				ImGui::TextColored(Theme::kBad, "%s", Widgets::TranslateStatus(why).c_str());
+			}
+		} else {
+			req = { .name = it->name, .kind = it->kind, .isNew = false };
+			why = store->ValidateSetName(req);
+			if (!why.empty()) {
+				ImGui::TextColored(Theme::kBad, "%s", Widgets::TranslateStatus(why).c_str());
+			}
+			if (it->off) {
+				ImGui::TextColored(Theme::kWarn, "%s", Tr("This project is switched off: saved objects disappear from the world until it is switched on."));
+			}
+			if (it->legacyActive) {
+				ImGui::TextColored(Theme::kWarn, "%s", B::LegacyNote(it->name, it->pluginActive).c_str());
+			}
+		}
+
+		// What is saved, in one or two lines.
+		if (pending.added > 0) {
+			ImGui::TextUnformatted(TrF("{} new object(s) go to this project.", pending.added).c_str());
+		}
+		if (pending.moved + pending.removed > 0) {
 			std::string list;
 			for (const auto& n : pending.touchedSets) {
 				list += (list.empty() ? "" : ", ") + n;
 			}
-			ImGui::PushTextWrapPos(0.0f);
-			ImGui::TextColored(Theme::kMuted, "%s", TrF("Moved or removed objects are written to their own files: {}.", list).c_str());
-			ImGui::PopTextWrapPos();
+			ImGui::TextUnformatted(TrF("{} moved and {} removed objects are saved where they belong: {}.", pending.moved, pending.removed, list).c_str());
 		}
-
-		const bool eslTarget = req.kind == B::SetKind::Esl;
-		const auto we = B::WorldEdits::Count();
-		if (eslTarget) {
-			ImGui::Checkbox(TrF("Also write changes of existing objects ({} moved, {} deleted)##bsWE", we.moved, we.hidden).c_str(), req.isNew ? &s.worldEditsNew : &s.worldEditsOld);
-			Widgets::Tooltip(Tr("Objects from plugins moved with the Position tab or deleted with Delete object become overrides of their references "
-			                    "in this plugin (deleted ones are turned off, not removed). Krypton keeps applying its own rules too, so the game looks "
-			                    "the same with or without the plugin."));
-			req.worldEdits = req.isNew ? s.worldEditsNew : s.worldEditsOld;
+		if (pending.edits > 0) {
+			ImGui::TextUnformatted(TrF("{} change(s) of existing objects are saved in the projects they were made for.", pending.edits).c_str());
 		}
-		const bool hasWork = pending.Any() || (eslTarget && req.worldEdits && (we.Total() > 0 || !req.isNew));
+		if (!req.isNew && it != sets.end() && !it->mod.empty()) {
+			ImGui::TextColored(Theme::kMuted, "%s", TrF("The mod \"{}\" gets them when you export the project again.", it->mod).c_str());
+		}
 
 		// The check of what will be written.
-		ImGui::Separator();
-		const bool nameOk = store->ValidateSetName(req).empty();
-		if (!nameOk) {
+		if (!why.empty()) {
 			s.check.clear();
 			s.checkedFor.clear();
 		} else if (s.checkedFor != RequestKey(req) && !s.checking) {
 			StartCheck(req);
 		}
-		ImGui::BeginDisabled(!nameOk);
-		if (ImGui::SmallButton(Tr("Check again##bsChk"))) {
-			StartCheck(req);
+		const auto bad = std::ranges::count(s.check, B::CheckLine::Level::Bad, &B::CheckLine::level);
+		const auto warn = std::ranges::count(s.check, B::CheckLine::Level::Warn, &B::CheckLine::level);
+		if (s.showDetails) {
+			ImGui::SetNextItemOpen(true);
+			s.showDetails = false;
 		}
-		ImGui::EndDisabled();
-		if (s.checking) {
-			ImGui::SameLine();
-			ImGui::TextColored(Theme::kMuted, "%s", Tr("Checking..."));
-		}
-		if (!s.check.empty()) {
+		const auto head = s.checking ? std::string(Tr("Details: checking...")) :
+		                  bad > 0    ? TrF("Details: {} problem(s)", bad) :
+		                  warn > 0   ? TrF("Details: {} thing(s) to know", warn) :
+		                               std::string(Tr("Details"));
+		if (!s.check.empty() && ImGui::CollapsingHeader((head + "###bsDetails").c_str())) {
 			ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, vp->WorkSize.y * 0.4f));
-		}
-		if (!s.check.empty() && ImGui::BeginChild("##bsCheck", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY)) {
-			ImGui::PushTextWrapPos(0.0f);
-			for (const auto& line : s.check) {
-				const ImVec4 col = line.level == B::CheckLine::Level::Bad ? Theme::kBad : line.level == B::CheckLine::Level::Warn ? Theme::kWarn : Theme::kMuted;
-				ImGui::TextColored(col, "%s %s", line.level == B::CheckLine::Level::Info ? "-" : "!", line.text.c_str());
+			if (ImGui::BeginChild("##bsCheck", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY)) {
+				ImGui::PushTextWrapPos(0.0f);
+				for (const auto& line : s.check) {
+					const ImVec4 col = line.level == B::CheckLine::Level::Bad ? Theme::kBad : line.level == B::CheckLine::Level::Warn ? Theme::kWarn : Theme::kMuted;
+					ImGui::TextColored(col, "%s %s", line.level == B::CheckLine::Level::Info ? "-" : "!", line.text.c_str());
+				}
+				ImGui::PopTextWrapPos();
 			}
-			ImGui::PopTextWrapPos();
-		}
-		if (!s.check.empty()) {
 			ImGui::EndChild();
 		}
-
-		const auto check = store->ValidateSetName(req);
 		if (!s.error.empty()) {
-			ImGui::PushTextWrapPos(0.0f);
 			ImGui::TextColored(Theme::kBad, "%s", s.error.c_str());
-			ImGui::PopTextWrapPos();
 		}
+		ImGui::PopTextWrapPos();
 		ImGui::Separator();
-		ImGui::BeginDisabled(s.busy || !check.empty() || !hasWork);
+		ImGui::BeginDisabled(s.busy || !why.empty() || !pending.Any());
 		if (Widgets::PrimaryButton(s.busy ? Tr("Saving...") : Tr("Save##bsDo"))) {
 			StartSave(req);
 		}

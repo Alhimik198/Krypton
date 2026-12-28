@@ -63,6 +63,7 @@ namespace Krypton::Building
 		void AvoidOwnSource(std::vector<WorldEdit>& a_edits, const std::string& a_set);
 
 		nlohmann::json           ToJson(const WorldEdit& a_e);
+		bool                     Same(const std::vector<WorldEdit>& a, const std::vector<WorldEdit>& b);
 		std::optional<WorldEdit> FromJson(const nlohmann::json& a_j);
 	}
 }

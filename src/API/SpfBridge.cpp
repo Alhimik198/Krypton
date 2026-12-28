@@ -652,7 +652,7 @@ namespace Krypton::API::SpfBridge
 		}
 		std::size_t count = 0, all = 0;
 		if (api->register_plugin(kPluginId, KRYPTON_VERSION_STRING)) {
-			for (const auto commands : { std::span<const Command>(kCommands), UiCommands(), WorldCommands(), EditCommands() }) {
+			for (const auto commands : { std::span<const Command>(kCommands), UiCommands(), WorldCommands(), EditCommands(), ProjectCommands() }) {
 				for (const auto& c : commands) {
 					++all;
 					count += api->register_command(kPluginId, c.name, c.doc, c.signature, &Run, const_cast<Command*>(&c)) ? 1 : 0;

@@ -21,11 +21,23 @@ namespace Krypton::UI::DataPlaceUI
 			bool        busy{ false };
 			char        name[64]{ "Krypton Data" };
 			std::string error;
+			int         moved{ -1 };  // old files put aside, -1: not counted yet
 		};
 		State g;
 
 		std::mutex                 g_lock;
 		std::optional<std::string> g_result;  // main thread -> render thread
+		std::optional<int>         g_moved;
+
+		void CountMoved()
+		{
+			g.moved = -1;
+			Core::QueueMainTask([]() {
+				const auto       n = static_cast<int>(P::MovedFiles().size());
+				std::scoped_lock lk(g_lock);
+				g_moved = n;
+			});
+		}
 
 		std::string Shown(std::filesystem::path a_p) { return FormUtils::PathToUtf8(a_p.make_preferred()); }
 
@@ -106,6 +118,10 @@ namespace Krypton::UI::DataPlaceUI
 	{
 		{
 			std::scoped_lock lk(g_lock);
+			if (g_moved) {
+				g.moved = *g_moved;
+				g_moved.reset();
+			}
 			if (g_result) {
 				g.busy = false;
 				g.error = std::move(*g_result);
@@ -124,6 +140,9 @@ namespace Krypton::UI::DataPlaceUI
 		ImGui::SetNextWindowSize(ImVec2(std::min(ImGui::GetFontSize() * 38.0f, vp->WorkSize.x * 0.95f), 0.0f), ImGuiCond_Always);
 		if (ImGui::Begin(std::format("{}###KryptonDataPlace", Tr("Where Krypton keeps your work")).c_str(), &g.open,
 				ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
+			if (ImGui::IsWindowAppearing()) {
+				CountMoved();
+			}
 			ImGui::PushTextWrapPos(0.0f);
 			ImGui::TextUnformatted(TrF("Now: {}", Shown(P::SettingsDir())).c_str());
 			if (const auto todo = Todo(info); !todo.empty()) {
@@ -168,6 +187,21 @@ namespace Krypton::UI::DataPlaceUI
 			}
 			ImGui::EndDisabled();
 			ImGui::EndDisabled();
+			if (g.moved > 0) {
+				ImGui::SameLine();
+				if (ImGui::Button(TrF("Delete {} old files...##dp", g.moved).c_str())) {
+					Widgets::Ask(Tr("Delete the old files?"),
+						TrF("{} files (*.moved) are left from moving the data. The new place works, so they are no longer needed. They cannot be brought back.", g.moved),
+						{ Widgets::DialogChoice{ Tr("Delete"), []() {
+							 Core::QueueMainTask([]() {
+								 P::DeleteMoved();
+								 const auto       n = static_cast<int>(P::MovedFiles().size());
+								 std::scoped_lock lk(g_lock);
+								 g_moved = n;
+							 });
+						 }, true, false } });
+				}
+			}
 			ImGui::SameLine();
 			if (ImGui::Button(Tr("Open folder##dpW"))) {
 				OpenFolder();

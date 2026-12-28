@@ -59,6 +59,10 @@ namespace Krypton::Override
 			std::string&       a_outMessage);
 
 		// Removes a previously written disable transform for `a_ref` from `[Transforms]`.
+		// A deletion carried by the plugin of an exported project leaves the BOS file, and comes back into it.
+		static bool HandOverDelete(std::string_view a_refSpec, std::string& a_outMessage);
+		static bool TakeBackDelete(std::string_view a_refSpec, std::string_view a_label, std::string& a_outMessage);
+
 		static bool RemoveDisableTransform(
 			std::string_view a_refBosSpec,
 			std::string&     a_outMessage);

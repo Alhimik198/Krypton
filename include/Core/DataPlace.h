@@ -64,6 +64,12 @@ namespace Krypton::Core::DataPlace
 	std::string Move(Kind a_to, const std::string& a_modName);
 	// Why this name cannot be used for a new mod folder, or empty.
 	std::string CheckModName(const std::string& a_name);
+	bool        IsFolderName(const std::string& a_name);
+	std::filesystem::path ModsDir();  // Mod Organizer's mods, empty without it
+
+	// Old files put aside by moves (*.moved) in Overwrite and all mods. Deleted only when the player says so.
+	std::vector<std::filesystem::path> MovedFiles();
+	std::size_t                        DeleteMoved();
 
 	// The BOS file was written: an old copy that Data still shows is kept the same.
 	void AfterBosWrite();

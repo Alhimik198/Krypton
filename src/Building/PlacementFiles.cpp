@@ -166,7 +166,12 @@ namespace Krypton::Building
 				}
 			}
 		}
-		if (kind == SetKind::Esl && (IsPluginLoaded(PluginFileOf(a_name)) || IsPluginLoaded(LegacyPluginOf(a_name)))) {
+		bool exported = false;
+		{
+			std::scoped_lock lk(mutex_);
+			exported = !sets_.at(a_name).mod.empty();  // the mod itself is the player's: it stays
+		}
+		if ((kind == SetKind::Esl || exported) && (IsPluginLoaded(PluginFileOf(a_name)) || IsPluginLoaded(LegacyPluginOf(a_name)))) {
 			return "The game has the plugin of this set loaded.";
 		}
 		std::vector<std::filesystem::path> plugins;
@@ -181,6 +186,16 @@ namespace Krypton::Building
 			}
 		}
 		std::error_code ec;
+		{
+			// Kept, so that it can be brought back (Undelete).
+			const auto dir = Folder() / "_deleted";
+			std::filesystem::create_directories(dir, ec);
+			std::filesystem::copy_file(WritePath(a_name + ".json"), dir / std::format("{} @{}.json", a_name, FormUtils::FormatFilenameTimestampNow()), ec);
+			if (ec) {
+				logger::error("[Placements] No copy of the deleted set '{}' could be kept: {}", a_name, ec.message());
+				return "Could not delete the file. See Krypton.log.";
+			}
+		}
 		const auto      mark = WritePath(a_name + kDeleteMark);
 		if (!plugins.empty() && !(std::ofstream(mark, std::ios::trunc) << a_name)) {
 			return "Could not delete the file. See Krypton.log.";  // nothing was done yet
@@ -212,6 +227,10 @@ namespace Krypton::Building
 			std::scoped_lock lk(mutex_);
 			sets_.erase(a_name);
 			stamps_.erase(a_name);
+			std::erase_if(claims_, [&](const auto& kv) { return kv.second == a_name; });
+			if (current_ == a_name) {
+				current_.clear();
+			}
 		}
 		++revertCount_;  // undo steps of its objects would bring them back
 		WriteState();
@@ -229,6 +248,10 @@ namespace Krypton::Building
 			a_out.stamp = j->value("stamp", std::string{});
 			a_out.kind = j->value("kind", std::string{ "json" }) == "esl" ? SetKind::Esl : SetKind::Json;
 			a_out.plugin = j->value("plugin", std::string{});
+			a_out.off = j->value("off", false);
+			a_out.mod = j->value("mod", std::string{});
+			a_out.modStale = j->value("modStale", false);
+			a_out.lives = j->value("lives", false);
 			a_out.nextID = std::max<std::uint32_t>(0x800, ReadHex(*j, "nextID", 0x800));
 			const auto name = a_path.stem().string();
 			for (const auto& o : j->value("objects", nlohmann::json::array())) {
@@ -262,6 +285,17 @@ namespace Krypton::Building
 		j["kind"] = a_set.kind == SetKind::Esl ? "esl" : "json";
 		if (a_set.kind == SetKind::Esl) {
 			j["plugin"] = PluginFileOf(a_name);
+		}
+		if (a_set.off) {
+			j["off"] = true;
+		}
+		if (!a_set.mod.empty()) {
+			j["mod"] = a_set.mod;
+			j["modStale"] = a_set.modStale;
+			j["lives"] = a_set.lives;
+			j["plugin"] = PluginFileOf(a_name);
+		}
+		if (a_set.kind == SetKind::Esl || a_set.nextID > 0x800) {
 			j["nextID"] = std::format("0x{:03X}", a_set.nextID);
 		}
 		auto& objs = j["objects"] = nlohmann::json::array();
@@ -303,13 +337,17 @@ namespace Krypton::Building
 				}
 			}
 			j["sets"] = stamps_;
+			j["project"] = current_;
+			if (!claims_.empty()) {
+				j["claims"] = claims_;
+			}
 		}
 		j["writeTo"] = Output::GetPlace() == Output::Place::KryptonMod ? "mod" : "overwrite";
 		return WriteJson(WritePath(kStateFile), j);
 	}
 
 	bool PlacementStore::ReadState(std::vector<Placement>& a_items, std::vector<std::string>& a_recent, bool& a_unsaved,
-		std::optional<std::map<std::string, std::string>>& a_stamps) const
+		std::optional<std::map<std::string, std::string>>& a_stamps, std::map<std::string, std::string>& a_claims, std::string& a_current) const
 	{
 		a_unsaved = false;
 		const auto path = Folder() / kStateFile;
@@ -325,6 +363,10 @@ namespace Krypton::Building
 			if (const auto it = j->find("sets"); it != j->end() && it->is_object()) {
 				a_stamps = it->get<std::map<std::string, std::string>>();
 			}
+			if (const auto it = j->find("claims"); it != j->end() && it->is_object()) {
+				a_claims = it->get<std::map<std::string, std::string>>();
+			}
+			a_current = j->value("project", std::string{});
 			for (const auto& r : j->value("recent", nlohmann::json::array())) {
 				if (r.is_string()) {
 					a_recent.push_back(r.get<std::string>());
@@ -402,13 +444,18 @@ namespace Krypton::Building
 		std::vector<std::string> recent;
 		bool                     unsaved = false;
 		std::optional<std::map<std::string, std::string>> known;  // stamps the state goes with; none: written by an earlier version
-		failed |= !ReadState(working, recent, unsaved, known);
+		std::map<std::string, std::string>                claims;
+		std::string                                       current;
+		failed |= !ReadState(working, recent, unsaved, known, claims, current);
 
 		std::size_t unresolved = 0;
 		std::scoped_lock lk(mutex_);
 		loadFailed_ = failed;
 		sets_ = std::move(sets);
 		broken_ = std::move(broken);
+		claims_ = std::move(claims);
+		std::erase_if(claims_, [&](const auto& kv) { return !sets_.contains(kv.second); });
+		current_ = sets_.contains(current) ? current : sets_.size() == 1 ? sets_.begin()->first : std::string{};
 		stamps_ = known.value_or(std::map<std::string, std::string>{});
 		std::erase_if(stamps_, [&](const auto& kv) { return !sets_.contains(kv.first) && !broken_.contains(kv.first); });
 		for (auto& [name, set] : sets_) {

@@ -61,6 +61,9 @@ namespace Krypton::Runtime
 
 		bool SaveRecord(const TransformRule& a_rule, std::string& a_outMessage);
 		bool RemoveRecord(std::string_view a_refSpec, std::string& a_outMessage);
+		// The position is in a loaded plugin now: the rule goes, the object stays where it is. Before a game is loaded.
+		// A rule that also freezes the object or its collision stays, a plugin cannot carry that.
+		bool HandOver(std::string_view a_refSpec);
 
 		std::optional<TransformRule> FindEffectiveRecord(const RE::TESObjectREFR* a_ref) const;
 		std::optional<TransformRule> FindPersistentRecord(std::string_view a_refSpec) const;

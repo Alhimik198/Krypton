@@ -2,6 +2,7 @@
 #include "Building/PlacementStore.h"
 #include "Building/BuildMode.h"
 #include "UI/DataPlaceUI.h"
+#include "UI/ProjectUI.h"
 #include "UI/DiagnosticsUI.h"
 #include "UI/BuildUI.h"
 #include "UI/ViewModesUI.h"
@@ -265,9 +266,9 @@ namespace Krypton::UI
 			ImGui::SetWindowFontScale(1.0f);
 			ImGui::Spacing();
 			ImGui::PushTextWrapPos(0.0f);
-			ImGui::BulletText("%s", Tr("Left click: select. Mouse wheel: switch between overlapping objects."));
-			ImGui::BulletText("%s", Tr("Hold the right mouse button to walk and look around without closing the panel."));
-			ImGui::BulletText("%s", TrF("{}: close the panel.", a_toggleKey).c_str());
+			Widgets::BulletWrapped(Tr("Left click: select. Mouse wheel: switch between overlapping objects."));
+			Widgets::BulletWrapped(Tr("Hold the right mouse button to walk and look around without closing the panel."));
+			Widgets::BulletWrapped(TrF("{}: close the panel.", a_toggleKey));
 			ImGui::PopTextWrapPos();
 			ImGui::EndChild();
 			ImGui::PopStyleColor();
@@ -1185,7 +1186,7 @@ namespace Krypton::UI
 			// Esc: an open list or menu first, then the panel (which asks when something is unsaved). Build mode
 			// and the save window have an Esc of their own.
 			if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !Building::BuildMode::GetSingleton()->IsActive() && !BuildSave::IsOpen() &&
-				!DataPlaceUI::IsOpen() && !ImGui::IsAnyMouseDown()) {
+				!DataPlaceUI::IsOpen() && !ProjectUI::IsOpen() && !ImGui::IsAnyMouseDown()) {
 				if (ImGui::GetCurrentContext()->OpenPopupStack.Size > 0) {
 					ImGui::ClosePopupToLevel(ImGui::GetCurrentContext()->OpenPopupStack.Size - 1, true);
 				} else {
@@ -1614,5 +1615,6 @@ namespace Krypton::UI
 		Widgets::DrawDialogs();
 		ImGui::End();
 		DataPlaceUI::DrawWindow();
+		ProjectUI::DrawWindows();
 	}
 }

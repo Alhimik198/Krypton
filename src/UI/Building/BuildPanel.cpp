@@ -1,5 +1,6 @@
 #include "Items/ItemForge.h"
 #include "UI/DataPlaceUI.h"
+#include "UI/ProjectUI.h"
 #include "UI/ItemPanel.h"
 #include "Building/BuildCatalog.h"
 #include "Building/BuildMode.h"
@@ -781,46 +782,115 @@ namespace Krypton::UI
 			ImGui::EndChild();
 		}
 
+		std::string           g_placedFilter;  // project; empty: all, kNoProject: not saved yet
+		std::set<std::string> g_placedPicked;  // object ids
+		constexpr const char* kNoProject = "?";
+
 		void DrawPlaced(const PanelContext& a_ctx)
 		{
 			auto*      store = B::PlacementStore::GetSingleton();
-			const auto rows = store->Rows();
-			ImGui::TextColored(Theme::kMuted, "%s", TrF("Files: {}", FormUtils::PathToUtf8(B::PlacementStore::Folder())).c_str());
+			const auto all = store->Rows();
+			const auto sets = store->Sets();
+			if (!g_placedFilter.empty() && g_placedFilter != kNoProject && std::ranges::find(sets, g_placedFilter, &B::SetInfo::name) == sets.end()) {
+				g_placedFilter.clear();
+			}
+
+			// Which project's objects are listed, and what can be done with it.
+			const auto filterName = g_placedFilter.empty() ? std::string(Tr("All projects")) : g_placedFilter == kNoProject ? std::string(Tr("Not saved yet")) : g_placedFilter;
+			ImGui::SetNextItemWidth(std::min(ImGui::GetFontSize() * 18.0f, ImGui::GetContentRegionAvail().x));
+			if (ImGui::BeginCombo("##plFilter", filterName.c_str())) {
+				if (ImGui::Selectable(Tr("All projects"), g_placedFilter.empty())) {
+					g_placedFilter.clear();
+				}
+				for (const auto& s : sets) {
+					if (ImGui::Selectable(std::format("{}  ({}){}##plf_{}", s.name, s.count, s.off ? std::string("  ") + Tr("off") : std::string{}, s.name).c_str(), g_placedFilter == s.name)) {
+						g_placedFilter = s.name;
+					}
+				}
+				if (ImGui::Selectable(Tr("Not saved yet"), g_placedFilter == kNoProject)) {
+					g_placedFilter = kNoProject;
+				}
+				ImGui::EndCombo();
+			}
+			if (!g_placedFilter.empty() && g_placedFilter != kNoProject) {
+				ProjectUI::DrawActions(g_placedFilter);
+			}
+
+			std::vector<const B::PlacedRow*> rows;
+			std::set<std::string>            ids;
+			for (const auto& r : all) {
+				if (g_placedFilter.empty() || (g_placedFilter == kNoProject ? r.data.set.empty() : r.data.set == g_placedFilter)) {
+					rows.push_back(&r);
+					ids.insert(r.data.id);
+				}
+			}
+			std::erase_if(g_placedPicked, [&](const std::string& id) { return !ids.contains(id); });
 			if (rows.empty()) {
-				ImGui::TextColored(Theme::kMuted, "%s", Tr("Nothing placed yet."));
+				ImGui::TextColored(Theme::kMuted, "%s", all.empty() ? Tr("Nothing placed yet.") : Tr("No objects here."));
 				return;
 			}
+			ImGui::Separator();
+			if (ImGui::SmallButton(g_placedPicked.size() == rows.size() ? Tr("Select none##plA") : Tr("Select all##plA"))) {
+				g_placedPicked = g_placedPicked.size() == rows.size() ? std::set<std::string>{} : ids;
+			}
+			ImGui::SameLine();
+			ImGui::BeginDisabled(g_placedPicked.empty() || sets.empty());
+			ImGui::SetNextItemWidth(-1.0f);
+			if (ImGui::BeginCombo("##plMove", TrF("Move {} selected to a project", g_placedPicked.size()).c_str())) {
+				for (const auto& s : sets) {
+					if (ImGui::Selectable(std::format("{}##plm_{}", s.name, s.name).c_str())) {
+						Core::QueueMainTask([name = s.name, picked = std::vector<std::string>(g_placedPicked.begin(), g_placedPicked.end())]() {
+							if (const auto err = B::PlacementStore::GetSingleton()->MoveToProject(picked, name); !err.empty()) {
+								logger::error("[Projects] {}", err);
+							}
+						});
+						g_placedPicked.clear();
+					}
+				}
+				ImGui::EndCombo();
+			}
+			ImGui::EndDisabled();
+
 			constexpr auto kFlags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV;
-			if (!ImGui::BeginTable("##buildPlacedT", 4, kFlags, ImVec2(0.0f, std::clamp(ImGui::GetContentRegionAvail().y - 4.0f, 160.0f, ImGui::GetFrameHeightWithSpacing() * (rows.size() + 1.5f) + 160.0f)))) {
+			const float    height = std::clamp(ImGui::GetContentRegionAvail().y - 4.0f, 160.0f, ImGui::GetFrameHeightWithSpacing() * (rows.size() + 1.5f) + 160.0f);
+			if (!ImGui::BeginTable("##buildPlacedT", 5, kFlags, ImVec2(0.0f, height))) {
 				return;
 			}
 			ImGui::TableSetupScrollFreeze(0, 1);
-			ImGui::TableSetupColumn(Tr("Object"), ImGuiTableColumnFlags_WidthStretch, 2.0f);
-			ImGui::TableSetupColumn(Tr("Where"), ImGuiTableColumnFlags_WidthStretch, 1.5f);
-			ImGui::TableSetupColumn(Tr("File"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
+			ImGui::TableSetupColumn("##pick", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
+			ImGui::TableSetupColumn(Tr("Object"), ImGuiTableColumnFlags_WidthStretch, 1.6f);
+			ImGui::TableSetupColumn(Tr("Where"), ImGuiTableColumnFlags_WidthStretch, 1.4f);
+			ImGui::TableSetupColumn(Tr("Project"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
 			ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, Widgets::ButtonsWidth({ Tr("Select##pl"), Tr("Remove##pl") }));
 			ImGui::TableHeadersRow();
+			const auto cell = [](const ImVec4& a_color, const std::string& a_text) {  // cut texts are whole in the tooltip
+				ImGui::TextColored(a_color, "%s", a_text.c_str());
+				return ImGui::IsItemHovered();
+			};
 			for (std::size_t i = rows.size(); i-- > 0;) {  // newest first
-				const auto& row = rows[i];
+				const auto& row = *rows[i];
 				ImGui::PushID(row.data.id.c_str());
 				ImGui::TableNextRow();
 				ImGui::TableNextColumn();
-				ImGui::TextUnformatted(row.data.label.c_str());
+				bool picked = g_placedPicked.contains(row.data.id);
+				if (ImGui::Checkbox("##pick", &picked)) {
+					picked ? (void)g_placedPicked.insert(row.data.id) : (void)g_placedPicked.erase(row.data.id);
+				}
 				ImGui::TableNextColumn();
-				const auto& loc = row.data.IsInterior() ? row.data.cellSpec : row.data.worldSpec;
-				ImGui::TextColored(row.refID ? Theme::kGood : Theme::kMuted, "%s", loc.c_str());
-				if (ImGui::IsItemHovered()) {
-					ImGui::SetTooltip("%s", std::format("{:.0f}, {:.0f}, {:.0f}\n{}", row.data.pos.x, row.data.pos.y, row.data.pos.z,
-						row.refID ? Tr("Loaded nearby") : Tr("Not loaded (far away)")).c_str());
+				if (cell(ImGui::GetStyleColorVec4(ImGuiCol_Text), row.data.label)) {
+					ImGui::SetTooltip("%s\n%s", row.data.label.c_str(), row.data.baseSpec.c_str());
+				}
+				ImGui::TableNextColumn();
+				const auto place = B::PlacementStore::PlaceName(row.data);
+				if (cell(row.refID ? Theme::kGood : Theme::kMuted, place)) {
+					ImGui::SetTooltip("%s", std::format("{}\n{:.0f}, {:.0f}, {:.0f}\n{}", place, row.data.pos.x, row.data.pos.y, row.data.pos.z,
+						row.off ? Tr("Its project is switched off") : row.refID ? Tr("Loaded nearby") : Tr("Not loaded (far away)")).c_str());
 				}
 				ImGui::TableNextColumn();
 				if (row.data.set.empty()) {
-					ImGui::TextColored(Theme::kWarn, "%s", Tr("not saved"));
-				} else {
-					ImGui::TextColored(row.changed ? Theme::kWarn : Theme::kMuted, "%s%s", row.data.set.c_str(), row.changed ? " *" : "");
-					if (row.changed && ImGui::IsItemHovered()) {
-						ImGui::SetTooltip("%s", Tr("Moved since the last save"));
-					}
+					cell(Theme::kWarn, Tr("not saved"));
+				} else if (cell(row.changed ? Theme::kWarn : Theme::kMuted, row.data.set + (row.changed ? " *" : ""))) {
+					ImGui::SetTooltip("%s%s", row.data.set.c_str(), row.changed ? (std::string("\n") + Tr("Moved since the last save")).c_str() : "");
 				}
 				ImGui::TableNextColumn();
 				ImGui::BeginDisabled(row.refID == 0);
@@ -926,8 +996,9 @@ namespace Krypton::UI
 					bm->StartMoving();
 				}
 				Widgets::Tooltip(Tr("Click an object placed with Krypton to pick it up, then click where it should stand. Esc leaves it where it was."));
-				ImGui::SameLine();
+				ImGui::PushTextWrapPos(0.0f);
 				ImGui::TextColored(Theme::kMuted, "%s", Tr("Pick an object, then click in the world to place it."));
+				ImGui::PopTextWrapPos();
 			}
 
 			const auto placed = B::PlacementStore::GetSingleton()->Count();
@@ -997,6 +1068,14 @@ namespace Krypton::UI
 		}
 	}
 
+	void ShowPlacedObjects(const std::string& a_project)
+	{
+		g_placedFilter = a_project;
+		g_view.tab = 1;
+		g_view.tabPending = true;
+		PanelRegistry::GetSingleton()->Select("BuildTab");
+	}
+
 	void RegisterBuildPanels()
 	{
 		auto* reg = PanelRegistry::GetSingleton();
@@ -1005,6 +1084,7 @@ namespace Krypton::UI
 			.order = 820,
 			.badge = [](const PanelContext&) { return static_cast<int>(B::PlacementStore::GetSingleton()->Count()); },
 			.draw = &Draw });
+		reg->AddToolbar({ .id = "project", .align = ToolbarAlign::Left, .order = 240, .draw = [](const PanelContext&) { ProjectUI::DrawPicker(); } });
 		reg->AddToolbar({ .id = "build", .align = ToolbarAlign::Left, .order = 250,
 			.draw = [](const PanelContext&) {
 				auto*      bm = B::BuildMode::GetSingleton();

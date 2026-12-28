@@ -1,4 +1,5 @@
 #include "Override/OverrideGenerator.h"
+#include "Building/PlacementStore.h"
 #include "BOS/BOSConfigParser.h"
 #include "Runtime/EffectCommon.h"
 #include "Utils/FormUtils.h"
@@ -287,7 +288,25 @@ namespace Krypton::Override
 
 		a_outMessage = std::format("Deleted {} and saved [Transforms] rule to {}", refSpec, FormUtils::PathToUtf8(iniPath));
 		logger::info("[OverrideGenerator] {}", a_outMessage);
+		Building::PlacementStore::GetSingleton()->ClaimEdit(refSpec, false);
 		return true;
+	}
+
+	bool OverrideGenerator::HandOverDelete(std::string_view a_refSpec, std::string& a_outMessage)
+	{
+		bool removed = false;
+		if (!ModifyIniRule(GetOutputIniPath(), GetBackupDir(), "[Transforms]", a_refSpec, "", "", true, removed, a_outMessage)) {
+			logger::error("[OverrideGenerator] {} stays in the BOS file: {}", a_refSpec, a_outMessage);
+			return false;
+		}
+		return true;
+	}
+
+	bool OverrideGenerator::TakeBackDelete(std::string_view a_refSpec, std::string_view a_label, std::string& a_outMessage)
+	{
+		bool existed = false;
+		return ModifyIniRule(GetOutputIniPath(), GetBackupDir(), "[Transforms]", std::string(a_refSpec),
+			std::format("; Deleted {} ({}) at {}", a_label, a_refSpec, FormUtils::FormatDateTimeNow()), std::format("{}|flags(0x00000800)", a_refSpec), false, existed, a_outMessage);
 	}
 
 	bool OverrideGenerator::RemoveDisableTransform(
@@ -307,6 +326,7 @@ namespace Krypton::Override
 
 		a_outMessage = std::format("Removed [Transforms] disable rule for {} from {}", a_refBosSpec, FormUtils::PathToUtf8(iniPath));
 		logger::info("[OverrideGenerator] {}", a_outMessage);
+		Building::PlacementStore::GetSingleton()->ClaimEdit(a_refBosSpec, true);
 		return true;
 	}
 
@@ -383,6 +403,7 @@ namespace Krypton::Override
 
 		a_outMessage = std::format("Removed {} rule for {} from {}", a_sectionHeader, a_lhsSpec, FormUtils::PathToUtf8(iniPath));
 		logger::info("[OverrideGenerator] {}", a_outMessage);
+		Building::PlacementStore::GetSingleton()->ClaimEdit(a_lhsSpec, true);
 		return true;
 	}
 }

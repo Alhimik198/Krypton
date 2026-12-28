@@ -8,6 +8,7 @@ namespace Krypton::UI
 	struct PanelContext;
 
 	void RegisterBuildPanels();
+	void ShowPlacedObjects(const std::string& a_project);  // opens Build > Placed, filtered; empty: all
 
 	namespace BuildHud
 	{

@@ -164,6 +164,14 @@ namespace Krypton::UI::Widgets
 	}
 
 	// ---------------------------------------------------------------------------------------------
+	void BulletWrapped(const std::string& a_text)
+	{
+		ImGui::Bullet();
+		ImGui::PushTextWrapPos(0.0f);
+		ImGui::TextUnformatted(a_text.c_str());
+		ImGui::PopTextWrapPos();
+	}
+
 	float ButtonsWidth(std::initializer_list<const char*> a_labels)
 	{
 		const auto& st = ImGui::GetStyle();
@@ -184,6 +192,13 @@ namespace Krypton::UI::Widgets
 			TrN("Mod Organizer was not found."),
 			TrN("Krypton's folder could not be read."),
 			TrN("The files could not be copied; nothing was changed. ({})"),
+			TrN("This project has a plugin; the plugin's name stands in the load order. Copy the project under the new name instead."),
+			TrN("The game has the plugin of this project loaded: switch its mod off in Mod Organizer."),
+			TrN("The game has the plugin of this set loaded."),
+			TrN("Could not delete the file. See Krypton.log."),
+			TrN("This mod holds Krypton's data. Take another name."),
+			TrN("This mod holds an earlier export of the project. Confirm that it may be replaced."),
+			TrN("The project is empty: there is nothing to export."),
 			TrN("3D rebuild queued."),
 			TrN("Cannot save transform: dynamic or invalid reference FormSpec."),
 			TrN("No asset variant selected."),

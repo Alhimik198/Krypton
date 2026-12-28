@@ -275,7 +275,7 @@ namespace Krypton::API::SpfBridge
 			const auto& p = a_r.data;
 			return { { "id", p.id }, { "label", p.label }, { "base", p.baseSpec }, { "form_id", a_r.refID }, { "set", p.set.empty() ? json(nullptr) : json(p.set) },
 				{ "position", Vec(p.pos) }, { "angle", Vec(p.rotDeg) }, { "scale", Num(p.scale) }, { "location", p.IsInterior() ? p.cellSpec : p.worldSpec },
-				{ "changed", a_r.changed }, { "placed_here", Made::Has(Made::Kind::Placed, p.id) } };
+				{ "changed", a_r.changed }, { "off", a_r.off }, { "place", PlacementStore::PlaceName(p) }, { "placed_here", Made::Has(Made::Kind::Placed, p.id) } };
 		}
 
 		// Main thread.

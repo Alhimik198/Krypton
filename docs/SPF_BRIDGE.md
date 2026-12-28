@@ -4,7 +4,7 @@
 
 - На `kDataLoaded` Krypton просит интерфейс SPF (`SPF_MSG_REQUEST_API`) и регистрирует команды под именем `Krypton`. В логе: *[SPF] The Elder Python Scrolls found*.
 - Вызов из Python: `spf.plugins.invoke_plugin_command("Krypton", "state", {})`.
-- Код: `src/API/SpfBridge.cpp` (основа, `state`, `panel`, `select`), `SpfUiCommands.cpp` (`ui`, `pointer`, `text`, `key`), `SpfWorldCommands.cpp` (`view`, `build`), `SpfEditCommands.cpp` (`edit`, `rule`, `log`). `include/API/SpfPluginApi.h` — заголовок SPF без изменений.
+- Код: `src/API/SpfBridge.cpp` (основа, `state`, `panel`, `select`), `SpfUiCommands.cpp` (`ui`, `pointer`, `text`, `key`), `SpfWorldCommands.cpp` (`view`, `build`), `SpfEditCommands.cpp` (`edit`, `rule`, `log`), `SpfProjectCommands.cpp` (`project`, `export`). `include/API/SpfPluginApi.h` — заголовок SPF без изменений.
 
 ## Правила
 
@@ -29,6 +29,8 @@
 | `edit` | `do?`, `form_id` и поза, см. ниже | положение, `unsaved`, `saved`, `deleted`, `placed`, `made_here` |
 | `rule` | `kind`, `do?`, `form_id?`, `scope?`, `key?`, `params?` | `rule`, `saved`, `unsaved`, `made_here`, `status` |
 | `data` | `do?` (`state`, `move`), `to?` (`overwrite`, `mod`), `name?` | `state` (`old`, `ready`, `waiting`, `off`, `conflict`), `kind`, `mod`, `folder`, `bos_file`, `can_write`, `others` |
+| `project` | `do?` (`list`, `new`, `use`, `rename`, `copy`, `on`, `off`, `move`, `take_back`, `save`, `delete`, `undelete`), `name?`, `to?`, `ids?`, `sure?` | `in_use`, `unsaved`, `folder`, `projects`, `note` |
+| `export` | `do?` (`check`, `write`), `project?`, `mod?`, `again?`, `unowned?` | `plugin`, `target` (`new`, `again`, `taken`), `problem`, `unowned_changes`, `note` |
 | `log` | `lines?` (1-500, по умолчанию 30), `all?`, `filter?` | `matching`, `lines`: предупреждения и ошибки из `Krypton.log`; `all: true` — любые строки |
 
 ### state, panel, select
@@ -107,3 +109,12 @@
   - материал: `{"shapeIndex": 0, "shapeName": "...", "hidden": true}`.
 - `kind: model`: `state` перечисляет `variants`, `preview` берёт `params: {"index": n}`.
 - `remove` убирает только сохранённое командами: по `form_id` и `scope` или по `scope` и `key` из `list`.
+
+### project и export
+- Проект — это набор. `project new` создаёт пустой и сразу берёт его в работу; `use` включает выключенный.
+- `project save` сохраняет как кнопка в панели: **все** несохранённые новые объекты, в том числе игрока, попадают в этот проект. Для испытаний рядом с чужими правками есть `build save`: он берёт только объекты, поставленные командами.
+- `move` переносит объекты (`ids` из `build list`) в проект `to` и сразу пишет файлы.
+- `delete` без `sure: true` удаляет только проекты на `test_`. Экспортированный мод остаётся.
+- `lives_in_mod`: плагин хотя бы раз загружен из мода; `mod_off`: мод выключен, Krypton ничего из проекта не показывает. `take_back` возвращает показ через Krypton. `undelete` берёт `name` из `deleted`.
+- `export check` ничего не пишет. `export write` сначала сохраняет проект (если он в работе — вместе с новыми объектами), затем пишет плагин. Мод с прежним экспортом заменяется только с `again: true`.
+- `unowned: true` берёт изменения существующих объектов, не входящие ни в один проект.

@@ -39,6 +39,7 @@ namespace Krypton::UI::Widgets
 	bool DangerButton(const char* a_label, const ImVec2& a_size = ImVec2(0, 0), bool a_small = false);
 	bool PrimaryButton(const char* a_label, const ImVec2& a_size = ImVec2(0, 0), bool a_small = false);
 	void SectionTitle(const char* a_text);
+	void BulletWrapped(const std::string& a_text);
 	// Width of a table column that holds these small buttons side by side (already translated labels).
 	float ButtonsWidth(std::initializer_list<const char*> a_labels);
 	void Badge(const char* a_text, const ImVec4& a_color);

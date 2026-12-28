@@ -21,6 +21,15 @@
 // to which entry: on the next load the same reference is reused (and moved to the saved position)
 // instead of a second copy being made. Entries no longer listed have their reference removed.
 //
+// A set is what the player sees as a project. One project is in use: new objects and changes of existing objects go
+// to it. A project can be switched off (Krypton then takes its objects out of the world) and exported as a mod of its
+// own: a folder of Mod Organizer with the plugin. While that plugin is loaded its objects are used and Krypton makes
+// none of its own; objects added since stay with Krypton until the next export.
+//
+// Until the plugin has been seen loaded once, Krypton goes on showing everything. From then on the project lives in the
+// mod: its changes of existing objects leave Krypton's common rule files (the plugin carries them), and with the mod
+// switched off neither the objects nor the changes are there, until the player asks for them back. (Projects.cpp)
+//
 // All functions run on the main thread unless noted.
 
 namespace Krypton::Building
@@ -58,6 +67,7 @@ namespace Krypton::Building
 		Placement  data;
 		RE::FormID refID{ 0 };  // 0: not loaded / not created yet
 		bool       changed{ false };  // moved since the last save
+		bool       off{ false };      // its project is switched off
 	};
 
 	struct SetInfo  // any thread copy
@@ -68,7 +78,12 @@ namespace Krypton::Building
 		bool          pluginActive{ false };  // ESL: <name>.esp is loaded by the game this session
 		bool          legacyActive{ false };  // ESL: so is the <name>.esl an earlier version wrote
 		std::uint32_t nextID{ 0x800 };
-		std::size_t   edits{ 0 };  // ESL: changes of existing objects it carries
+		std::size_t   edits{ 0 };  // changes of existing objects it carries
+		bool          off{ false };
+		std::string   mod;               // exported to this mod, empty: never
+		bool          modStale{ false };  // changed since the export
+		bool          lives{ false };     // in the mod: its plugin has been seen loaded
+		bool          modOff{ false };    // lives in the mod and the mod is off
 	};
 
 	struct PendingInfo
@@ -76,8 +91,10 @@ namespace Krypton::Building
 		std::size_t              added{ 0 };
 		std::size_t              moved{ 0 };
 		std::size_t              removed{ 0 };
+		std::size_t              edits{ 0 };   // changes of existing objects made for a project and not saved in it yet
 		std::vector<std::string> touchedSets;  // saved sets with moved / removed objects
-		bool Any() const { return added + moved + removed > 0; }
+		bool Any() const { return added + moved + removed + edits > 0; }
+		bool Objects() const { return added + moved + removed > 0; }
 	};
 
 	struct SaveRequest
@@ -91,6 +108,7 @@ namespace Krypton::Building
 		std::optional<std::set<std::string>> only;
 		// With `only`: the changed existing objects to write (Runtime::NormalizeSpecKey of their specs).
 		std::set<std::string> onlyEdits;
+		bool                  unowned{ false };  // also the changes of existing objects that belong to no project
 	};
 
 	// What the save window shows before writing (PlacementCheck.cpp).
@@ -117,6 +135,14 @@ namespace Krypton::Building
 	// Plugin load (before the game reads plugins): a rewritten plugin that was in use when it was saved
 	// was written next to it as <name>.esp.pending; this puts it in place. A waiting .esl is left alone.
 	void ApplyPendingPlugins();
+
+	struct ExportRequest
+	{
+		std::string project;
+		std::string mod;               // folder name in Mod Organizer
+		bool        again{ false };    // the mod holds an earlier export: replace its plugin
+		bool        unowned{ false };  // first take the changes of existing objects that belong to no project
+	};
 
 	class PlacementStore
 	{
@@ -166,6 +192,38 @@ namespace Krypton::Building
 		std::vector<SetInfo>       Sets() const;                         // any thread
 		std::size_t                Count() const;                        // any thread
 
+		// ---- projects (Projects.cpp); error texts in English or empty ----
+		std::string Current() const;  // the project in use, empty: none chosen. Any thread
+		std::string SetCurrent(const std::string& a_name);  // also switches it on
+		std::string CreateProject(const std::string& a_name);  // empty, in use at once
+		std::string RenameProject(const std::string& a_from, const std::string& a_to);
+		std::string CopyProject(const std::string& a_from, const std::string& a_to);  // the copy is switched off
+		std::string SetProjectOff(const std::string& a_name, bool a_off);
+		std::string MoveToProject(const std::vector<std::string>& a_ids, const std::string& a_name);  // written at once
+		enum class ExportTarget
+		{
+			New,
+			Again,  // holds an earlier export of this project
+			Taken   // somebody else's, or not a name
+		};
+		ExportTarget CheckExport(const ExportRequest& a_req, std::string& a_why) const;  // any thread
+		// Saves the project and writes its plugin into the mod. a_note: what is left to do (translated).
+		std::string Export(const ExportRequest& a_req, std::string& a_note);
+		// Before a game is loaded or started: exported projects whose plugin is loaded now live in their mod.
+		void SettleExports();
+		// A project that lives in its mod is shown by Krypton again.
+		std::string TakeBack(const std::string& a_name);
+		// Deleted projects are kept in Placements\_deleted.
+		std::vector<std::string> Deleted() const;  // file names without extension, newest first
+		std::string              Undelete(const std::string& a_file);
+		// How many changes of existing objects belong to no project. Main thread.
+		std::size_t UnownedEdits() const;
+		// A change of an existing object was saved (or taken back): it belongs to the project that has it, else to the
+		// one in use. a_spec as the rule files have it.
+		void ClaimEdit(std::string_view a_spec, bool a_gone);
+		// Name of the place an object stands in. Any thread; the first answer may be the bare id.
+		static std::string PlaceName(const Placement& a_p);
+
 		// Remove every reference Krypton created from the world for this session (before uninstalling
 		// Krypton: the save then has none of them). Placing again or a game restart turns it off.
 		void SetSuspended(bool a_suspended);
@@ -192,6 +250,10 @@ namespace Krypton::Building
 			std::vector<Placement> items;  // as saved on disk
 			std::vector<WorldEdit> edits;  // ESL: changes of existing objects
 			std::string            stamp;  // new with every write of the set file, see WriteState()
+			bool                   off{ false };
+			std::string            mod;               // exported to this mod
+			bool                   modStale{ false };  // changed since
+			bool                   lives{ false };     // its plugin has been seen loaded from the mod
 		};
 
 		// PlacementFiles.cpp
@@ -201,7 +263,8 @@ namespace Krypton::Building
 		// goes with: a set file written later than the state (which could not be written then) wins at load.
 		bool WriteState() const;
 		bool ReadState(std::vector<Placement>& a_items, std::vector<std::string>& a_recent, bool& a_unsaved,
-			std::optional<std::map<std::string, std::string>>& a_stamps) const;
+			std::optional<std::map<std::string, std::string>>& a_stamps,
+			std::map<std::string, std::string>& a_claims, std::string& a_current) const;
 		void MigrateLegacyFile() const;
 
 		// PlacementSave.cpp
@@ -217,7 +280,7 @@ namespace Krypton::Building
 		static std::map<std::string, std::string> EditOwners(const std::map<std::string, SetData>& a_sets, const std::string& a_target);
 		// Gathers the changes of existing objects for a save. Returns the other sets whose list changed.
 		static std::vector<std::string> GatherEdits(std::map<std::string, SetData>& a_sets, const std::string& a_target, const SaveRequest& a_req,
-			std::size_t& a_skipped);
+			const std::map<std::string, std::string>& a_claims, std::size_t& a_skipped);
 
 		void                   ResolveLocked(Placement& a_p) const;
 		bool                   DirtyLocked() const;
@@ -228,6 +291,8 @@ namespace Krypton::Building
 		std::vector<RE::TESObjectREFR*> PluginRefs(const Placement& a_p) const;  // from its plugin(s); the first is the one to use
 		RE::FormID             Spawn(const Placement& a_p, RE::TESObjectCELL* a_cell);
 		void                   SyncOne(const Placement& a_p, RE::TESObjectCELL* a_cell);
+		bool                   AwayLocked(const std::string& a_set) const;  // switched off, or lives in a mod that is off
+		void                   HideDropped(RE::TESObjectCELL* a_cell);  // objects a loaded plugin still has and its project no longer
 		void                   DestroyRef(RE::FormID a_refID, bool a_pluginToo);
 		void                   AfterEdit() const;  // writes the working list
 
@@ -241,6 +306,8 @@ namespace Krypton::Building
 		std::vector<Placement>                      items_;   // working list
 		std::map<std::string, SetData>              sets_;    // saved sets by name
 		std::set<std::string>                       broken_;  // sets whose file is there but cannot be read: never written, their objects stay theirs
+		std::string                                 current_;  // project in use
+		std::map<std::string, std::string>          claims_;   // normalized spec of a changed existing object -> project, until saved
 		mutable std::map<std::string, std::string>  stamps_;  // of the set files as last read or written
 		std::unordered_map<std::string, RE::FormID> refOf_;   // id -> reference (created or the plugin's)
 		std::vector<RE::FormID>                     recent_;  // base forms, newest first

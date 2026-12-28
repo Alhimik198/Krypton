@@ -118,7 +118,7 @@ namespace Krypton::Building
 		const auto               it = sets_.find(a_set);
 		auto*                    dh = RE::TESDataHandler::GetSingleton();
 		const bool damaged = broken_.contains(a_set);  // its kind is unknown: a plugin of its name tells
-		if (!dh || (!damaged && (it == sets_.end() || it->second.kind != SetKind::Esl))) {
+		if (!dh || (!damaged && (it == sets_.end() || (it->second.kind != SetKind::Esl && it->second.mod.empty())))) {
 			return out;
 		}
 		for (auto& name : { PluginFileOf(a_set), LegacyPluginOf(a_set) }) {
@@ -174,6 +174,24 @@ namespace Krypton::Building
 	{
 		if (a_p.baseID == 0) {
 			return;
+		}
+		{
+			RE::FormID gone = 0;
+			bool       off = false;
+			{
+				std::scoped_lock lk(mutex_);
+				if (AwayLocked(a_p.set)) {
+					off = true;
+					if (const auto it = refOf_.find(a_p.id); it != refOf_.end()) {
+						gone = it->second;
+						refOf_.erase(it);
+					}
+				}
+			}
+			if (off) {
+				DestroyRef(gone, false);
+				return;
+			}
 		}
 		// Objects of an active plugin come from it: drop a copy Krypton created before.
 		if (const auto refs = PluginRefs(a_p); !refs.empty()) {
@@ -234,6 +252,7 @@ namespace Krypton::Building
 		if (!a_cell || suspended_.load() || !ready_.load()) {
 			return;
 		}
+		HideDropped(a_cell);
 		std::vector<Placement> here;
 		{
 			std::scoped_lock lk(mutex_);
@@ -245,6 +264,43 @@ namespace Krypton::Building
 		}
 		for (const auto& p : here) {
 			SyncOne(p, a_cell);
+		}
+	}
+
+	void PlacementStore::HideDropped(RE::TESObjectCELL* a_cell)
+	{
+		std::vector<std::pair<std::string, std::uint32_t>> gone;  // plugin, object id
+		{
+			std::scoped_lock lk(mutex_);
+			if (loadFailed_) {
+				return;
+			}
+			for (const auto& [name, set] : sets_) {
+				const auto plugins = ActivePlugins(name);
+				if (plugins.empty()) {
+					continue;
+				}
+				std::unordered_set<std::uint32_t> have;
+				for (const auto& p : items_) {
+					if (p.set == name) {
+						have.insert(p.eslID);
+					}
+				}
+				for (std::uint32_t id = 0x800; id < set.nextID; ++id) {
+					if (!have.contains(id)) {
+						for (const auto& f : plugins) {
+							gone.emplace_back(f, id);
+						}
+					}
+				}
+			}
+		}
+		for (const auto& [file, id] : gone) {
+			auto* ref = RE::TESDataHandler::GetSingleton()->LookupForm<RE::TESObjectREFR>(id, file);
+			if (ref && ref->GetParentCell() == a_cell && !ref->IsDisabled() && !ref->IsDeleted()) {
+				logger::info("[Placements] {:08X} of {} is no longer in its project: hidden.", ref->GetFormID(), file);
+				ref->Disable();
+			}
 		}
 	}
 

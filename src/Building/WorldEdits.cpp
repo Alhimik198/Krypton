@@ -258,6 +258,11 @@ namespace Krypton::Building
 			return j;
 		}
 
+		bool Same(const std::vector<WorldEdit>& a, const std::vector<WorldEdit>& b)
+		{
+			return std::ranges::equal(a, b, [](const WorldEdit& l, const WorldEdit& r) { return ToJson(l) == ToJson(r); });
+		}
+
 		std::optional<WorldEdit> FromJson(const nlohmann::json& a_j)
 		{
 			if (!a_j.is_object()) {
