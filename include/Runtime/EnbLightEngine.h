@@ -99,6 +99,8 @@ namespace Krypton::Runtime
 		void ClearTrackedRefs();
 
 		// Re-evaluates all currently loaded world references or a filtered subset. Main thread only.
+		// Lights hanging on the object's model right now: world position and whether hidden. Main thread.
+		std::vector<std::pair<RE::NiPoint3, bool>> Attached(RE::TESObjectREFR* a_ref) const;
 		void RefreshAllLoaded();
 		void RefreshMatchingLoaded(LightScope a_scope, std::string_view a_key, RE::FormID a_formID);
 

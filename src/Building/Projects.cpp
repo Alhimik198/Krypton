@@ -522,33 +522,40 @@ namespace Krypton::Building
 		}
 	}
 
+	// Light, effects and so on for an object that was made or moved just now, also when its rule comes from a mod.
 	void PlacementStore::Freshen(const std::string& a_id)
 	{
-		{
-			std::scoped_lock lk(mutex_);
-			const auto       key = FormUtils::ToLower(a_id);
-			if (std::ranges::none_of(placedRules_, [&](const std::string& id) { return ProjectRules::PlacedOf(id) == key; })) {
-				return;
-			}
+		const auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(RefOf(a_id));
+		if (!ref || !(Runtime::EnbLightEngine::GetSingleton()->ShouldAttachToRef(ref) || Runtime::VfxAttachEngine::GetSingleton()->ShouldAttachToRef(ref) ||
+						Runtime::MaterialOverrideEngine::GetSingleton()->ShouldApplyToRef(ref) || Runtime::EffectShaderEngine::GetSingleton()->ShouldApplyToRef(ref) ||
+						Runtime::SoundAttachEngine::GetSingleton()->ShouldApplyToRef(ref))) {
+			return;
 		}
-		fresh_.emplace_back(a_id, std::chrono::steady_clock::now() + std::chrono::seconds(20));
+		const auto now = std::chrono::steady_clock::now();
+		std::erase_if(fresh_, [&](const Fresh& f) { return f.id == a_id; });
+		fresh_.push_back({ a_id, now, now + std::chrono::seconds(20) });
 		hasFresh_.store(true, std::memory_order_relaxed);
 	}
 
 	void PlacementStore::TickFresh()
 	{
 		const auto now = std::chrono::steady_clock::now();
-		std::erase_if(fresh_, [&](const auto& f) {
-			auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(RefOf(FormUtils::ToLower(f.first)));
+		std::erase_if(fresh_, [&](Fresh& f) {
+			if (now < f.next) {
+				return false;
+			}
+			auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(RefOf(f.id));
 			if (!ref || !ref->Get3D()) {
-				return now > f.second;
+				return now > f.until;
 			}
 			Runtime::MaterialOverrideEngine::GetSingleton()->ApplyToRef(ref);
 			Runtime::EnbLightEngine::GetSingleton()->ApplyToRef(ref);
 			Runtime::VfxAttachEngine::GetSingleton()->ApplyToRef(ref);
 			Runtime::EffectShaderEngine::GetSingleton()->ApplyToRef(ref);
 			Runtime::SoundAttachEngine::GetSingleton()->ApplyToRef(ref);
-			return true;
+			// Once more a little later: the game may still have been about to give a moved object a new model.
+			f.next = now + std::chrono::seconds(2);
+			return std::exchange(f.once, true);
 		});
 		hasFresh_.store(!fresh_.empty(), std::memory_order_relaxed);
 	}

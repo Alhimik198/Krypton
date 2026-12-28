@@ -1117,6 +1117,21 @@ namespace Krypton::Runtime
 		return auditionPresetName_;
 	}
 
+	std::vector<std::pair<RE::NiPoint3, bool>> EnbLightEngine::Attached(RE::TESObjectREFR* a_ref) const
+	{
+		std::vector<std::pair<RE::NiPoint3, bool>> out;
+		auto* root = a_ref && a_ref->Get3D() ? a_ref->Get3D()->AsNode() : nullptr;
+		auto* container = root ? FindDirectChildByName(root, kLightNodeName) : nullptr;
+		if (auto* node = container ? container->AsNode() : nullptr; node) {
+			for (const auto& child : node->GetChildren()) {
+				if (child) {
+					out.emplace_back(child->world.translate, child->GetAppCulled() || node->GetAppCulled() || root->GetAppCulled());
+				}
+			}
+		}
+		return out;
+	}
+
 	void EnbLightEngine::RefreshAllLoaded()
 	{
 		auto* tes = RE::TES::GetSingleton();

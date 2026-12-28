@@ -352,7 +352,14 @@ namespace Krypton::API::SpfBridge
 				const auto  s = Session()->GetSnapshot();
 				const auto& r = K::Active(s);
 				const auto  saved = K::Engine::GetSingleton()->FindPersistentRecord(r.scope, r.key);
-				return json{ { "form_id", s.report.refFormID }, { "from_mod", saved ? std::string{} : Building::ProjectRules::FromMod(MadeKey(a_kind, r.scope, r.key)) },
+				json lights = nullptr;  // what hangs on the object now, whatever the rule says
+				if (a_kind == "light") {
+					lights = json::array();
+					for (const auto& [pos, hidden] : Runtime::EnbLightEngine::GetSingleton()->Attached(RE::TESForm::LookupByID<RE::TESObjectREFR>(s.report.refFormID))) {
+						lights.push_back({ { "position", Vec(pos) }, { "hidden", hidden } });
+					}
+				}
+				return json{ { "form_id", s.report.refFormID }, { "attached", std::move(lights) }, { "from_mod", saved ? std::string{} : Building::ProjectRules::FromMod(MadeKey(a_kind, r.scope, r.key)) },
 					{ "unsaved", K::Dirty(s) }, { "rule", RuleJson<K>(a_kind, r) }, { "saved", saved ? RuleJson<K>(a_kind, *saved) : json(nullptr) },
 					{ "made_here", saved && Made::Has(Made::Kind::Rule, MadeKey(a_kind, r.scope, r.key)) }, { "status", s.statusMessage } };
 			});

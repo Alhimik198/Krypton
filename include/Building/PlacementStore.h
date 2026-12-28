@@ -338,7 +338,13 @@ namespace Krypton::Building
 		std::set<std::string>                       broken_;  // sets whose file is there but cannot be read: never written, their objects stay theirs
 		std::string                                 current_;  // project in use
 		std::set<std::string>                       placedRules_;  // working rules about placed objects; they go with the object
-		std::vector<std::pair<std::string, std::chrono::steady_clock::time_point>> fresh_;  // main thread
+		struct Fresh
+		{
+			std::string                           id;
+			std::chrono::steady_clock::time_point next, until;
+			bool                                  once{ false };  // applied already, a second time follows
+		};
+		std::vector<Fresh>                          fresh_;  // main thread
 		std::atomic<bool>                           hasFresh_{ false };
 		std::map<std::string, std::string>          ruleOwner_;  // rule id -> project
 		std::set<std::string>                       exportedNow_;  // in this session: the game still has the older version

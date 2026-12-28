@@ -227,8 +227,10 @@ namespace Krypton::Building
 				if (std::abs(ref->GetScale() - a_p.scale) > 0.001f) {
 					ref->SetScale(a_p.scale);
 				}
+				logger::info("[Placements] {} '{}' ({:08X}) is put back: {:.1f} units away.", a_p.id, a_p.label, ref->GetFormID(), ref->GetPosition().GetDistance(a_p.pos));
 				MoveRef(ref, a_cell, a_p.pos, ToRad(a_p.rotDeg));
 				ref->Update3DPosition(true);
+				Freshen(a_p.id);
 			}
 			return;
 		}
@@ -243,8 +245,10 @@ namespace Krypton::Building
 				if (std::abs(ref->GetScale() - a_p.scale) > 0.001f) {
 					ref->SetScale(a_p.scale);
 				}
+				logger::info("[Placements] {} '{}' ({:08X}) is put back: {:.1f} units away.", a_p.id, a_p.label, ref->GetFormID(), ref->GetPosition().GetDistance(a_p.pos));
 				MoveRef(ref, a_cell, a_p.pos, ToRad(a_p.rotDeg));
 				ref->Update3DPosition(true);
+				Freshen(a_p.id);
 			}
 			return;
 		}
