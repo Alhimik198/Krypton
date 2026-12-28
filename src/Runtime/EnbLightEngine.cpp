@@ -1,4 +1,5 @@
 #include "Runtime/EnbLightEngine.h"
+#include "Building/ProjectRules.h"
 
 #include "Runtime/ModelSwapEngine.h"
 #include "Utils/FormUtils.h"
@@ -718,6 +719,9 @@ namespace Krypton::Runtime
 		if (!anyAnim || !anyCond) {
 			scanMap(store_.byModel);
 		}
+		scanMap(store_.modRef);
+		scanMap(store_.modBase);
+		scanMap(store_.modModel);
 
 		hasAnimated_.store(anyAnim, std::memory_order_relaxed);
 		hasConditioned_.store(anyCond, std::memory_order_relaxed);
@@ -1214,6 +1218,7 @@ namespace Krypton::Runtime
 			normalized.key,
 			FormUtils::PathToUtf8(GetConfigFilePath()));
 		logger::info("[EnbLightEngine] {}", a_outMessage);
+		Building::ProjectRules::Changed("light", static_cast<int>(normalized.scope), normalized.key, false);
 		return true;
 	}
 
@@ -1238,6 +1243,7 @@ namespace Krypton::Runtime
 		}
 		a_outMessage = std::format("Removed ENB light rule '{}' ({}).", normKey, ScopeToString(a_scope));
 		logger::info("[EnbLightEngine] {}", a_outMessage);
+		Building::ProjectRules::Changed("light", static_cast<int>(a_scope), normKey, true);
 		return true;
 	}
 
@@ -1418,4 +1424,11 @@ namespace Krypton::Runtime
 
 	nlohmann::json EnbLightEngine::ItemToJson(const EnbEmitter& a_item) { return SerializeEmitterJson(a_item); }
 	EnbEmitter EnbLightEngine::ItemFromJson(const nlohmann::json& a_j) { return ParseEmitterJson(a_j, 0); }
+
+	void EnbLightEngine::SetModRules(std::vector<EnbLightRecord> a_rules)
+	{
+		std::unique_lock lock(mutex_);
+		store_.ReplaceMods(std::move(a_rules));
+		RecomputeFastPathLocked();
+	}
 }

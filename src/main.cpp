@@ -11,6 +11,7 @@
 #include "Building/BuildOutput.h"
 #include "Building/Favorites.h"
 #include "Building/PlacementStore.h"
+#include "Building/ProjectRules.h"
 #include "Assets/EffectLibrary.h"
 #include "Assets/MeshVariantResolver.h"
 #include "BOS/BOSConfigParser.h"
@@ -133,6 +134,7 @@ namespace
 				Krypton::Runtime::TransformOverrideEngine::GetSingleton()->Initialize();
 				Krypton::Runtime::BookmarkManager::GetSingleton()->Initialize();
 				Krypton::Building::PlacementStore::GetSingleton()->Load();  // objects placed in build mode
+				Krypton::Building::ProjectRules::LoadMods();                // rules of exported projects that are on
 				Krypton::Building::PlacementStore::GetSingleton()->InstallCellEvents();
 				Krypton::Building::Favorites::GetSingleton()->Load();
 				Krypton::Items::ItemForge::GetSingleton()->OnDataLoaded();  // item stats, clones, loot lists, recipes

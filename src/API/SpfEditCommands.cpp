@@ -1,6 +1,7 @@
 #include "API/SpfBridge.h"
 
 #include "Building/PlacementStore.h"
+#include "Building/ProjectRules.h"
 #include "Core/SaveGuard.h"
 #include "Override/OverrideGenerator.h"
 #include "Preview/PreviewSession.h"
@@ -351,7 +352,8 @@ namespace Krypton::API::SpfBridge
 				const auto  s = Session()->GetSnapshot();
 				const auto& r = K::Active(s);
 				const auto  saved = K::Engine::GetSingleton()->FindPersistentRecord(r.scope, r.key);
-				return json{ { "form_id", s.report.refFormID }, { "unsaved", K::Dirty(s) }, { "rule", RuleJson<K>(a_kind, r) }, { "saved", saved ? RuleJson<K>(a_kind, *saved) : json(nullptr) },
+				return json{ { "form_id", s.report.refFormID }, { "from_mod", saved ? std::string{} : Building::ProjectRules::FromMod(MadeKey(a_kind, r.scope, r.key)) },
+					{ "unsaved", K::Dirty(s) }, { "rule", RuleJson<K>(a_kind, r) }, { "saved", saved ? RuleJson<K>(a_kind, *saved) : json(nullptr) },
 					{ "made_here", saved && Made::Has(Made::Kind::Rule, MadeKey(a_kind, r.scope, r.key)) }, { "status", s.statusMessage } };
 			});
 		}
@@ -365,9 +367,10 @@ namespace Krypton::API::SpfBridge
 					for (const auto& r : K::Engine::GetSingleton()->GetAllRecords()) {
 						auto line = RuleJson<K>(a_kind, r);
 						line["made_here"] = Made::Has(Made::Kind::Rule, MadeKey(a_kind, r.scope, r.key));
+						line["project"] = PlacementStore::GetSingleton()->RuleOwner(MadeKey(a_kind, r.scope, r.key));
 						list.push_back(std::move(line));
 					}
-					return json{ { "rules", std::move(list) } };
+					return json{ { "rules", std::move(list) }, { "from_mods", Building::ProjectRules::ModCount() } };
 				});
 			}
 			if (a_do == "remove") {
@@ -495,7 +498,7 @@ namespace Krypton::API::SpfBridge
 					json list = json::array();
 					for (const auto& r : Runtime::ModelSwapEngine::GetSingleton()->GetPersistentRecords()) {
 						list.push_back({ { "kind", "model" }, { "scope", r.byReference ? "ref" : "base" }, { "key", r.spec }, { "form_id", r.formID }, { "from", r.originalModel }, { "to", r.targetModel },
-							{ "mod", r.sourceMod }, { "made_here", Made::Has(Made::Kind::Rule, ModelKey(r.formID, r.byReference)) } });
+							{ "mod", r.sourceMod }, { "project", PlacementStore::GetSingleton()->RuleOwner(std::format("model|{}|{}", r.byReference ? "ref" : "base", Runtime::NormalizeSpecKey(r.spec))) }, { "made_here", Made::Has(Made::Kind::Rule, ModelKey(r.formID, r.byReference)) } });
 					}
 					return json{ { "rules", std::move(list) } };
 				});

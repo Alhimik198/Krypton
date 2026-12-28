@@ -1,14 +1,22 @@
 #include "Building/BuildOutput.h"
 #include "Building/EslWriter.h"
 #include "Building/PlacementStore.h"
+#include "Building/ProjectRules.h"
 #include "Core/DataPlace.h"
 #include "Core/MainTask.h"
 #include "Core/SaveGuard.h"
 #include "Override/OverrideGenerator.h"
 #include "Runtime/EffectCommon.h"
+#include "Runtime/EffectShaderEngine.h"
+#include "Runtime/EnbLightEngine.h"
+#include "Runtime/MaterialOverrideEngine.h"
+#include "Runtime/SoundAttachEngine.h"
+#include "Runtime/VfxAttachEngine.h"
 #include "Runtime/TransformOverrideEngine.h"
 #include "UI/Localization.h"
 #include "Utils/FormUtils.h"
+
+#include <nlohmann/json.hpp>
 
 // Projects: the sets as the player sees them. Which one is in use, switching off, copies, moving objects between
 // them, and the export as a mod of its own.
@@ -156,6 +164,11 @@ namespace Krypton::Building
 					project = a_to;
 				}
 			}
+			for (auto& [id, project] : ruleOwner_) {
+				if (project == a_from) {
+					project = a_to;
+				}
+			}
 			if (current_ == a_from) {
 				current_ = a_to;
 			}
@@ -172,6 +185,7 @@ namespace Krypton::Building
 			return err;
 		}
 		SetData copy;
+		copy.rules = RulesOf(a_from);
 		copy.off = true;  // both on would put everything twice in the world
 		{
 			std::scoped_lock lk(mutex_);
@@ -227,6 +241,9 @@ namespace Krypton::Building
 			}
 		}
 		set.off = a_off;
+		if (!a_off && set.mod.empty()) {
+			set.rules.clear();  // a copy had them for an export; here they belong to the original
+		}
 		if (!WriteSetFile(a_name, set)) {
 			return kNoWrite;
 		}
@@ -234,6 +251,7 @@ namespace Krypton::Building
 			std::scoped_lock lk(mutex_);
 			sets_[a_name].off = a_off;
 			sets_[a_name].edits = set.edits;
+			sets_[a_name].rules = set.rules;
 			if (a_off && current_ == a_name) {
 				current_.clear();
 			}
@@ -346,7 +364,89 @@ namespace Krypton::Building
 	bool PlacementStore::AwayLocked(const std::string& a_set) const
 	{
 		const auto it = sets_.find(a_set);
-		return it != sets_.end() && (it->second.off || (it->second.lives && ActivePlugins(a_set).empty()));
+		return it != sets_.end() && (it->second.off || (it->second.lives && !ModOnLocked(a_set)));
+	}
+
+	bool PlacementStore::ModOnLocked(const std::string& a_set) const
+	{
+		const auto it = sets_.find(a_set);
+		if (it == sets_.end()) {
+			return false;
+		}
+		return it->second.plugin.empty() ? ProjectRules::Present(a_set) : !ActivePlugins(a_set).empty();
+	}
+
+	std::map<std::string, std::string> PlacementStore::RulesOf(const std::string& a_name) const
+	{
+		std::map<std::string, std::string> out;
+		std::vector<std::string>           own;
+		{
+			std::scoped_lock lk(mutex_);
+			const auto       it = sets_.find(a_name);
+			if (it == sets_.end()) {
+				return out;
+			}
+			// Exported ones have left the common files once the project lives in its mod; a copy that is switched off
+			// only has these. One that nobody holds any more was removed.
+			for (const auto& [id, text] : it->second.rules) {
+				if (it->second.lives || (it->second.off && ruleOwner_.contains(id))) {
+					out[id] = text;
+				}
+			}
+			for (const auto& [id, project] : ruleOwner_) {
+				if (project == a_name) {
+					own.push_back(id);
+				}
+			}
+		}
+		for (const auto& id : own) {
+			if (const auto r = ProjectRules::Read(id); r) {
+				out[id] = r->dump();
+			}
+		}
+		return out;
+	}
+
+	std::string PlacementStore::RuleOwner(const std::string& a_id) const
+	{
+		std::scoped_lock lk(mutex_);
+		const auto       it = ruleOwner_.find(a_id);
+		return it != ruleOwner_.end() ? it->second : std::string{};
+	}
+
+	void PlacementStore::ClaimRule(const std::string& a_id, bool a_gone)
+	{
+		std::string            owner;
+		std::optional<SetData> stale;
+		{
+			std::scoped_lock lk(mutex_);
+			const auto       it = ruleOwner_.find(a_id);
+			owner = it != ruleOwner_.end() ? it->second : a_gone ? std::string{} : current_;
+			const auto s = sets_.find(owner);
+			if (s == sets_.end()) {
+				return;
+			}
+			if (a_gone && !(s->second.lives && s->second.rules.contains(a_id))) {
+				ruleOwner_.erase(a_id);
+			} else {
+				ruleOwner_[a_id] = owner;
+			}
+			if (!s->second.mod.empty() && !s->second.modStale) {
+				s->second.modStale = true;
+				stale = s->second;
+			}
+		}
+		if (stale) {
+			WriteSetFile(owner, *stale);
+		}
+		WriteState();
+	}
+
+	std::size_t PlacementStore::UnownedRules() const
+	{
+		const auto       all = ProjectRules::Working();
+		std::scoped_lock lk(mutex_);
+		return static_cast<std::size_t>(std::ranges::count_if(all, [&](const std::string& id) { return !ruleOwner_.contains(id); }));
 	}
 
 	void PlacementStore::SettleExports()
@@ -354,55 +454,72 @@ namespace Krypton::Building
 		if (!Core::DataPlace::CanWrite()) {
 			return;
 		}
-		std::map<std::string, SetData> fresh;
+		std::map<std::string, SetData> ready;
 		{
 			std::scoped_lock lk(mutex_);
 			for (const auto& [name, set] : sets_) {
-				if (set.mod.empty()) {
+				// Exported in this session: the game still has the version from before.
+				if (set.mod.empty() || exportedNow_.contains(name)) {
 					continue;
 				}
-				const bool loaded = IsPluginLoaded(PluginFileOf(name));
-				if (set.lives) {
-					if (!loaded) {
+				if (!ModOnLocked(name)) {
+					if (set.lives) {
 						logger::info("[Projects] '{}' lives in the mod '{}', which is off: Krypton shows nothing of it.", name, set.mod);
 					}
 					continue;
 				}
 				// Loaded from the mod, not from an older copy, and with everything the project has.
-				if (loaded && !set.modStale &&
-					(Core::DataPlace::ModsDir().empty() || SamePath(Output::RealPath(std::filesystem::path{ "Data" } / PluginFileOf(name)), ModFolder(set.mod) / PluginFileOf(name)))) {
-					fresh.emplace(name, set);
+				const auto file = PluginFileOf(name);
+				const bool fromMod = set.plugin.empty() || Core::DataPlace::ModsDir().empty() ||
+				                     SamePath(Output::RealPath(std::filesystem::path{ "Data" } / file), ModFolder(set.mod) / file);
+				if (fromMod && !set.modStale && (set.rules.empty() || ProjectRules::Present(name))) {
+					ready.emplace(name, set);
 				}
 			}
 		}
-		for (auto& [name, set] : fresh) {
-			set.lives = true;
-			// The project's file first: from here on it is the only list of these changes.
-			if (!WriteSetFile(name, set)) {
-				continue;
-			}
-			std::size_t handed = 0;
-			for (const auto& e : set.edits) {
-				bool done = false;
-				if (e.moved) {
-					done |= Runtime::TransformOverrideEngine::GetSingleton()->HandOver(e.refSpec);
+		bool changed = false;
+		for (auto& [name, set] : ready) {
+			if (!set.lives) {
+				set.lives = true;
+				// The project's file first: from here on it is the only list of these changes.
+				if (!WriteSetFile(name, set)) {
+					continue;
 				}
-				if (e.disable) {
+				std::scoped_lock lk(mutex_);
+				sets_[name].lives = true;
+				changed = true;
+			}
+			std::set<std::string> deleted;
+			for (const auto& r : Override::OverrideGenerator::ListSavedRules()) {
+				if (r.isDeleteTransform) {
+					deleted.insert(Runtime::NormalizeSpecKey(r.lhsSpec));
+				}
+			}
+			std::size_t handed = 0, rules = 0;
+			for (const auto& e : set.edits) {
+				bool done = e.moved && Runtime::TransformOverrideEngine::GetSingleton()->HandOver(e.refSpec);
+				if (e.disable && deleted.contains(Runtime::NormalizeSpecKey(e.refSpec))) {
 					std::string msg;
 					done |= Override::OverrideGenerator::HandOverDelete(e.refSpec, msg);
 				}
 				handed += done ? 1 : 0;
 			}
-			{
-				std::scoped_lock lk(mutex_);
-				sets_[name].lives = true;
-				for (const auto& e : set.edits) {
-					claims_.erase(Runtime::NormalizeSpecKey(e.refSpec));
+			for (const auto& [id, text] : set.rules) {
+				if (ProjectRules::Read(id)) {  // unchanged since the export, or the project would be marked as changed
+					rules += ProjectRules::Drop(id) ? 1 : 0;
 				}
 			}
-			logger::info("[Projects] '{}' lives in the mod '{}' now; {} change(s) of existing objects are left to its plugin.", name, set.mod, handed);
+			{
+				std::scoped_lock lk(mutex_);
+				for (const auto& e : set.edits) {
+					changed |= claims_.erase(Runtime::NormalizeSpecKey(e.refSpec)) > 0;
+				}
+			}
+			if (handed + rules > 0) {
+				logger::info("[Projects] '{}' lives in the mod '{}': {} change(s) of existing objects and {} rule(s) are left to it.", name, set.mod, handed, rules);
+			}
 		}
-		if (!fresh.empty()) {
+		if (changed) {
 			WriteState();
 		}
 	}
@@ -419,7 +536,7 @@ namespace Krypton::Building
 			if (!it->second.lives) {
 				return {};
 			}
-			if (!ActivePlugins(a_name).empty()) {
+			if (ModOnLocked(a_name)) {
 				return "The game has the plugin of this project loaded: switch its mod off in Mod Organizer.";
 			}
 			set = it->second;
@@ -462,6 +579,14 @@ namespace Krypton::Building
 				}
 			}
 		}
+		for (const auto& [id, text] : set.rules) {
+			if (!ProjectRules::Read(id)) {  // one saved since is newer
+				std::string msg;
+				if (!ProjectRules::Put(nlohmann::json::parse(text), msg)) {
+					return msg;
+				}
+			}
+		}
 		set.lives = false;
 		if (!WriteSetFile(a_name, set)) {
 			return kNoWrite;
@@ -469,6 +594,9 @@ namespace Krypton::Building
 		{
 			std::scoped_lock lk(mutex_);
 			sets_[a_name].lives = false;
+			for (const auto& [id, text] : set.rules) {
+				ruleOwner_[id] = a_name;
+			}
 			for (const auto& e : set.edits) {
 				claims_.erase(Runtime::NormalizeSpecKey(e.refSpec));
 			}
@@ -476,6 +604,13 @@ namespace Krypton::Building
 		WriteState();
 		SyncLoaded();
 		Runtime::TransformOverrideEngine::GetSingleton()->RefreshAllLoaded();
+		if (!set.rules.empty()) {
+			Runtime::MaterialOverrideEngine::GetSingleton()->RefreshAllLoaded();
+			Runtime::EnbLightEngine::GetSingleton()->RefreshAllLoaded();
+			Runtime::VfxAttachEngine::GetSingleton()->RefreshAllLoaded();
+			Runtime::EffectShaderEngine::GetSingleton()->RefreshAllLoaded();
+			Runtime::SoundAttachEngine::GetSingleton()->RefreshAllLoaded();
+		}
 		logger::info("[Projects] '{}' is shown by Krypton again.", a_name);
 		return {};
 	}
@@ -524,6 +659,9 @@ namespace Krypton::Building
 			std::scoped_lock lk(mutex_);
 			for (auto& p : set.items) {
 				ResolveLocked(p);
+			}
+			for (const auto& [id, text] : set.rules) {
+				ruleOwner_.try_emplace(id, name);
 			}
 			std::erase_if(items_, [&](const Placement& p) { return std::ranges::contains(set.items, p.id, &Placement::id); });
 			items_.insert(items_.end(), set.items.begin(), set.items.end());
@@ -592,7 +730,7 @@ namespace Krypton::Building
 	{
 		a_why.clear();
 		if (Core::DataPlace::ModsDir().empty()) {
-			return Esl::WrittenByKrypton(std::filesystem::path{ "Data" } / PluginFileOf(a_req.project)) ? ExportTarget::Again : ExportTarget::New;
+			return Esl::WrittenByKrypton(std::filesystem::path{ "Data" } / PluginFileOf(a_req.project)) || ProjectRules::IsOurs("Data", a_req.project) ? ExportTarget::Again : ExportTarget::New;
 		}
 		if (!Core::DataPlace::IsFolderName(a_req.mod)) {
 			a_why = "This cannot be the name of a folder.";
@@ -607,7 +745,7 @@ namespace Krypton::Building
 		if (!std::filesystem::exists(dir, ec) || std::filesystem::is_empty(dir, ec)) {
 			return ExportTarget::New;
 		}
-		if (Esl::WrittenByKrypton(dir / PluginFileOf(a_req.project))) {
+		if (Esl::WrittenByKrypton(dir / PluginFileOf(a_req.project)) || ProjectRules::IsOurs(dir, a_req.project)) {
 			return ExportTarget::Again;
 		}
 		a_why = "A mod of this name exists already.";
@@ -679,12 +817,20 @@ namespace Krypton::Building
 			return err;
 		}
 
-		SetData set;
+		if (a_req.unownedRules) {
+			const auto       all = ProjectRules::Working();
+			std::scoped_lock lk(mutex_);
+			for (const auto& id : all) {
+				ruleOwner_.try_emplace(id, a_req.project);
+			}
+		}
+		const auto rules = RulesOf(a_req.project);
+		SetData    set;
 		{
 			std::scoped_lock lk(mutex_);
 			set = sets_.at(a_req.project);
 		}
-		if (set.items.empty() && set.edits.empty()) {
+		if (set.items.empty() && set.edits.empty() && rules.empty()) {
 			return "The project is empty: there is nothing to export.";
 		}
 		for (auto& p : set.items) {
@@ -697,10 +843,6 @@ namespace Krypton::Building
 		}
 		WorldEdits::AvoidOwnSource(set.edits, a_req.project);
 		const auto file = PluginFileOf(a_req.project);
-		Esl::Job   job;
-		if (auto err = BuildJob(a_req.project, set, job); !err.empty()) {
-			return err;
-		}
 		const auto      dir = ModFolder(a_req.mod);
 		const auto      plugin = dir / file;
 		const auto      shown = Output::RealPath(std::filesystem::path{ "Data" } / file);  // the copy the game knows
@@ -711,50 +853,70 @@ namespace Krypton::Building
 			logger::error("[Projects] Could not make {}: {}", FormUtils::PathToUtf8(dir), ec.message());
 			return kNoWrite;
 		}
-		job.outPath = plugin;
-		const bool inUse = IsPluginLoaded(file) && SamePath(shown, plugin);
-		if (inUse) {
-			job.outPath += Esl::kPendingExt;
-		}
+		// Rules alone need no plugin; one an earlier export wrote stays, without them it would keep old objects.
+		const bool  hasPlugin = !set.items.empty() || !set.edits.empty() || Esl::WrittenByKrypton(plugin);
+		bool        inUse = false;
 		Esl::Report report;
-		if (auto err = Esl::Write(job, &report); !err.empty()) {
-			if (newFolder) {
-				std::filesystem::remove(dir, ec);
+		std::size_t models = 0;
+		std::vector<nlohmann::json> list;
+		for (const auto& [id, text] : rules) {
+			list.push_back(nlohmann::json::parse(text));
+		}
+		if (hasPlugin) {
+			Esl::Job   job;
+			if (auto err = BuildJob(a_req.project, set, job); !err.empty()) {
+				return err;
 			}
+			job.outPath = plugin;
+			inUse = IsPluginLoaded(file) && SamePath(shown, plugin);
+			if (inUse) {
+				job.outPath += Esl::kPendingExt;
+			}
+			if (auto err = Esl::Write(job, &report); !err.empty()) {
+				if (newFolder) {
+					std::filesystem::remove(dir, ec);
+				}
+				return err;
+			}
+
+		}
+		if (auto err = ProjectRules::Write(dir, a_req.project, list, models); !err.empty()) {
 			return err;
 		}
-
-		// A plugin an earlier save wrote somewhere else hides the mod's (Overwrite wins over every mod). Looked for by
-		// real paths: Data does not show a file made in this session.
-		const auto olds = OldPlugins(a_req.project, plugin);
-		for (const auto& old : olds) {
-			auto waiting = old;
-			waiting += Esl::kPendingExt;
-			if (Esl::WrittenByKrypton(waiting)) {
-				std::filesystem::remove(waiting, ec);
-			}
-			if (!SamePath(old, shown)) {  // the game does not know it
-				auto aside = old;
-				aside += L".moved";
-				for (int n = 2; std::filesystem::exists(aside, ec) && n < 100; ++n) {
-					aside = old;
-					aside += std::format(L".moved{}", n);
+		if (hasPlugin) {
+			// A plugin an earlier save wrote somewhere else hides the mod's (Overwrite wins over every mod). Looked for by
+			// real paths: Data does not show a file made in this session.
+			const auto olds = OldPlugins(a_req.project, plugin);
+			for (const auto& old : olds) {
+				auto waiting = old;
+				waiting += Esl::kPendingExt;
+				if (Esl::WrittenByKrypton(waiting)) {
+					std::filesystem::remove(waiting, ec);
 				}
-				std::filesystem::rename(old, aside, ec);
-				if (!ec) {
-					logger::info("[Projects] {} is put aside: the plugin is in the mod now.", FormUtils::PathToUtf8(old));
-					continue;
+				if (!SamePath(old, shown)) {  // the game does not know it
+					auto aside = old;
+					aside += L".moved";
+					for (int n = 2; std::filesystem::exists(aside, ec) && n < 100; ++n) {
+						aside = old;
+						aside += std::format(L".moved{}", n);
+					}
+					std::filesystem::rename(old, aside, ec);
+					if (!ec) {
+						logger::info("[Projects] {} is put aside: the plugin is in the mod now.", FormUtils::PathToUtf8(old));
+						continue;
+					}
 				}
+				// The game holds it open: put aside at the next start, if the mod's plugin is there then.
+				std::ofstream(Folder() / (a_req.project + kDeleteMark), std::ios::binary | std::ios::trunc)
+					<< FormUtils::PathToUtf8(old) << '\n' << FormUtils::PathToUtf8(plugin);
+				logger::info("[Projects] {} is put aside at the next game start: the plugin is in the mod now.", FormUtils::PathToUtf8(old));
 			}
-			// The game holds it open: put aside at the next start, if the mod's plugin is there then.
-			std::ofstream(Folder() / (a_req.project + kDeleteMark), std::ios::binary | std::ios::trunc)
-				<< FormUtils::PathToUtf8(old) << '\n' << FormUtils::PathToUtf8(plugin);
-			logger::info("[Projects] {} is put aside at the next game start: the plugin is in the mod now.", FormUtils::PathToUtf8(old));
 		}
 
 		keepKind.armed = false;
 		set.kind = SetKind::Json;
-		set.plugin = file;
+		set.plugin = hasPlugin ? file : std::string{};
+		set.rules = rules;
 		set.mod = Core::DataPlace::ModsDir().empty() ? std::string{ "Data" } : a_req.mod;
 		set.modStale = false;
 		if (set.mod != sets_.at(a_req.project).mod) {
@@ -771,15 +933,19 @@ namespace Krypton::Building
 				}
 			}
 			sets_[a_req.project] = set;
+			exportedNow_.insert(a_req.project);
 		}
 		WriteState();
-		logger::info("[Projects] '{}' exported: {} object(s), {} change(s) of existing objects -> {}.", a_req.project, set.items.size(), set.edits.size(),
-			FormUtils::PathToUtf8(job.outPath));
+		logger::info("[Projects] '{}' exported: {} object(s), {} change(s) of existing objects, {} rule(s), {} model(s) -> {}.", a_req.project, set.items.size(),
+			set.edits.size(), rules.size(), models, FormUtils::PathToUtf8(dir));
 
 		if (inUse || report.deferred) {
 			a_note = UI::Tr("The game has this plugin open: the new version is put in place at the next game start.");
 		} else if (IsPluginLoaded(file) && SamePath(shown, plugin)) {
 			a_note = UI::Tr("Restart the game to load the new version.");
+		} else if (!hasPlugin) {
+			a_note = Core::DataPlace::ModsDir().empty() ? std::string(UI::Tr("Restart the game to load the new version.")) :
+			                                              UI::TrF("In Mod Organizer: refresh the list (F5), switch the mod \"{}\" on and restart the game.", a_req.mod);
 		} else if (Core::DataPlace::ModsDir().empty()) {
 			a_note = UI::TrF("Enable {} in your mod manager and put it at the end of the load order.", file);
 		} else {

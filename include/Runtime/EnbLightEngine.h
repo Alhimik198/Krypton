@@ -68,6 +68,8 @@ namespace Krypton::Runtime
 
 		static EnbLightEngine* GetSingleton();
 
+		void SetModRules(std::vector<EnbLightRecord> a_rules);  // the layer brought by mods, see Building/ProjectRules.h
+
 		// One item of a rule as the rule file has it.
 		static nlohmann::json ItemToJson(const EnbEmitter& a_item);
 		static EnbEmitter ItemFromJson(const nlohmann::json& a_j);

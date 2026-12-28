@@ -196,8 +196,15 @@ namespace Krypton::Building
 		std::vector<SetInfo> out;
 		for (const auto& [name, set] : sets_) {
 			const auto active = ActivePlugins(name);
+			std::size_t rules = std::ranges::count_if(ruleOwner_, [&](const auto& kv) { return kv.second == name; });
+			if (set.lives || set.off) {
+				rules += std::ranges::count_if(set.rules, [&](const auto& kv) {
+					const auto o = ruleOwner_.find(kv.first);
+					return o == ruleOwner_.end() || o->second != name;
+				});
+			}
 			out.push_back({ name, set.kind, set.items.size(), std::ranges::contains(active, PluginFileOf(name)),
-				std::ranges::contains(active, LegacyPluginOf(name)), set.nextID, set.edits.size(), set.off, set.mod, set.modStale, set.lives, set.lives && active.empty() });
+				std::ranges::contains(active, LegacyPluginOf(name)), set.nextID, set.edits.size(), rules, set.off, set.mod, set.modStale, set.lives, set.lives && !ModOnLocked(name) });
 		}
 		return out;
 	}

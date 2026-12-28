@@ -48,6 +48,8 @@ namespace Krypton::Runtime
 	public:
 		static SoundAttachEngine* GetSingleton();
 
+		void SetModRules(std::vector<SoundRule> a_rules);  // the layer brought by mods, see Building/ProjectRules.h
+
 		// One item of a rule as the rule file has it.
 		static nlohmann::json ItemToJson(const SoundAttachment& a_item);
 		static SoundAttachment ItemFromJson(const nlohmann::json& a_j);

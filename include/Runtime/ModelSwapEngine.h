@@ -41,6 +41,10 @@ namespace Krypton::Runtime
 		bool RemovePersistentOverride(RE::FormID a_formID, bool a_byReference);
 		std::optional<MeshOverrideRecord> FindPersistentOverride(RE::FormID a_refID, RE::FormID a_baseID) const;
 
+		// The layer brought by mods (Building/ProjectRules.h).
+		void                            SetModRules(std::vector<MeshOverrideRecord> a_rules);
+		std::vector<MeshOverrideRecord> GetModRules() const;
+
 		void LoadPatchFile();
 		bool WritePatchFile(std::string& a_outMessage);
 
@@ -122,6 +126,7 @@ namespace Krypton::Runtime
 		std::unordered_map<RE::FormID, std::string>              previewByRef_;
 		std::unordered_map<RE::FormID, MeshOverrideRecord>       persistentByRef_;
 		std::unordered_map<RE::FormID, MeshOverrideRecord>       persistentByBase_;
+		std::unordered_map<RE::FormID, MeshOverrideRecord>       modByRef_, modByBase_;
 		std::unordered_map<RE::FormID, std::string>              lastLoadErrors_;
 	};
 }

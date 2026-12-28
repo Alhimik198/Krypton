@@ -79,6 +79,7 @@ namespace Krypton::Building
 		bool          legacyActive{ false };  // ESL: so is the <name>.esl an earlier version wrote
 		std::uint32_t nextID{ 0x800 };
 		std::size_t   edits{ 0 };  // changes of existing objects it carries
+		std::size_t   rules{ 0 };  // light, VFX, material, shader, sound and model rules
 		bool          off{ false };
 		std::string   mod;               // exported to this mod, empty: never
 		bool          modStale{ false };  // changed since the export
@@ -149,6 +150,7 @@ namespace Krypton::Building
 		std::string mod;               // folder name in Mod Organizer
 		bool        again{ false };    // the mod holds an earlier export: replace its plugin
 		bool        unowned{ false };  // first take the changes of existing objects that belong to no project
+		bool        unownedRules{ false };  // the same for rules
 	};
 
 	class PlacementStore
@@ -225,6 +227,10 @@ namespace Krypton::Building
 		std::string              Undelete(const std::string& a_file);
 		// How many changes of existing objects belong to no project. Main thread.
 		std::size_t UnownedEdits() const;
+		std::size_t UnownedRules() const;
+		// A rule was saved or removed (ProjectRules.h): it belongs to the project that has it, else to the one in use.
+		void        ClaimRule(const std::string& a_id, bool a_gone);
+		std::string RuleOwner(const std::string& a_id) const;  // any thread
 		// A change of an existing object was saved (or taken back): it belongs to the project that has it, else to the
 		// one in use. a_spec as the rule files have it.
 		void ClaimEdit(std::string_view a_spec, bool a_gone);
@@ -255,6 +261,7 @@ namespace Krypton::Building
 			std::string            plugin;  // ESL: the file its last save wrote (.esl: an earlier version did)
 			std::uint32_t          nextID{ 0x800 };
 			std::vector<Placement> items;  // as saved on disk
+			std::map<std::string, std::string> rules;  // as exported: rule id -> JSON text
 			std::vector<WorldEdit> edits;  // ESL: changes of existing objects
 			std::string            stamp;  // new with every write of the set file, see WriteState()
 			bool                   off{ false };
@@ -271,7 +278,7 @@ namespace Krypton::Building
 		bool WriteState() const;
 		bool ReadState(std::vector<Placement>& a_items, std::vector<std::string>& a_recent, bool& a_unsaved,
 			std::optional<std::map<std::string, std::string>>& a_stamps,
-			std::map<std::string, std::string>& a_claims, std::string& a_current) const;
+			std::map<std::string, std::string>& a_claims, std::map<std::string, std::string>& a_rules, std::string& a_current) const;
 		void MigrateLegacyFile() const;
 
 		// PlacementSave.cpp
@@ -298,6 +305,9 @@ namespace Krypton::Building
 		std::vector<RE::TESObjectREFR*> PluginRefs(const Placement& a_p) const;  // from its plugin(s); the first is the one to use
 		RE::FormID             Spawn(const Placement& a_p, RE::TESObjectCELL* a_cell);
 		void                   SyncOne(const Placement& a_p, RE::TESObjectCELL* a_cell);
+		bool                   ModOnLocked(const std::string& a_set) const;
+		// The rules of a project with their present content.
+		std::map<std::string, std::string> RulesOf(const std::string& a_name) const;
 		bool                   AwayLocked(const std::string& a_set) const;  // switched off, or lives in a mod that is off
 		void                   HideDropped(RE::TESObjectCELL* a_cell);  // objects a loaded plugin still has and its project no longer
 		void                   DestroyRef(RE::FormID a_refID, bool a_pluginToo);
@@ -314,6 +324,8 @@ namespace Krypton::Building
 		std::map<std::string, SetData>              sets_;    // saved sets by name
 		std::set<std::string>                       broken_;  // sets whose file is there but cannot be read: never written, their objects stay theirs
 		std::string                                 current_;  // project in use
+		std::map<std::string, std::string>          ruleOwner_;  // rule id -> project
+		std::set<std::string>                       exportedNow_;  // in this session: the game still has the older version
 		std::map<std::string, std::string>          claims_;   // normalized spec of a changed existing object -> project, until saved
 		mutable std::map<std::string, std::string>  stamps_;  // of the set files as last read or written
 		std::unordered_map<std::string, RE::FormID> refOf_;   // id -> reference (created or the plugin's)

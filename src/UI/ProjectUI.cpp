@@ -39,6 +39,8 @@ namespace Krypton::UI::ProjectUI
 			std::string error;
 			std::string done;  // what is left to do, after a success
 			int         unownedCount{ -1 };
+			bool        unownedRules{ false };
+			int         unownedRuleCount{ -1 };
 		};
 		NameWindow   g_name;
 		ExportWindow g_export;
@@ -48,7 +50,7 @@ namespace Krypton::UI::ProjectUI
 		{
 			std::optional<std::string>                         error;
 			std::optional<std::pair<std::string, std::string>> exported;  // error, note
-			std::optional<int>                                 unowned;
+			std::optional<std::pair<int, int>>                 unowned;  // changes, rules
 		} g_results;
 
 		std::string Message(const std::string& a_text) { return Widgets::TranslateStatus(a_text); }
@@ -145,7 +147,7 @@ namespace Krypton::UI::ProjectUI
 			auto& w = g_export;
 			w.busy = true;
 			w.error.clear();
-			Core::QueueMainTask([req = B::ExportRequest{ w.project, w.mod, a_again, w.unowned }]() {
+			Core::QueueMainTask([req = B::ExportRequest{ w.project, w.mod, a_again, w.unowned, w.unownedRules }]() {
 				std::string      note;
 				auto             err = B::PlacementStore::GetSingleton()->Export(req, note);
 				std::scoped_lock lk(g_lock);
@@ -188,7 +190,8 @@ namespace Krypton::UI::ProjectUI
 				}
 				const auto pending = B::PlacementStore::GetSingleton()->Pending();
 				const bool inUse = B::PlacementStore::GetSingleton()->Current() == w.project;
-				ImGui::TextUnformatted(TrF("Goes along: {} placed object(s) and {} change(s) of existing objects.", info->count, info->edits).c_str());
+				ImGui::TextUnformatted(TrF("Goes along: {} placed object(s), {} change(s) of existing objects, {} light, effect, sound, material and model rule(s).", info->count,
+					info->edits, info->rules).c_str());
 				if (inUse && pending.Any()) {
 					ImGui::TextUnformatted(TrF("Unsaved work is saved into the project first: {} new, {} moved, {} removed, {} change(s) of existing objects.", pending.added,
 						pending.moved, pending.removed, pending.edits).c_str());
@@ -196,7 +199,13 @@ namespace Krypton::UI::ProjectUI
 				if (w.unownedCount > 0) {
 					ImGui::Checkbox(TrF("Also take {} change(s) of existing objects that belong to no project##exU", w.unownedCount).c_str(), &w.unowned);
 				}
-				ImGui::TextColored(Theme::kWarn, "%s", Tr("Light, effects, sounds, materials and swapped models do not go along: they work only with Krypton."));
+				if (w.unownedRuleCount > 0) {
+					ImGui::Checkbox(TrF("Also take {} light, effect, sound, material and model rule(s) that belong to no project##exR", w.unownedRuleCount).c_str(), &w.unownedRules);
+				}
+				if (info->rules > 0 || w.unownedRules) {
+					ImGui::TextColored(Theme::kWarn, "%s", Tr("Placed objects, moves and deletions work for everybody. Light, effects, sounds, materials and swapped models work only where Krypton is installed too."));
+					ImGui::TextColored(Theme::kMuted, "%s", Tr("Swapped models are copied from other mods: ask their authors before you publish the mod."));
+				}
 				if (info->kind == B::SetKind::Esl) {
 					ImGui::TextUnformatted(TrF("The present {} is put aside (*.moved) at the next game start, because it would hide the one in the mod.", B::PluginFileOf(w.project)).c_str());
 				}
@@ -204,7 +213,7 @@ namespace Krypton::UI::ProjectUI
 					ImGui::TextColored(Theme::kWarn, "%s", Tr("The project is switched off here; the mod will show its objects all the same."));
 				}
 				ImGui::Separator();
-				B::ExportRequest req{ w.project, w.mod, false, w.unowned };
+				B::ExportRequest req{ w.project, w.mod, false, w.unowned, w.unownedRules };
 				std::string      why;
 				if (mo2) {
 					ImGui::TextUnformatted(Tr("Name of the mod in Mod Organizer"));
@@ -216,7 +225,7 @@ namespace Krypton::UI::ProjectUI
 				if (!why.empty()) {
 					ImGui::TextColored(Theme::kBad, "%s", Message(why).c_str());
 				} else {
-					auto path = (mo2 ? ModDir(w.mod) : std::filesystem::path{ "Data" }) / B::PluginFileOf(w.project);
+					auto path = mo2 ? ModDir(w.mod) : std::filesystem::path{ "Data" };
 					ImGui::TextColored(Theme::kMuted, "%s", FormUtils::PathToUtf8(path.make_preferred()).c_str());
 				}
 				if (!w.error.empty()) {
@@ -228,7 +237,7 @@ namespace Krypton::UI::ProjectUI
 				const bool again = target == B::PlacementStore::ExportTarget::Again;
 				if (Widgets::PrimaryButton(w.busy ? Tr("Exporting...") : again ? Tr("Update the mod##ex") : Tr("Export##ex"))) {
 					if (again) {
-						Widgets::Ask(Tr("Update the mod?"), TrF("{} in the mod \"{}\" is replaced by the present state of the project.", B::PluginFileOf(w.project), w.mod),
+						Widgets::Ask(Tr("Update the mod?"), TrF("The project \"{}\" in the mod \"{}\" is replaced by its present state.", w.project, w.mod),
 							{ Widgets::DialogChoice{ Tr("Update"), []() { StartExport(true); }, false, true } });
 					} else {
 						StartExport(false);
@@ -254,7 +263,8 @@ namespace Krypton::UI::ProjectUI
 		g_export.project = a_project;
 		std::snprintf(g_export.mod, sizeof(g_export.mod), "%s", info && !info->mod.empty() ? info->mod.c_str() : a_project.c_str());
 		Core::QueueMainTask([]() {
-			const auto       n = static_cast<int>(B::PlacementStore::GetSingleton()->UnownedEdits());
+			auto*            st = B::PlacementStore::GetSingleton();
+			const auto       n = std::pair{ static_cast<int>(st->UnownedEdits()), static_cast<int>(st->UnownedRules()) };
 			std::scoped_lock lk(g_lock);
 			g_results.unowned = n;
 		});
@@ -269,7 +279,7 @@ namespace Krypton::UI::ProjectUI
 			ImGui::OpenPopup("##prList");
 		}
 		ImGui::PopStyleColor();
-		Widgets::Tooltip(Tr("New objects and changes of existing objects go to this project."));
+		Widgets::Tooltip(Tr("New objects, changes of existing objects, light, effects, sounds, materials and models go to this project."));
 		if (ImGui::BeginPopup("##prList")) {
 			for (const auto& s : store->Sets()) {
 				auto label = std::format("{}  ({})", s.name, s.count);
@@ -340,7 +350,7 @@ namespace Krypton::UI::ProjectUI
 		if (ImGui::Button(offLabel)) {
 			Do([a_project, off = !info->off]() { return B::PlacementStore::GetSingleton()->SetProjectOff(a_project, off); });
 		}
-		Widgets::Tooltip(Tr("Off: Krypton takes the objects of this project out of the world. Changes of existing objects stay."));
+		Widgets::Tooltip(Tr("Off: Krypton takes the objects of this project out of the world. Changes of existing objects, light, effects and the like stay."));
 		next(Tr("Rename...##prA"));
 		ImGui::BeginDisabled(plugin);
 		if (ImGui::Button(Tr("Rename...##prA"))) {
@@ -371,6 +381,7 @@ namespace Krypton::UI::ProjectUI
 					 });
 				 }, true, false } });
 		}
+		ImGui::TextColored(Theme::kMuted, "%s", TrF("Objects: {}. Changes of existing objects: {}. Light, effects, sounds, materials, models: {}.", info->count, info->edits, info->rules).c_str());
 		if (info->modOff) {
 			ImGui::PushTextWrapPos(0.0f);
 			ImGui::TextColored(Theme::kWarn, "%s", TrF("The mod \"{}\" is off in Mod Organizer, so the objects and changes of this project are not in the game.", info->mod).c_str());
@@ -396,7 +407,7 @@ namespace Krypton::UI::ProjectUI
 				g_results.error.reset();
 			}
 			if (g_results.unowned) {
-				g_export.unownedCount = *g_results.unowned;
+				std::tie(g_export.unownedCount, g_export.unownedRuleCount) = *g_results.unowned;
 				g_results.unowned.reset();
 			}
 			if (g_results.exported) {

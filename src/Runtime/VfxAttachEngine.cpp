@@ -1,4 +1,5 @@
 #include "Runtime/VfxAttachEngine.h"
+#include "Building/ProjectRules.h"
 
 #include "Assets/MeshVariantResolver.h"
 #include "MO2/ModIndex.h"
@@ -279,6 +280,9 @@ namespace Krypton::Runtime
 		if (!anyCond) scanMap(store_.byRef);
 		if (!anyCond) scanMap(store_.byBase);
 		if (!anyCond) scanMap(store_.byModel);
+		if (!anyCond) scanMap(store_.modRef);
+		if (!anyCond) scanMap(store_.modBase);
+		if (!anyCond) scanMap(store_.modModel);
 		hasConditioned_.store(anyCond, std::memory_order_relaxed);
 	}
 
@@ -781,6 +785,7 @@ namespace Krypton::Runtime
 		a_outMessage = std::format("Saved {} VFX attachment(s) ({}) for '{}'.",
 			norm.attachments.size(), ScopeToString(norm.scope), norm.key);
 		logger::info("[VfxAttachEngine] {}", a_outMessage);
+		Building::ProjectRules::Changed("vfx", static_cast<int>(norm.scope), norm.key, false);
 		return true;
 	}
 
@@ -801,6 +806,7 @@ namespace Krypton::Runtime
 			return false;
 		}
 		a_outMessage = std::format("Removed VFX rule '{}' ({}).", normKey, ScopeToString(a_scope));
+		Building::ProjectRules::Changed("vfx", static_cast<int>(a_scope), normKey, true);
 		return true;
 	}
 
@@ -958,4 +964,11 @@ namespace Krypton::Runtime
 
 	nlohmann::json VfxAttachEngine::ItemToJson(const VfxAttachment& a_item) { return SerializeAttachmentJson(a_item); }
 	VfxAttachment VfxAttachEngine::ItemFromJson(const nlohmann::json& a_j) { return ParseAttachmentJson(a_j, 0); }
+
+	void VfxAttachEngine::SetModRules(std::vector<VfxRule> a_rules)
+	{
+		std::unique_lock lock(mutex_);
+		store_.ReplaceMods(std::move(a_rules));
+		RecomputeFastPathLocked();
+	}
 }

@@ -100,6 +100,8 @@ namespace Krypton::Runtime
 	public:
 		static MaterialOverrideEngine* GetSingleton();
 
+		void SetModRules(std::vector<MaterialRule> a_rules);  // the layer brought by mods, see Building/ProjectRules.h
+
 		// One item of a rule as the rule file has it.
 		static nlohmann::json ItemToJson(const SubMeshOverride& a_item);
 		static SubMeshOverride ItemFromJson(const nlohmann::json& a_j);

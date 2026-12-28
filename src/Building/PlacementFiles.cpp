@@ -1,5 +1,6 @@
 #include "Building/BuildOutput.h"
 #include "Building/PlacementStore.h"
+#include "Building/ProjectRules.h"
 #include "Core/DataPlace.h"
 #include "Runtime/EffectCommon.h"
 #include "UI/Localization.h"
@@ -228,6 +229,7 @@ namespace Krypton::Building
 			sets_.erase(a_name);
 			stamps_.erase(a_name);
 			std::erase_if(claims_, [&](const auto& kv) { return kv.second == a_name; });
+			std::erase_if(ruleOwner_, [&](const auto& kv) { return kv.second == a_name; });
 			if (current_ == a_name) {
 				current_.clear();
 			}
@@ -252,6 +254,11 @@ namespace Krypton::Building
 			a_out.mod = j->value("mod", std::string{});
 			a_out.modStale = j->value("modStale", false);
 			a_out.lives = j->value("lives", false);
+			for (const auto& r : j->value("rules", nlohmann::json::array())) {
+				if (const auto id = ProjectRules::IdOf(r); !id.empty()) {
+					a_out.rules[id] = r.dump();
+				}
+			}
 			a_out.nextID = std::max<std::uint32_t>(0x800, ReadHex(*j, "nextID", 0x800));
 			const auto name = a_path.stem().string();
 			for (const auto& o : j->value("objects", nlohmann::json::array())) {
@@ -293,10 +300,16 @@ namespace Krypton::Building
 			j["mod"] = a_set.mod;
 			j["modStale"] = a_set.modStale;
 			j["lives"] = a_set.lives;
-			j["plugin"] = PluginFileOf(a_name);
+			j["plugin"] = a_set.plugin;
 		}
 		if (a_set.kind == SetKind::Esl || a_set.nextID > 0x800) {
 			j["nextID"] = std::format("0x{:03X}", a_set.nextID);
+		}
+		if (!a_set.rules.empty()) {
+			auto& rules = j["rules"] = nlohmann::json::array();
+			for (const auto& [id, text] : a_set.rules) {
+				rules.push_back(nlohmann::json::parse(text));
+			}
 		}
 		auto& objs = j["objects"] = nlohmann::json::array();
 		for (const auto& p : a_set.items) {
@@ -341,13 +354,17 @@ namespace Krypton::Building
 			if (!claims_.empty()) {
 				j["claims"] = claims_;
 			}
+			if (!ruleOwner_.empty()) {
+				j["rules"] = ruleOwner_;
+			}
 		}
 		j["writeTo"] = Output::GetPlace() == Output::Place::KryptonMod ? "mod" : "overwrite";
 		return WriteJson(WritePath(kStateFile), j);
 	}
 
 	bool PlacementStore::ReadState(std::vector<Placement>& a_items, std::vector<std::string>& a_recent, bool& a_unsaved,
-		std::optional<std::map<std::string, std::string>>& a_stamps, std::map<std::string, std::string>& a_claims, std::string& a_current) const
+		std::optional<std::map<std::string, std::string>>& a_stamps, std::map<std::string, std::string>& a_claims,
+		std::map<std::string, std::string>& a_rules, std::string& a_current) const
 	{
 		a_unsaved = false;
 		const auto path = Folder() / kStateFile;
@@ -365,6 +382,9 @@ namespace Krypton::Building
 			}
 			if (const auto it = j->find("claims"); it != j->end() && it->is_object()) {
 				a_claims = it->get<std::map<std::string, std::string>>();
+			}
+			if (const auto it = j->find("rules"); it != j->end() && it->is_object()) {
+				a_rules = it->get<std::map<std::string, std::string>>();
 			}
 			a_current = j->value("project", std::string{});
 			for (const auto& r : j->value("recent", nlohmann::json::array())) {
@@ -445,8 +465,9 @@ namespace Krypton::Building
 		bool                     unsaved = false;
 		std::optional<std::map<std::string, std::string>> known;  // stamps the state goes with; none: written by an earlier version
 		std::map<std::string, std::string>                claims;
+		std::map<std::string, std::string>                owners;
 		std::string                                       current;
-		failed |= !ReadState(working, recent, unsaved, known, claims, current);
+		failed |= !ReadState(working, recent, unsaved, known, claims, owners, current);
 
 		std::size_t unresolved = 0;
 		std::scoped_lock lk(mutex_);
@@ -455,6 +476,8 @@ namespace Krypton::Building
 		broken_ = std::move(broken);
 		claims_ = std::move(claims);
 		std::erase_if(claims_, [&](const auto& kv) { return !sets_.contains(kv.second); });
+		ruleOwner_ = std::move(owners);
+		std::erase_if(ruleOwner_, [&](const auto& kv) { return !sets_.contains(kv.second) && !broken_.contains(kv.second); });
 		current_ = sets_.contains(current) ? current : sets_.size() == 1 ? sets_.begin()->first : std::string{};
 		stamps_ = known.value_or(std::map<std::string, std::string>{});
 		std::erase_if(stamps_, [&](const auto& kv) { return !sets_.contains(kv.first) && !broken_.contains(kv.first); });

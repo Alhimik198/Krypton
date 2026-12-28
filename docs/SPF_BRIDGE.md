@@ -30,7 +30,7 @@
 | `rule` | `kind`, `do?`, `form_id?`, `scope?`, `key?`, `params?` | `rule`, `saved`, `unsaved`, `made_here`, `status` |
 | `data` | `do?` (`state`, `move`), `to?` (`overwrite`, `mod`), `name?` | `state` (`old`, `ready`, `waiting`, `off`, `conflict`), `kind`, `mod`, `folder`, `bos_file`, `can_write`, `others` |
 | `project` | `do?` (`list`, `new`, `use`, `rename`, `copy`, `on`, `off`, `move`, `take_back`, `save`, `delete`, `undelete`), `name?`, `to?`, `ids?`, `sure?` | `in_use`, `unsaved`, `folder`, `projects`, `note` |
-| `export` | `do?` (`check`, `write`), `project?`, `mod?`, `again?`, `unowned?` | `plugin`, `target` (`new`, `again`, `taken`), `problem`, `unowned_changes`, `note` |
+| `export` | `do?` (`check`, `write`), `project?`, `mod?`, `again?`, `unowned?`, `unowned_rules?` | `plugin`, `target` (`new`, `again`, `taken`), `problem`, `unowned_changes`, `note` |
 | `log` | `lines?` (1-500, по умолчанию 30), `all?`, `filter?` | `matching`, `lines`: предупреждения и ошибки из `Krypton.log`; `all: true` — любые строки |
 
 ### state, panel, select
@@ -117,4 +117,5 @@
 - `delete` без `sure: true` удаляет только проекты на `test_`. Экспортированный мод остаётся.
 - `lives_in_mod`: плагин хотя бы раз загружен из мода; `mod_off`: мод выключен, Krypton ничего из проекта не показывает. `take_back` возвращает показ через Krypton. `undelete` берёт `name` из `deleted`.
 - `export check` ничего не пишет. `export write` сначала сохраняет проект (если он в работе — вместе с новыми объектами), затем пишет плагин. Мод с прежним экспортом заменяется только с `again: true`.
+- `unowned_rules: true` берёт ничьи правила света, эффектов, звука, материалов и моделей. В `rule list` у правила есть `project`, `from_mods` — сколько правил пришло из включённых модов; в `rule state` `from_mod` — проект, чьё правило сейчас действует.
 - `unowned: true` берёт изменения существующих объектов, не входящие ни в один проект.

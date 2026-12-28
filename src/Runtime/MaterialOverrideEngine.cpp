@@ -1,4 +1,5 @@
 #include "Runtime/MaterialOverrideEngine.h"
+#include "Building/ProjectRules.h"
 
 #include "Runtime/EnbLightEngine.h"
 #include "Runtime/VfxAttachEngine.h"
@@ -1043,6 +1044,7 @@ namespace Krypton::Runtime
 		a_outMessage = std::format("Saved material override ({} part(s), {}) for '{}'.",
 			norm.parts.size(), ScopeToString(norm.scope), norm.key);
 		logger::info("[MaterialOverrideEngine] {}", a_outMessage);
+		Building::ProjectRules::Changed("material", static_cast<int>(norm.scope), norm.key, false);
 		return true;
 	}
 
@@ -1063,6 +1065,7 @@ namespace Krypton::Runtime
 			return false;
 		}
 		a_outMessage = std::format("Removed material rule '{}' ({}).", normKey, ScopeToString(a_scope));
+		Building::ProjectRules::Changed("material", static_cast<int>(a_scope), normKey, true);
 		return true;
 	}
 
@@ -1216,4 +1219,11 @@ namespace Krypton::Runtime
 
 	nlohmann::json MaterialOverrideEngine::ItemToJson(const SubMeshOverride& a_item) { return SerializePartJson(a_item); }
 	SubMeshOverride MaterialOverrideEngine::ItemFromJson(const nlohmann::json& a_j) { return ParsePartJson(a_j); }
+
+	void MaterialOverrideEngine::SetModRules(std::vector<MaterialRule> a_rules)
+	{
+		std::unique_lock lock(mutex_);
+		store_.ReplaceMods(std::move(a_rules));
+		RecomputeFastPathLocked();
+	}
 }

@@ -20,7 +20,7 @@ namespace Krypton::API::SpfBridge
 				const auto pending = store->Pending();
 				json       list = json::array();
 				for (const auto& s : store->Sets()) {
-					list.push_back({ { "name", s.name }, { "objects", s.count }, { "changes", s.edits }, { "off", s.off }, { "in_use", s.name == store->Current() },
+					list.push_back({ { "name", s.name }, { "objects", s.count }, { "changes", s.edits }, { "rules", s.rules }, { "off", s.off }, { "in_use", s.name == store->Current() },
 						{ "mod", s.mod.empty() ? json(nullptr) : json(s.mod) }, { "changed_since_export", s.modStale }, { "lives_in_mod", s.lives }, { "mod_off", s.modOff }, { "plugin_loaded", s.pluginActive },
 						{ "plugin_by_save", s.kind == SetKind::Esl } });
 				}
@@ -128,6 +128,7 @@ namespace Krypton::API::SpfBridge
 			}
 			req.again = Flag(a_args, "again").value_or(false);
 			req.unowned = Flag(a_args, "unowned").value_or(false);
+			req.unownedRules = Flag(a_args, "unowned_rules").value_or(false);
 			std::string why;
 			const auto  target = store->CheckExport(req, why);
 			const auto  mods = Core::DataPlace::ModsDir();
@@ -136,6 +137,7 @@ namespace Krypton::API::SpfBridge
                 { "target", target == PlacementStore::ExportTarget::New ? "new" : target == PlacementStore::ExportTarget::Again ? "again" : "taken" }, { "problem", why.empty() ? json(nullptr) : json(why) } };
 			if (what == "check") {
 				out["unowned_changes"] = OnMain([store]() { return json(store->UnownedEdits()); });
+				out["unowned_rules"] = OnMain([store]() { return json(store->UnownedRules()); });
 				return out;
 			}
 			if (what != "write") {
@@ -155,7 +157,7 @@ namespace Krypton::API::SpfBridge
 			{ "project", "Projects: which one is in use, new, rename, copy, on / off, move objects, save, delete.",
 				R"({"do":"str?","name":"str?","to":"str?","ids":"list?","others":"bool?","sure":"bool?"})", &Project },
 			{ "export", "A project as a mod of its own: check what would happen, or write it.",
-				R"({"do":"str?","project":"str?","mod":"str?","again":"bool?","unowned":"bool?"})", &Export },
+				R"({"do":"str?","project":"str?","mod":"str?","again":"bool?","unowned":"bool?","unowned_rules":"bool?"})", &Export },
 		};
 	}
 

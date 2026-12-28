@@ -1,4 +1,6 @@
 #include "Runtime/ModelSwapEngine.h"
+#include "Building/ProjectRules.h"
+#include "Runtime/EffectCommon.h"
 #include "Core/MainTask.h"
 #include "Core/PerfMonitor.h"
 
@@ -385,6 +387,9 @@ namespace Krypton::Runtime
 		for (const auto& [baseID, rec] : persistentByBase_) {
 			MarkSwapBase(baseID);
 		}
+		for (const auto& [baseID, rec] : modByBase_) {
+			MarkSwapBase(baseID);
+		}
 		auto markRefBase = [](RE::FormID a_refID) {
 			if (const auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_refID); ref) {
 				if (const auto* base = ref->GetBaseObject(); base) {
@@ -398,7 +403,10 @@ namespace Krypton::Runtime
 		for (const auto& [refID, rec] : persistentByRef_) {
 			markRefBase(refID);
 		}
-		hasAnyOverride_.store(!previewByRef_.empty() || !persistentByRef_.empty() || !persistentByBase_.empty());
+		for (const auto& [refID, rec] : modByRef_) {
+			markRefBase(refID);
+		}
+		hasAnyOverride_.store(!previewByRef_.empty() || !persistentByRef_.empty() || !persistentByBase_.empty() || !modByRef_.empty() || !modByBase_.empty());
 	}
 
 	std::optional<std::string> ModelSwapEngine::ResolveOverride(RE::FormID a_refID, RE::FormID a_baseID) const
@@ -416,8 +424,14 @@ namespace Krypton::Runtime
 		if (const auto it = persistentByRef_.find(a_refID); it != persistentByRef_.end()) {
 			return it->second.targetModel;
 		}
+		if (const auto it = modByRef_.find(a_refID); it != modByRef_.end()) {
+			return it->second.targetModel;
+		}
 		if (a_baseID != 0) {
 			if (const auto it = persistentByBase_.find(a_baseID); it != persistentByBase_.end()) {
+				return it->second.targetModel;
+			}
+			if (const auto it = modByBase_.find(a_baseID); it != modByBase_.end()) {
 				return it->second.targetModel;
 			}
 		}
@@ -460,21 +474,34 @@ namespace Krypton::Runtime
 
 	void ModelSwapEngine::SavePersistentOverride(const MeshOverrideRecord& a_record)
 	{
-		std::unique_lock lock(mutex_);
-		if (a_record.byReference) {
-			persistentByRef_[a_record.formID] = a_record;
-		} else {
-			persistentByBase_[a_record.formID] = a_record;
+		{
+			std::unique_lock lock(mutex_);
+			if (a_record.byReference) {
+				persistentByRef_[a_record.formID] = a_record;
+			} else {
+				persistentByBase_[a_record.formID] = a_record;
+			}
+			RecomputeFastPathLocked();
 		}
-		RecomputeFastPathLocked();
+		Building::ProjectRules::Changed("model", static_cast<int>(a_record.byReference ? EffectScope::Reference : EffectScope::BaseForm), a_record.spec, false);
 	}
 
 	bool ModelSwapEngine::RemovePersistentOverride(RE::FormID a_formID, bool a_byReference)
 	{
-		std::unique_lock lock(mutex_);
-		const bool removed = (a_byReference ? persistentByRef_.erase(a_formID) : persistentByBase_.erase(a_formID)) > 0;
-		RecomputeFastPathLocked();
-		return removed;
+		std::string spec;
+		{
+			std::unique_lock lock(mutex_);
+			auto&            map = a_byReference ? persistentByRef_ : persistentByBase_;
+			const auto       it = map.find(a_formID);
+			if (it == map.end()) {
+				return false;
+			}
+			spec = it->second.spec;
+			map.erase(it);
+			RecomputeFastPathLocked();
+		}
+		Building::ProjectRules::Changed("model", static_cast<int>(a_byReference ? EffectScope::Reference : EffectScope::BaseForm), spec, true);
+		return true;
 	}
 
 	std::optional<MeshOverrideRecord> ModelSwapEngine::FindPersistentOverride(RE::FormID a_refID, RE::FormID a_baseID) const
@@ -637,8 +664,33 @@ namespace Krypton::Runtime
 		}
 	}
 
+	void ModelSwapEngine::SetModRules(std::vector<MeshOverrideRecord> a_rules)
+	{
+		std::unique_lock lock(mutex_);
+		modByRef_.clear();
+		modByBase_.clear();
+		for (auto& r : a_rules) {
+			const auto id = r.formID;
+			(r.byReference ? modByRef_ : modByBase_)[id] = std::move(r);
+		}
+		RecomputeFastPathLocked();
+	}
+
+	std::vector<MeshOverrideRecord> ModelSwapEngine::GetModRules() const
+	{
+		std::shared_lock                lock(mutex_);
+		std::vector<MeshOverrideRecord> out;
+		for (const auto* m : { &modByRef_, &modByBase_ }) {
+			for (const auto& [id, r] : *m) {
+				out.push_back(r);
+			}
+		}
+		return out;
+	}
+
 	void ModelSwapEngine::LoadPatchFile()
 	{
+		const Building::ProjectRules::Quiet quiet;  // read, not made
 		{
 			std::scoped_lock lk(g_heldMeshMutex);
 			g_heldRefLines.clear();

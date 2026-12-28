@@ -1,4 +1,5 @@
 #include "Runtime/EffectShaderEngine.h"
+#include "Building/ProjectRules.h"
 
 #include "Utils/FormUtils.h"
 
@@ -230,6 +231,9 @@ namespace Krypton::Runtime
 		if (!anyCond) scanMap(store_.byRef);
 		if (!anyCond) scanMap(store_.byBase);
 		if (!anyCond) scanMap(store_.byModel);
+		if (!anyCond) scanMap(store_.modRef);
+		if (!anyCond) scanMap(store_.modBase);
+		if (!anyCond) scanMap(store_.modModel);
 		hasConditioned_.store(anyCond, std::memory_order_relaxed);
 	}
 
@@ -540,6 +544,7 @@ namespace Krypton::Runtime
 		a_outMessage = std::format("Saved {} EffectShader(s) ({}) for '{}'.",
 			norm.shaders.size(), ScopeToString(norm.scope), norm.key);
 		logger::info("[EffectShaderEngine] {}", a_outMessage);
+		Building::ProjectRules::Changed("shader", static_cast<int>(norm.scope), norm.key, false);
 		return true;
 	}
 
@@ -560,6 +565,7 @@ namespace Krypton::Runtime
 			return false;
 		}
 		a_outMessage = std::format("Removed EffectShader rule '{}' ({}).", normKey, ScopeToString(a_scope));
+		Building::ProjectRules::Changed("shader", static_cast<int>(a_scope), normKey, true);
 		return true;
 	}
 
@@ -716,4 +722,11 @@ namespace Krypton::Runtime
 
 	nlohmann::json EffectShaderEngine::ItemToJson(const EffectShaderEntry& a_item) { return SerializeShaderEntryJson(a_item); }
 	EffectShaderEntry EffectShaderEngine::ItemFromJson(const nlohmann::json& a_j) { return ParseShaderEntryJson(a_j); }
+
+	void EffectShaderEngine::SetModRules(std::vector<EffectShaderRule> a_rules)
+	{
+		std::unique_lock lock(mutex_);
+		store_.ReplaceMods(std::move(a_rules));
+		RecomputeFastPathLocked();
+	}
 }

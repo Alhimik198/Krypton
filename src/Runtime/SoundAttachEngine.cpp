@@ -1,4 +1,5 @@
 #include "Runtime/SoundAttachEngine.h"
+#include "Building/ProjectRules.h"
 
 #include "Core/MainTask.h"
 #include "Utils/FormUtils.h"
@@ -251,6 +252,9 @@ namespace Krypton::Runtime
 		if (!anyCond) scanMap(store_.byRef);
 		if (!anyCond) scanMap(store_.byBase);
 		if (!anyCond) scanMap(store_.byModel);
+		if (!anyCond) scanMap(store_.modRef);
+		if (!anyCond) scanMap(store_.modBase);
+		if (!anyCond) scanMap(store_.modModel);
 		hasConditioned_.store(anyCond, std::memory_order_relaxed);
 	}
 
@@ -699,6 +703,7 @@ namespace Krypton::Runtime
 		a_outMessage = std::format("Saved {} 3D sound(s){} ({}) for '{}'.",
 			norm.sounds.size(), norm.muteOriginal ? ", own sound silenced" : "", ScopeToString(norm.scope), norm.key);
 		logger::info("[SoundAttachEngine] {}", a_outMessage);
+		Building::ProjectRules::Changed("sound", static_cast<int>(norm.scope), norm.key, false);
 		return true;
 	}
 
@@ -719,6 +724,7 @@ namespace Krypton::Runtime
 			return false;
 		}
 		a_outMessage = std::format("Removed sound rule '{}' ({}).", normKey, ScopeToString(a_scope));
+		Building::ProjectRules::Changed("sound", static_cast<int>(a_scope), normKey, true);
 		return true;
 	}
 
@@ -887,4 +893,11 @@ namespace Krypton::Runtime
 
 	nlohmann::json SoundAttachEngine::ItemToJson(const SoundAttachment& a_item) { return SerializeSoundAttachmentJson(a_item); }
 	SoundAttachment SoundAttachEngine::ItemFromJson(const nlohmann::json& a_j) { return ParseSoundAttachmentJson(a_j); }
+
+	void SoundAttachEngine::SetModRules(std::vector<SoundRule> a_rules)
+	{
+		std::unique_lock lock(mutex_);
+		store_.ReplaceMods(std::move(a_rules));
+		RecomputeFastPathLocked();
+	}
 }

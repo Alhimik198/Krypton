@@ -1,5 +1,6 @@
 #include "Assets/MeshVariantResolver.h"
 #include "Core/DataPlace.h"
+#include "Runtime/ModelSwapEngine.h"
 #include "Utils/FormUtils.h"
 
 namespace Krypton::Assets
@@ -367,9 +368,13 @@ namespace Krypton::Assets
 	}
 
 	std::size_t MeshVariantResolver::CleanupOrphanedPermanentFiles(
-		const std::unordered_set<std::string>& a_keepLowerModelPaths,
+		const std::unordered_set<std::string>& a_keep,
 		std::uintmax_t*                        a_outFreedBytes)
 	{
+		auto a_keepLowerModelPaths = a_keep;
+		for (const auto& r : Runtime::ModelSwapEngine::GetSingleton()->GetModRules()) {  // files of exported mods are not ours to clean
+			a_keepLowerModelPaths.insert(FormUtils::ToLower(NormalizeModelPath(r.targetModel)));
+		}
 		const auto      meshesRoot = VirtualDataDir() / "meshes";
 		const auto      inspRoot = meshesRoot / kVariantRoot;
 		std::error_code ec;

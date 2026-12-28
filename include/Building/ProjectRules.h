@@ -1,0 +1,41 @@
+#pragma once
+
+#include <nlohmann/json_fwd.hpp>
+
+// Rules in projects: light, VFX, material (and texture), shader, sound and swapped models.
+//
+// The rules a player works on stay in Krypton's common files; a project only knows which of them are its own
+// (PlacementStore). The export writes their content into the mod, SKSE\Plugins\Krypton\Projects\<project>.json. The
+// files of all mods that are on form a second layer in the engines: for one scope and key there is one rule, the
+// working one if it exists, so a rule never applies twice.
+//
+// A rule is named by "<kind>|<scope>|<key>", e.g. "light|ref|0x1a2b~skyrim.esm". Main thread.
+
+namespace Krypton::Building::ProjectRules
+{
+	// An engine saved or removed a working rule. Any thread that saves rules.
+	void Changed(const char* a_kind, int a_scope, std::string_view a_key, bool a_gone);  // a_scope: Runtime::EffectScope
+	// No Changed() while it lives: rules are moved about, not made.
+	class Quiet
+	{
+	public:
+		Quiet();
+		~Quiet();
+	};
+
+	std::string                   IdOf(const nlohmann::json& a_rule);  // empty: not a rule
+	std::vector<std::string>      Working();                          // ids of all rules in the common files
+	std::optional<nlohmann::json> Read(const std::string& a_id);      // from the common files
+	bool                          Put(const nlohmann::json& a_rule, std::string& a_error);  // into them
+	bool                          Drop(const std::string& a_id);                            // out of them
+
+	std::filesystem::path FileIn(const std::filesystem::path& a_mod, const std::string& a_project);
+	bool                  IsOurs(const std::filesystem::path& a_mod, const std::string& a_project);
+	// Writes the rules of a project (and the models they need) into the mod; without rules the file goes.
+	std::string Write(const std::filesystem::path& a_mod, const std::string& a_project, const std::vector<nlohmann::json>& a_rules, std::size_t& a_models);
+
+	void        LoadMods();                              // kDataLoaded, after the engines
+	bool        Present(const std::string& a_project);   // its file was among them
+	std::string FromMod(const std::string& a_id);        // the project whose file has this rule, or empty
+	std::size_t ModCount();                              // rules of the second layer
+}

@@ -22,6 +22,8 @@ namespace Krypton::Runtime
 		Map                                   byRef;
 		Map                                   byBase;
 		Map                                   byModel;
+		// Rules brought by mods (Building/ProjectRules.h): for the same scope and key a saved rule wins.
+		Map modRef, modBase, modModel;
 
 		static std::string NormalizeKey(EffectScope a_scope, std::string_view a_key)
 		{
@@ -69,15 +71,24 @@ namespace Krypton::Runtime
 				if (const auto it = byRef.find(refSpec); it != byRef.end()) {
 					return it->second;
 				}
+				if (const auto it = modRef.find(refSpec); it != modRef.end()) {
+					return it->second;
+				}
 			}
 			if (const auto* base = a_ref->GetBaseObject(); base) {
 				if (const auto baseSpec = NormalizeSpecKey(FormUtils::FormatBosFormSpec(base)); !baseSpec.empty()) {
 					if (const auto it = byBase.find(baseSpec); it != byBase.end()) {
 						return it->second;
 					}
+					if (const auto it = modBase.find(baseSpec); it != modBase.end()) {
+						return it->second;
+					}
 				}
 				if (const auto modelKey = NormalizeModelKey(FormUtils::GetModelPath(base)); !modelKey.empty()) {
 					if (const auto it = byModel.find(modelKey); it != byModel.end()) {
+						return it->second;
+					}
+					if (const auto it = modModel.find(modelKey); it != modModel.end()) {
 						return it->second;
 					}
 				}
@@ -108,7 +119,17 @@ namespace Krypton::Runtime
 		}
 
 		std::size_t SavedCount() const { return byRef.size() + byBase.size() + byModel.size(); }
-		bool        Empty() const { return preview.empty() && byRef.empty() && byBase.empty() && byModel.empty(); }
+		bool        Empty() const { return preview.empty() && byRef.empty() && byBase.empty() && byModel.empty() && modRef.empty() && modBase.empty() && modModel.empty(); }
+
+		void ReplaceMods(std::vector<RuleT> a_rules)
+		{
+			modRef.clear();
+			modBase.clear();
+			modModel.clear();
+			for (auto& r : a_rules) {
+				AddTo(modRef, modBase, modModel, std::move(r));
+			}
+		}
 
 		// Visits every rule that can be active (previews and saved), stops when a_fn returns true.
 		template <class Fn>
@@ -118,6 +139,7 @@ namespace Krypton::Runtime
 			for (const auto& [k, r] : byRef) if (a_fn(r)) return true;
 			for (const auto& [k, r] : byBase) if (a_fn(r)) return true;
 			for (const auto& [k, r] : byModel) if (a_fn(r)) return true;
+			for (const auto* m : { &modRef, &modBase, &modModel }) for (const auto& [k, r] : *m) if (a_fn(r)) return true;
 			return false;
 		}
 
