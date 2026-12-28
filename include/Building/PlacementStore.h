@@ -231,6 +231,12 @@ namespace Krypton::Building
 		// A rule was saved or removed (ProjectRules.h): it belongs to the project that has it, else to the one in use.
 		void        ClaimRule(const std::string& a_id, bool a_gone);
 		std::string RuleOwner(const std::string& a_id) const;  // any thread
+		RE::FormID  RefOf(const std::string& a_id) const;       // any thread; the reference that shows it now, or 0
+		std::string PluginKeyOf(const std::string& a_id) const;  // "0x801~house.esp" once exported, or empty
+		void        RescanPlacedRules();  // after the rule files were read, or rules moved about
+		// Effects on objects made a moment ago: applied once their model is there. Main thread.
+		bool        HasFresh() const { return hasFresh_.load(std::memory_order_relaxed); }  // any thread
+		void        TickFresh();
 		// A change of an existing object was saved (or taken back): it belongs to the project that has it, else to the
 		// one in use. a_spec as the rule files have it.
 		void ClaimEdit(std::string_view a_spec, bool a_gone);
@@ -308,6 +314,9 @@ namespace Krypton::Building
 		std::string            PutBack(const SetData& a_set);
 		void                   TakeOut(const std::string& a_name, const SetData& a_set);
 		static void            ShowRules(const std::map<std::string, std::string>& a_rules);
+		std::string            SetOfLocked(const std::string& a_id) const;  // project of a placed object
+		void                   Freshen(const std::string& a_id);
+		void                   DropOrphanRules();
 		bool                   ModOnLocked(const std::string& a_set) const;
 		// The rules of a project with their present content.
 		std::map<std::string, std::string> RulesOf(const std::string& a_name) const;
@@ -327,6 +336,9 @@ namespace Krypton::Building
 		std::map<std::string, SetData>              sets_;    // saved sets by name
 		std::set<std::string>                       broken_;  // sets whose file is there but cannot be read: never written, their objects stay theirs
 		std::string                                 current_;  // project in use
+		std::set<std::string>                       placedRules_;  // working rules about placed objects; they go with the object
+		std::vector<std::pair<std::string, std::chrono::steady_clock::time_point>> fresh_;  // main thread
+		std::atomic<bool>                           hasFresh_{ false };
 		std::map<std::string, std::string>          ruleOwner_;  // rule id -> project
 		std::set<std::string>                       exportedNow_;  // in this session: the game still has the older version
 		std::map<std::string, std::string>          claims_;   // normalized spec of a changed existing object -> project, until saved

@@ -1,4 +1,5 @@
 #include "Runtime/EffectCommon.h"
+#include "Building/PlacementStore.h"
 #include "Core/DataPlace.h"
 
 #include "Utils/FormUtils.h"
@@ -140,6 +141,24 @@ namespace Krypton::Runtime
 		return FormUtils::ToLower(FormUtils::Trim(a_spec));
 	}
 
+	bool IsPlacedKey(std::string_view a_key) { return a_key.starts_with("placed:"); }
+
+	std::string PlacedKeyOf(const RE::TESObjectREFR* a_ref)
+	{
+		// Made by Krypton (FF...) or by the light plugin of its project (FE...).
+		if (!a_ref || a_ref->GetFormID() < 0xFE000000) {
+			return {};
+		}
+		const auto id = Building::PlacementStore::GetSingleton()->FindByRef(a_ref->GetFormID());
+		return id ? "placed:" + FormUtils::ToLower(*id) : std::string{};
+	}
+
+	std::string RefKey(const RE::TESObjectREFR* a_ref)
+	{
+		auto key = PlacedKeyOf(a_ref);
+		return key.empty() ? NormalizeSpecKey(FormUtils::FormatBosFormSpec(a_ref)) : key;
+	}
+
 	std::string ResolveKeyForRef(
 		EffectScope              a_scope,
 		const RE::TESObjectREFR* a_ref,
@@ -156,7 +175,7 @@ namespace Krypton::Runtime
 			if (a_outFormID) {
 				*a_outFormID = a_ref->GetFormID();
 			}
-			return NormalizeSpecKey(FormUtils::FormatBosFormSpec(a_ref));
+			return RefKey(a_ref);
 		}
 
 		const auto* base = a_ref->GetBaseObject();
@@ -184,6 +203,9 @@ namespace Krypton::Runtime
 			return false;
 		}
 		if (a_scope == EffectScope::Reference) {
+			if (IsPlacedKey(a_normKey)) {
+				return PlacedKeyOf(a_ref) == a_normKey;  // its form id changes from session to session
+			}
 			return (a_formID != 0 && a_ref->GetFormID() == a_formID) ||
 				   (!a_normKey.empty() && NormalizeSpecKey(FormUtils::FormatBosFormSpec(a_ref)) == a_normKey);
 		}

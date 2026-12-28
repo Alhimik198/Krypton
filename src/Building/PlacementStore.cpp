@@ -1,4 +1,5 @@
 ﻿#include "Building/PlacementStore.h"
+#include "Building/ProjectRules.h"
 #include "Core/DataPlace.h"
 #include "History/EditHistory.h"
 #include "Runtime/EffectCommon.h"
@@ -197,6 +198,10 @@ namespace Krypton::Building
 		for (const auto& [name, set] : sets_) {
 			const auto active = ActivePlugins(name);
 			std::size_t rules = std::ranges::count_if(ruleOwner_, [&](const auto& kv) { return kv.second == name; });
+			rules += std::ranges::count_if(placedRules_, [&](const std::string& id) { return !set.rules.contains(id) && SetOfLocked(ProjectRules::PlacedOf(id)) == name; });
+			if (!set.lives && !set.off) {
+				rules += std::ranges::count_if(set.rules, [&](const auto& kv) { return placedRules_.contains(kv.first); });
+			}
 			if (set.lives || set.off) {
 				rules += std::ranges::count_if(set.rules, [&](const auto& kv) {
 					const auto o = ruleOwner_.find(kv.first);
@@ -623,6 +628,7 @@ namespace Krypton::Building
 			lastSaveNote_ += (lastSaveNote_.empty() ? "" : "\n") +
 			                 std::string(UI::Tr("The set is saved, but the list of unsaved edits could not be written. The saved files win at the next start; edits not saved to a set may be lost."));
 		}
+		DropOrphanRules();
 		{
 			std::unique_lock lk(mutex_);
 			const bool       off = sets_.at(target).off;

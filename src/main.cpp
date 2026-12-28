@@ -135,6 +135,7 @@ namespace
 				Krypton::Runtime::BookmarkManager::GetSingleton()->Initialize();
 				Krypton::Building::PlacementStore::GetSingleton()->Load();  // objects placed in build mode
 				Krypton::Building::ProjectRules::LoadMods();                // rules of exported projects that are on
+				Krypton::Building::PlacementStore::GetSingleton()->RescanPlacedRules();
 				Krypton::Building::PlacementStore::GetSingleton()->InstallCellEvents();
 				Krypton::Building::Favorites::GetSingleton()->Load();
 				Krypton::Items::ItemForge::GetSingleton()->OnDataLoaded();  // item stats, clones, loot lists, recipes
@@ -259,6 +260,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 		Krypton::Core::DataPlace::Init({ std::move(mods), std::move(overwrite), "Data",
 			[](const std::filesystem::path& a_rel) { return Krypton::Building::Output::RealPath(std::filesystem::path{ "Data" } / a_rel); } });
 	}
+	Krypton::Assets::MeshVariantResolver::DropSessionCopies();
 	Krypton::Building::ApplyPendingPlugins();  // plugins rewritten while the game had them loaded
 	SKSE::AllocTrampoline(256);  // ProcessInputQueue + Renderer::End call hooks
 	// Overlay hook now (not at kDataLoaded): hooks on the same call chain run in reverse install

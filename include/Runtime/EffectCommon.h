@@ -38,6 +38,12 @@ namespace Krypton::Runtime
 	std::string NormalizeModelKey(std::string_view a_modelPath);
 	std::string NormalizeSpecKey(std::string_view a_spec);
 
+	// Key of a rule for one object. An object placed with Krypton has no number that lasts until it is exported, so its
+	// rules are kept by its id in the project: "placed:<id>". The export writes them with the plugin's number.
+	bool        IsPlacedKey(std::string_view a_key);
+	std::string PlacedKeyOf(const RE::TESObjectREFR* a_ref);  // empty: not placed with Krypton
+	std::string RefKey(const RE::TESObjectREFR* a_ref);       // the placed key, else the normalized spec
+
 	std::string ResolveKeyForRef(
 		EffectScope              a_scope,
 		const RE::TESObjectREFR* a_ref,

@@ -67,6 +67,11 @@ namespace Krypton::Runtime
 			if (const auto it = preview.find(a_ref->GetFormID()); it != preview.end()) {
 				return it->second;
 			}
+			if (const auto placed = PlacedKeyOf(a_ref); !placed.empty()) {
+				if (const auto it = byRef.find(placed); it != byRef.end()) {
+					return it->second;
+				}
+			}
 			if (const auto refSpec = NormalizeSpecKey(FormUtils::FormatBosFormSpec(a_ref)); !refSpec.empty()) {
 				if (const auto it = byRef.find(refSpec); it != byRef.end()) {
 					return it->second;

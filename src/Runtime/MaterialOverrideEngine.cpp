@@ -1139,7 +1139,7 @@ namespace Krypton::Runtime
 				}
 				if (rec.scope != EffectScope::ModelPath) {
 					rec.formID = FormUtils::ResolveFormSpec(rec.key);
-					if (rec.formID == 0) {
+					if (rec.formID == 0 && !IsPlacedKey(rec.key)) {
 						g_heldRules.Add(item.dump());
 						continue;
 					}

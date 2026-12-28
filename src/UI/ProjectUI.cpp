@@ -88,7 +88,7 @@ namespace Krypton::UI::ProjectUI
 		{
 			std::error_code ec;
 			const auto      full = std::filesystem::absolute(a_path, ec);
-			std::thread([full]() { ::ShellExecuteW(nullptr, L"open", full.c_str(), nullptr, nullptr, SW_SHOWNORMAL); }).detach();
+			std::thread([full]() { ::ShellExecuteW(nullptr, L"explore", full.c_str(), nullptr, nullptr, SW_SHOWNORMAL); }).detach();
 		}
 
 		std::filesystem::path ModDir(const std::string& a_mod)
@@ -155,6 +155,14 @@ namespace Krypton::UI::ProjectUI
 			});
 		}
 
+		// What somebody who gets the mod needs for the rules in it, and what never goes along.
+		void DrawNeeds()
+		{
+			ImGui::TextColored(Theme::kWarn, "%s", Tr("Placed objects, moves and deletions work for everybody. Light, effects, sounds, materials and swapped models work only where Krypton is installed too; light also needs ENB."));
+			ImGui::TextColored(Theme::kMuted, "%s", Tr("Not in the mod: changed and new items, frozen objects, switched-off collision."));
+			ImGui::TextColored(Theme::kMuted, "%s", Tr("Swapped models are copied from other mods: ask their authors before you publish the mod."));
+		}
+
 		void DrawExportWindow()
 		{
 			auto& w = g_export;
@@ -176,7 +184,10 @@ namespace Krypton::UI::ProjectUI
 				if (!w.done.empty()) {
 					ImGui::TextColored(Theme::kGood, "%s", Tr("The mod is ready."));
 					ImGui::TextUnformatted(w.done.c_str());
-					ImGui::TextColored(Theme::kMuted, "%s", Tr("Once the game has loaded the plugin, the project lives in the mod: switch the mod off and its objects and changes are gone."));
+					ImGui::TextColored(Theme::kMuted, "%s", Tr("Once the game has started with the mod on, the project lives in the mod: switch the mod off and everything of the project is gone."));
+					if (info->rules > 0) {
+						DrawNeeds();
+					}
 					ImGui::PopTextWrapPos();
 					if (mo2 && ImGui::Button(Tr("Open folder##ex"))) {
 						OpenInExplorer(ModDir(w.mod));
@@ -192,9 +203,11 @@ namespace Krypton::UI::ProjectUI
 				const bool inUse = B::PlacementStore::GetSingleton()->Current() == w.project;
 				ImGui::TextUnformatted(TrF("Goes along: {} placed object(s), {} change(s) of existing objects, {} light, effect, sound, material and model rule(s).", info->count,
 					info->edits, info->rules).c_str());
-				if (inUse && pending.Any()) {
-					ImGui::TextUnformatted(TrF("Unsaved work is saved into the project first: {} new, {} moved, {} removed, {} change(s) of existing objects.", pending.added,
-						pending.moved, pending.removed, pending.edits).c_str());
+				const auto here = pending.bySet.contains(w.project) ? pending.bySet.at(w.project) : B::PendingInfo::Of{};
+				const auto added = inUse ? pending.added : 0;
+				if (added + here.All() > 0) {
+					ImGui::TextUnformatted(TrF("Unsaved work is saved into the project first: {} new, {} moved, {} removed, {} change(s) of existing objects.", added,
+						here.moved, here.removed, here.edits).c_str());
 				}
 				if (w.unownedCount > 0) {
 					ImGui::Checkbox(TrF("Also take {} change(s) of existing objects that belong to no project##exU", w.unownedCount).c_str(), &w.unowned);
@@ -203,8 +216,7 @@ namespace Krypton::UI::ProjectUI
 					ImGui::Checkbox(TrF("Also take {} light, effect, sound, material and model rule(s) that belong to no project##exR", w.unownedRuleCount).c_str(), &w.unownedRules);
 				}
 				if (info->rules > 0 || w.unownedRules) {
-					ImGui::TextColored(Theme::kWarn, "%s", Tr("Placed objects, moves and deletions work for everybody. Light, effects, sounds, materials and swapped models work only where Krypton is installed too."));
-					ImGui::TextColored(Theme::kMuted, "%s", Tr("Swapped models are copied from other mods: ask their authors before you publish the mod."));
+					DrawNeeds();
 				}
 				if (info->kind == B::SetKind::Esl) {
 					ImGui::TextUnformatted(TrF("The present {} is put aside (*.moved) at the next game start, because it would hide the one in the mod.", B::PluginFileOf(w.project)).c_str());

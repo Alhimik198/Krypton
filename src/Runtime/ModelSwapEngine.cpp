@@ -925,8 +925,7 @@ namespace Krypton::Runtime
 			return false;
 		}
 
-		a_outMessage = std::format("Saved {} reference + {} form mesh override(s) to {}",
-			byRef.size(), byBase.size(), FormUtils::PathToUtf8(path));
+		a_outMessage = std::format("Swapped models saved: {}", byRef.size() + byBase.size());
 		logger::info("[ModelSwapEngine] {}", a_outMessage);
 		return true;
 	}

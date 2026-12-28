@@ -3,6 +3,7 @@
 // Shared building blocks of the effect tabs (scope bar, applied lists, presets, search).
 // Each tab lives in its own src/UI/Effects/*Tab.cpp.
 
+#include "Building/ProjectRules.h"
 #include "Core/MainTask.h"
 #include "Assets/EffectLibrary.h"
 #include "Runtime/EffectCommon.h"
@@ -80,13 +81,26 @@ namespace Krypton::UI::EffectsTabs::Detail
 			return changed;
 		}
 
+		// The project whose exported mod brings this rule, or empty.
+		inline std::string ModOfRule(Runtime::EffectScope a_scope, std::string_view a_key, std::string_view a_jsonFile)
+		{
+			constexpr std::pair<std::string_view, const char*> kFiles[] = { { "Lights", "light" }, { "Vfx", "vfx" }, { "Materials", "material" }, { "Shaders", "shader" }, { "Sounds", "sound" } };
+			for (const auto& [part, kind] : kFiles) {
+				if (a_jsonFile.find(part) != std::string_view::npos) {
+					const char* scope = a_scope == Runtime::EffectScope::Reference ? "ref" : a_scope == Runtime::EffectScope::BaseForm ? "base" : "model";
+					return Building::ProjectRules::FromMod(std::format("{}|{}|{}", kind, scope, a_key));
+				}
+			}
+			return {};
+		}
+
 		template <typename UndoFn>
 		inline bool DrawTabTopBar(const char* a_id, Runtime::EffectScope& a_scope, bool a_hasModel, RE::FormID a_refID, bool a_dirty, bool a_hasSaved,
 			bool a_active, const Runtime::EffectScope a_ruleScope, std::string_view a_ruleKey, const char* a_jsonFile, UndoFn&& a_onUndoTab)
 		{
 			const bool scopeChanged = DrawScopeBar(a_id, a_scope, a_hasModel, a_refID);
 			if (a_dirty) {
-				ImGui::TextColored(kWarn, "%s", Tr("Unsaved preview. Press Save at the top to keep it."));
+				ImGui::TextColored(kWarn, "%s", Tr("Unsaved preview. Press Save below to keep it."));
 				ImGui::SameLine();
 				if (ImGui::SmallButton(std::format("{}##{}undo", Tr("Discard tab"), a_id).c_str())) {
 					a_onUndoTab();
@@ -95,6 +109,11 @@ namespace Krypton::UI::EffectsTabs::Detail
 			} else if (a_hasSaved) {
 				ImGui::TextColored(kGood, "%s", TrF("Saved ({})", Widgets::ScopeName(static_cast<int>(a_ruleScope))).c_str());
 				Widgets::Tooltip(TrF("Stored in {}", a_jsonFile).c_str());
+			} else if (const auto mod = a_active ? ModOfRule(a_ruleScope, a_ruleKey, a_jsonFile) : std::string{}; !mod.empty()) {
+				ImGui::PushTextWrapPos(0.0f);
+				ImGui::TextColored(kAccent, "%s", TrF("From the mod of the project \"{}\" ({}).", mod, Widgets::ScopeName(static_cast<int>(a_ruleScope))).c_str());
+				ImGui::TextColored(kMuted, "%s", Tr("A change here makes your own copy, which is used instead. To remove it altogether, switch the mod off in Mod Organizer, or press \"Show them with Krypton again\" for the project."));
+				ImGui::PopTextWrapPos();
 			} else if (a_active) {
 				ImGui::TextColored(kAccent, "%s", TrF("Comes from a saved rule for {}", Widgets::ScopeName(static_cast<int>(a_ruleScope))).c_str());
 				Widgets::Tooltip(TrF("Rule key: {}\nFile: {}", a_ruleKey, a_jsonFile).c_str());

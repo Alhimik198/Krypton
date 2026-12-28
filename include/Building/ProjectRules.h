@@ -24,6 +24,8 @@ namespace Krypton::Building::ProjectRules
 	};
 
 	std::string                   IdOf(const nlohmann::json& a_rule);  // empty: not a rule
+	std::string                   PlacedOf(const std::string& a_id);   // the placement a rule is about, or empty
+	nlohmann::json                WithKey(nlohmann::json a_rule, const std::string& a_key);
 	std::vector<std::string>      Working();                          // ids of all rules in the common files
 	std::optional<nlohmann::json> Read(const std::string& a_id);      // from the common files
 	bool                          Put(const nlohmann::json& a_rule, std::string& a_error);  // into them

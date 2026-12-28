@@ -2303,8 +2303,8 @@ namespace Krypton::Preview
 		const std::size_t removed = Assets::MeshVariantResolver::CleanupOrphanedPermanentFiles(keep, &freed);
 		std::scoped_lock  lock(mutex_);
 		statusMessage_ = removed > 0 ?
-							 std::format("Removed {} unused NIF(s) ({:.1f} KB freed)", removed, static_cast<double>(freed) / 1024.0) :
-							 "No unused permanent NIF files found.";
+							 std::format("Unused model files deleted: {} ({:.0f} KB)", removed, static_cast<double>(freed) / 1024.0) :
+							 "No unused model files.";
 	}
 
 	void PreviewSession::TeleportToRule(std::string_view a_key)

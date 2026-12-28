@@ -132,7 +132,7 @@ namespace Krypton::Building::ProjectRules
 			}
 			if (r.scope != EffectScope::ModelPath) {
 				r.formID = FormUtils::ResolveFormSpec(r.key);
-				if (r.formID == 0) {
+				if (r.formID == 0 && !Runtime::IsPlacedKey(r.key)) {
 					return std::nullopt;
 				}
 			}
@@ -193,6 +193,18 @@ namespace Krypton::Building::ProjectRules
 		}
 		const auto s = ScopeOf(a_rule["scope"].get<std::string>());
 		return s ? MakeId(a_rule["kind"].get<std::string>(), *s, a_rule["key"].get<std::string>()) : std::string{};
+	}
+
+	std::string PlacedOf(const std::string& a_id)
+	{
+		const auto p = Split(a_id);
+		return p && p->scope == EffectScope::Reference && Runtime::IsPlacedKey(p->key) ? p->key.substr(7) : std::string{};
+	}
+
+	json WithKey(json a_rule, const std::string& a_key)
+	{
+		a_rule["key"] = a_key;
+		return a_rule;
 	}
 
 	std::vector<std::string> Working()
@@ -475,6 +487,12 @@ namespace Krypton::Building::ProjectRules
 
 	std::string FromMod(const std::string& a_id)
 	{
+		// A placed object: the mod has the rule under the number in its plugin.
+		if (const auto placed = PlacedOf(a_id); !placed.empty()) {
+			const auto key = PlacementStore::GetSingleton()->PluginKeyOf(placed);
+			const auto p = Split(a_id);
+			return key.empty() ? std::string{} : FromMod(MakeId(p->kind, EffectScope::Reference, key));
+		}
 		std::scoped_lock lk(g_lock);
 		const auto       it = g_fromMod.find(a_id);
 		return it != g_fromMod.end() ? it->second : std::string{};

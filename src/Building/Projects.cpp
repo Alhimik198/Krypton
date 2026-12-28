@@ -197,10 +197,26 @@ namespace Krypton::Building
 			copy.items = it->second.items;
 			copy.edits = it->second.edits;  // for an export; switched on, the ones another project holds stay there
 		}
+		std::map<std::string, std::string> newKey;  // rules of placed objects follow the copies
 		for (auto& p : copy.items) {
+			const auto old = FormUtils::ToLower(p.id);
 			p.id = NewId();
 			p.set = a_to;
 			p.eslID = 0;
+			newKey[old] = "placed:" + FormUtils::ToLower(p.id);
+		}
+		for (auto it = copy.rules.begin(); it != copy.rules.end();) {
+			const auto placed = ProjectRules::PlacedOf(it->first);
+			if (placed.empty()) {
+				++it;
+				continue;
+			}
+			const auto to = newKey.find(placed);
+			const auto rule = to != newKey.end() ? ProjectRules::WithKey(nlohmann::json::parse(it->second), to->second) : nlohmann::json();
+			it = copy.rules.erase(it);
+			if (rule.is_object()) {
+				copy.rules[ProjectRules::IdOf(rule)] = rule.dump();
+			}
 		}
 		if (!WriteSetFile(a_to, copy)) {
 			return kNoWrite;
@@ -243,7 +259,14 @@ namespace Krypton::Building
 		}
 		set.off = a_off;
 		if (!a_off && set.mod.empty()) {
-			set.rules.clear();  // a copy had them for an export; here they belong to the original
+			for (const auto& [id, text] : set.rules) {  // those of its own objects are used now
+				std::string msg;
+				if (!ProjectRules::PlacedOf(id).empty() && !ProjectRules::Read(id) && !ProjectRules::Put(nlohmann::json::parse(text), msg)) {
+					return msg;
+				}
+			}
+			set.rules.clear();  // a copy had the others for an export; here they belong to the original
+			RescanPlacedRules();
 		}
 		if (!WriteSetFile(a_name, set)) {
 			return kNoWrite;
@@ -289,6 +312,18 @@ namespace Krypton::Building
 			}
 			if (const auto it = sets.find(p.set); it != sets.end()) {
 				std::erase_if(it->second.items, [&](const Placement& s) { return s.id == p.id; });
+				// Its rules, if the old project keeps them for its mod.
+				for (auto r = it->second.rules.begin(); r != it->second.rules.end();) {
+					if (ProjectRules::PlacedOf(r->first) != FormUtils::ToLower(p.id)) {
+						++r;
+						continue;
+					}
+					std::string msg;
+					if (it->second.lives && !ProjectRules::Read(r->first) && !ProjectRules::Put(nlohmann::json::parse(r->second), msg)) {
+						return msg;
+					}
+					r = it->second.rules.erase(r);
+				}
 				it->second.modStale |= !it->second.mod.empty();
 				from.insert(p.set);
 			}
@@ -344,6 +379,7 @@ namespace Krypton::Building
 		for (const auto id : ofPlugins) {
 			DestroyRef(id, true);
 		}
+		RescanPlacedRules();
 		WriteState();
 		SyncLoaded();
 		// At once, as when an object is placed, and with a line in the log for each.
@@ -390,12 +426,19 @@ namespace Krypton::Building
 			// Exported ones have left the common files once the project lives in its mod; a copy that is switched off
 			// only has these. One that nobody holds any more was removed.
 			for (const auto& [id, text] : it->second.rules) {
-				if (it->second.lives || (it->second.off && ruleOwner_.contains(id))) {
+				const auto placed = ProjectRules::PlacedOf(id);
+				if (!placed.empty() ? (it->second.lives || it->second.off) && std::ranges::contains(it->second.items, placed, [](const Placement& p) { return FormUtils::ToLower(p.id); }) :
+									  it->second.lives || (it->second.off && ruleOwner_.contains(id))) {
 					out[id] = text;
 				}
 			}
 			for (const auto& [id, project] : ruleOwner_) {
 				if (project == a_name) {
+					own.push_back(id);
+				}
+			}
+			for (const auto& id : placedRules_) {
+				if (SetOfLocked(ProjectRules::PlacedOf(id)) == a_name) {
 					own.push_back(id);
 				}
 			}
@@ -408,9 +451,112 @@ namespace Krypton::Building
 		return out;
 	}
 
+	std::string PlacementStore::SetOfLocked(const std::string& a_id) const
+	{
+		const auto it = std::ranges::find(items_, a_id, [](const Placement& p) { return FormUtils::ToLower(p.id); });
+		return it != items_.end() ? it->set : std::string{};
+	}
+
+	RE::FormID PlacementStore::RefOf(const std::string& a_id) const
+	{
+		std::scoped_lock lk(mutex_);
+		for (const auto& [id, ref] : refOf_) {
+			if (FormUtils::IEquals(id, a_id)) {
+				return ref;
+			}
+		}
+		return 0;
+	}
+
+	std::string PlacementStore::PluginKeyOf(const std::string& a_id) const
+	{
+		std::scoped_lock lk(mutex_);
+		const auto       it = std::ranges::find(items_, a_id, [](const Placement& p) { return FormUtils::ToLower(p.id); });
+		return it != items_.end() && it->eslID != 0 && !it->set.empty() ? FormUtils::ToLower(std::format("0x{:x}~{}", it->eslID, PluginFileOf(it->set))) : std::string{};
+	}
+
+	void PlacementStore::RescanPlacedRules()
+	{
+		std::set<std::string> found;
+		for (auto& id : ProjectRules::Working()) {
+			if (!ProjectRules::PlacedOf(id).empty()) {
+				found.insert(std::move(id));
+			}
+		}
+		std::scoped_lock lk(mutex_);
+		placedRules_ = std::move(found);
+	}
+
+	// Rules of objects that are in no project and not in the working list any more. Called after a save.
+	void PlacementStore::DropOrphanRules()
+	{
+		std::vector<std::string> gone;
+		{
+			std::scoped_lock lk(mutex_);
+			if (loadFailed_ || !broken_.empty()) {
+				return;
+			}
+			std::set<std::string> have;
+			for (const auto& p : items_) {
+				have.insert(FormUtils::ToLower(p.id));
+			}
+			for (const auto& [name, set] : sets_) {
+				for (const auto& p : set.items) {
+					have.insert(FormUtils::ToLower(p.id));
+				}
+			}
+			for (const auto& id : placedRules_) {
+				if (!have.contains(ProjectRules::PlacedOf(id))) {
+					gone.push_back(id);
+				}
+			}
+			for (const auto& id : gone) {
+				placedRules_.erase(id);
+			}
+		}
+		for (const auto& id : gone) {
+			ProjectRules::Drop(id);
+			logger::info("[Projects] {} went with its object.", id);
+		}
+	}
+
+	void PlacementStore::Freshen(const std::string& a_id)
+	{
+		{
+			std::scoped_lock lk(mutex_);
+			const auto       key = FormUtils::ToLower(a_id);
+			if (std::ranges::none_of(placedRules_, [&](const std::string& id) { return ProjectRules::PlacedOf(id) == key; })) {
+				return;
+			}
+		}
+		fresh_.emplace_back(a_id, std::chrono::steady_clock::now() + std::chrono::seconds(20));
+		hasFresh_.store(true, std::memory_order_relaxed);
+	}
+
+	void PlacementStore::TickFresh()
+	{
+		const auto now = std::chrono::steady_clock::now();
+		std::erase_if(fresh_, [&](const auto& f) {
+			auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(RefOf(FormUtils::ToLower(f.first)));
+			if (!ref || !ref->Get3D()) {
+				return now > f.second;
+			}
+			Runtime::MaterialOverrideEngine::GetSingleton()->ApplyToRef(ref);
+			Runtime::EnbLightEngine::GetSingleton()->ApplyToRef(ref);
+			Runtime::VfxAttachEngine::GetSingleton()->ApplyToRef(ref);
+			Runtime::EffectShaderEngine::GetSingleton()->ApplyToRef(ref);
+			Runtime::SoundAttachEngine::GetSingleton()->ApplyToRef(ref);
+			return true;
+		});
+		hasFresh_.store(!fresh_.empty(), std::memory_order_relaxed);
+	}
+
 	std::string PlacementStore::RuleOwner(const std::string& a_id) const
 	{
 		std::scoped_lock lk(mutex_);
+		if (const auto placed = ProjectRules::PlacedOf(a_id); !placed.empty()) {
+			return SetOfLocked(placed);
+		}
 		const auto       it = ruleOwner_.find(a_id);
 		return it != ruleOwner_.end() ? it->second : std::string{};
 	}
@@ -422,12 +568,18 @@ namespace Krypton::Building
 		{
 			std::scoped_lock lk(mutex_);
 			const auto       it = ruleOwner_.find(a_id);
-			owner = it != ruleOwner_.end() ? it->second : a_gone ? std::string{} : current_;
+			const auto       placed = ProjectRules::PlacedOf(a_id);
+			if (!placed.empty()) {
+				a_gone ? (void)placedRules_.erase(a_id) : (void)placedRules_.insert(a_id);
+			}
+			owner = !placed.empty() ? SetOfLocked(placed) : it != ruleOwner_.end() ? it->second : a_gone ? std::string{} : current_;
 			const auto s = sets_.find(owner);
 			if (s == sets_.end()) {
 				return;
 			}
-			if (a_gone && !(s->second.lives && s->second.rules.contains(a_id))) {
+			if (!placed.empty()) {
+				// goes with its object
+			} else if (a_gone && !(s->second.lives && s->second.rules.contains(a_id))) {
 				ruleOwner_.erase(a_id);
 			} else {
 				ruleOwner_[a_id] = owner;
@@ -447,7 +599,7 @@ namespace Krypton::Building
 	{
 		const auto       all = ProjectRules::Working();
 		std::scoped_lock lk(mutex_);
-		return static_cast<std::size_t>(std::ranges::count_if(all, [&](const std::string& id) { return !ruleOwner_.contains(id); }));
+		return static_cast<std::size_t>(std::ranges::count_if(all, [&](const std::string& id) { return !ruleOwner_.contains(id) && ProjectRules::PlacedOf(id).empty(); }));
 	}
 
 	void PlacementStore::SettleExports()
@@ -520,6 +672,7 @@ namespace Krypton::Building
 				logger::info("[Projects] '{}' lives in the mod '{}': {} change(s) of existing objects and {} rule(s) are left to it.", name, set.mod, handed, rules);
 			}
 		}
+		RescanPlacedRules();
 		if (changed) {
 			WriteState();
 		}
@@ -598,6 +751,11 @@ namespace Krypton::Building
 					own.push_back(id);
 				}
 			}
+			for (const auto& id : placedRules_) {
+				if (std::ranges::contains(a_set.items, ProjectRules::PlacedOf(id), [](const Placement& p) { return FormUtils::ToLower(p.id); })) {
+					own.push_back(id);
+				}
+			}
 		}
 		std::size_t rules = 0;
 		for (const auto& id : own) {
@@ -605,6 +763,7 @@ namespace Krypton::Building
 				rules += ProjectRules::Drop(id) ? 1 : 0;
 			}
 		}
+		RescanPlacedRules();
 		ProjectRules::ShowNow(own);
 		std::set<std::string> deleted;
 		for (const auto& r : Override::OverrideGenerator::ListSavedRules()) {
@@ -644,6 +803,7 @@ namespace Krypton::Building
 		if (auto err = PutBack(set); !err.empty()) {
 			return err;
 		}
+		RescanPlacedRules();
 		set.lives = false;
 		if (!WriteSetFile(a_name, set)) {
 			return kNoWrite;
@@ -652,7 +812,9 @@ namespace Krypton::Building
 			std::scoped_lock lk(mutex_);
 			sets_[a_name].lives = false;
 			for (const auto& [id, text] : set.rules) {
-				ruleOwner_[id] = a_name;
+				if (ProjectRules::PlacedOf(id).empty()) {
+					ruleOwner_[id] = a_name;
+				}
 			}
 			for (const auto& e : set.edits) {
 				claims_.erase(Runtime::NormalizeSpecKey(e.refSpec));
@@ -711,7 +873,9 @@ namespace Krypton::Building
 				ResolveLocked(p);
 			}
 			for (const auto& [id, text] : set.rules) {
-				ruleOwner_.try_emplace(id, name);
+				if (ProjectRules::PlacedOf(id).empty()) {
+					ruleOwner_.try_emplace(id, name);
+				}
 			}
 			std::erase_if(items_, [&](const Placement& p) { return std::ranges::contains(set.items, p.id, &Placement::id); });
 			items_.insert(items_.end(), set.items.begin(), set.items.end());
@@ -726,6 +890,7 @@ namespace Krypton::Building
 			if (auto err = PutBack(back); !err.empty()) {
 				logger::error("[Projects] Not everything of '{}' could be put back: {}", name, err);
 			}
+			RescanPlacedRules();
 			std::scoped_lock lk(mutex_);
 			for (const auto& e : back.edits) {
 				claims_.erase(Runtime::NormalizeSpecKey(e.refSpec));
@@ -886,7 +1051,9 @@ namespace Krypton::Building
 			const auto       all = ProjectRules::Working();
 			std::scoped_lock lk(mutex_);
 			for (const auto& id : all) {
-				ruleOwner_.try_emplace(id, a_req.project);
+				if (ProjectRules::PlacedOf(id).empty()) {
+					ruleOwner_.try_emplace(id, a_req.project);
+				}
 			}
 		}
 		const auto rules = RulesOf(a_req.project);
@@ -925,7 +1092,15 @@ namespace Krypton::Building
 		std::size_t models = 0;
 		std::vector<nlohmann::json> list;
 		for (const auto& [id, text] : rules) {
-			list.push_back(nlohmann::json::parse(text));
+			auto rule = nlohmann::json::parse(text);
+			if (const auto placed = ProjectRules::PlacedOf(id); !placed.empty()) {
+				const auto p = std::ranges::find(set.items, placed, [](const Placement& i) { return FormUtils::ToLower(i.id); });
+				if (p == set.items.end()) {
+					continue;
+				}
+				rule = ProjectRules::WithKey(std::move(rule), FormUtils::ToLower(std::format("0x{:x}~{}", p->eslID, file)));
+			}
+			list.push_back(std::move(rule));
 		}
 		if (hasPlugin) {
 			Esl::Job   job;

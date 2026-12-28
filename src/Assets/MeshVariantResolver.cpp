@@ -19,12 +19,50 @@ namespace Krypton::Assets
 			return std::filesystem::path{ "Data" };
 		}
 
+		constexpr const char* kSessionList = "Krypton_SessionModels.txt";
+
 		std::string StripExtensionIgnoreCase(std::string_view a_name, std::string_view a_ext)
 		{
 			if (FormUtils::EndsWithIgnoreCase(a_name, a_ext)) {
 				a_name.remove_suffix(a_ext.size());
 			}
 			return std::string{ a_name };
+		}
+	}
+
+	void MeshVariantResolver::DropSessionCopies()
+	{
+		const auto               list = Core::DataPlace::SettingsDir() / kSessionList;
+		std::vector<std::string> left;
+		{
+			std::ifstream in(list, std::ios::binary);
+			for (std::string line; std::getline(in, line);) {
+				const auto tab = line.find('\t');
+				if (tab == std::string::npos) {
+					continue;
+				}
+				const auto      path = [](const std::string& a_s) { return std::filesystem::path{ std::u8string(a_s.begin(), a_s.end()) }; };
+				const auto      made = path(line.substr(0, tab)), keep = path(line.substr(tab + 1));
+				std::error_code ec;
+				if (!std::filesystem::exists(made, ec)) {
+					continue;
+				}
+				// Exactly the file Krypton made, and its twin is safe.
+				const auto size = std::filesystem::file_size(keep, ec);
+				if (ec || size != std::filesystem::file_size(made, ec) || ec || std::filesystem::equivalent(made, keep, ec)) {
+					continue;
+				}
+				if (std::filesystem::remove(made, ec) && !ec) {
+					logger::info("[MeshVariantResolver] Deleted '{}': the same model is in the place of Krypton's data.", FormUtils::PathToUtf8(made));
+				} else {
+					left.push_back(line);
+				}
+			}
+		}
+		std::error_code ec;
+		std::filesystem::remove(list, ec);
+		for (const auto& l : left) {
+			std::ofstream(list, std::ios::binary | std::ios::app) << l << '\n';
 		}
 	}
 
@@ -277,6 +315,10 @@ namespace Krypton::Assets
 				if (ec) {
 					logger::warn("[MeshVariantResolver] No copy of '{}' in the place of Krypton's data: {}", target, ec.message());
 				}
+			}
+			// The one in Data was only for this session: it goes at the next start (DropSessionCopies).
+			if (const auto real = Building::Output::RealPath(destination); !real.empty() && std::filesystem::exists(keep, ec) && !std::filesystem::equivalent(real, keep, ec)) {
+				std::ofstream(Core::DataPlace::SettingsDir() / kSessionList, std::ios::binary | std::ios::app) << FormUtils::PathToUtf8(real) << '\t' << FormUtils::PathToUtf8(keep) << '\n';
 			}
 		}
 

@@ -1,4 +1,5 @@
 #include "BOS/BOSRuleResolver.h"
+#include "Runtime/EffectCommon.h"
 #include "Utils/FormUtils.h"
 
 namespace Krypton::BOS
@@ -161,6 +162,7 @@ namespace Krypton::BOS
 
 		report.refFormID = a_ref->GetFormID();
 		report.refBosSpec = FormUtils::FormatBosFormSpec(a_ref);
+		report.refRuleKey = Runtime::RefKey(a_ref);
 		report.refPluginName = FormUtils::GetPluginName(a_ref);
 		report.isSafeToSwap = FormUtils::IsSafeSwapTarget(a_ref, report.safetyWarning);
 

@@ -13,7 +13,7 @@ namespace Krypton::Preview
 	{
 		switch (a_rec.scope) {
 		case Runtime::EffectScope::Reference:
-			a_rec.key = Runtime::NormalizeSpecKey(a_report.refBosSpec);
+			a_rec.key = a_report.refRuleKey;
 			a_rec.formID = a_report.refFormID;
 			a_rec.displayName = a_report.objectDisplayName;
 			break;

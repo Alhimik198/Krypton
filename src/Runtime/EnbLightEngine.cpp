@@ -1327,7 +1327,7 @@ namespace Krypton::Runtime
 				}
 				if (rec.scope != LightScope::ModelPath) {
 					rec.formID = FormUtils::ResolveFormSpec(rec.key);
-					if (rec.formID == 0) {
+					if (rec.formID == 0 && !IsPlacedKey(rec.key)) {
 						g_heldRules.Add(item.dump());
 						logger::warn("[EnbLightEngine] Skipping light rule '{}' (form not loaded).", rec.key);
 						++skipped;

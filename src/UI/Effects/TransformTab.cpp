@@ -46,7 +46,7 @@ namespace Krypton::UI::EffectsTabs
 		}
 
 		if (a_snap.transDirty) {
-			ImGui::TextColored(kWarn, "%s", Tr("Unsaved preview. Press Save at the top to keep it."));
+			ImGui::TextColored(kWarn, "%s", Tr("Unsaved preview. Press Save below to keep it."));
 			ImGui::SameLine();
 			if (ImGui::SmallButton(Tr("Discard tab##trUndo"))) {
 				s_suppress = 4;

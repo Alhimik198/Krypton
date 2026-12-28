@@ -1,4 +1,5 @@
 #include "Utils/FormUtils.h"
+#include "Building/PlacementStore.h"
 
 namespace Krypton::FormUtils
 {
@@ -344,6 +345,9 @@ namespace Krypton::FormUtils
 		const std::string s = Trim(a_spec);
 		if (s.empty() || IEquals(s, "NONE")) {
 			return 0;
+		}
+		if (s.starts_with("placed:")) {  // an object placed with Krypton, see Runtime::PlacedKeyOf
+			return Building::PlacementStore::GetSingleton()->RefOf(s.substr(7));
 		}
 
 		if (const auto tilde = s.find('~'); tilde != std::string::npos) {

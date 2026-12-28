@@ -41,6 +41,7 @@ namespace Krypton::BOS
 	{
 		RE::FormID  refFormID{ 0 };
 		std::string refBosSpec;
+		std::string refRuleKey;  // Runtime::RefKey: also for objects placed with Krypton
 		std::string refPluginName;
 		std::string refFormType;
 		std::string objectDisplayName;

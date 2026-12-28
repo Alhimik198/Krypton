@@ -15,6 +15,7 @@
 #include "UI/Theme.h"
 #include "UI/TransformGizmo.h"
 #include "Building/BuildMode.h"
+#include "Building/PlacementStore.h"
 #include "UI/BuildUI.h"
 #include "UI/ViewModesUI.h"
 #include "Vision/VisionConfig.h"
@@ -636,6 +637,11 @@ namespace Krypton::UI
 				Runtime::SoundAttachEngine::GetSingleton()->EnforceMutes();
 				s_mutePending.store(false);
 			});
+		}
+
+		if (Building::PlacementStore::GetSingleton()->HasFresh() && now - self->lastFreshTick_ >= std::chrono::milliseconds(150)) {
+			self->lastFreshTick_ = now;
+			Core::QueueMainTask([]() { Building::PlacementStore::GetSingleton()->TickFresh(); });
 		}
 
 		if (now - self->lastCondTick_ >= std::chrono::milliseconds(1000)) {

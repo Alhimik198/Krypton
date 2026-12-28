@@ -50,6 +50,10 @@ namespace Krypton::Assets
 
 		// Removes permanent files under `Data\meshes\Krypton` (excluding `_preview` and `_templates`)
 		// whose normalized lowercase TESModel-relative path is not in `a_keepLowerModelPaths`.
+		// Plugin load: deletes the model copies the last session had to write through Data (into whatever mod MO2 chose),
+		// when their twin in Krypton's data place exists.
+		static void DropSessionCopies();
+
 		// Model copies that no saved rule uses, by the place they really lie in. Only those in Krypton's own places
 		// (its data place and Overwrite) may be deleted; a file of any other mod, or one whose place is not known, is
 		// never touched: an exported or somebody else's mod can need it without a rule here naming it.

@@ -204,13 +204,20 @@ namespace Krypton::Building
 				}
 			}
 			RE::FormID old = 0;
+			bool       fresh = false;
 			{
 				std::scoped_lock lk(mutex_);
 				auto&            slot = refOf_[a_p.id];
 				if (slot != 0 && slot != ref->GetFormID()) {
 					old = slot;
 				}
+				if (slot != ref->GetFormID()) {
+					fresh = true;
+				}
 				slot = ref->GetFormID();
+			}
+			if (fresh) {
+				Freshen(a_p.id);
 			}
 			DestroyRef(old, false);
 			if (ref->IsDisabled()) {
@@ -242,8 +249,11 @@ namespace Krypton::Building
 			return;
 		}
 		if (const auto refID = Spawn(a_p, a_cell); refID != 0) {
-			std::scoped_lock lk(mutex_);
-			refOf_[a_p.id] = refID;
+			{
+				std::scoped_lock lk(mutex_);
+				refOf_[a_p.id] = refID;
+			}
+			Freshen(a_p.id);
 		}
 	}
 

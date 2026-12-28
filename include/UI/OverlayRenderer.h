@@ -98,6 +98,7 @@ namespace Krypton::UI
 		std::chrono::steady_clock::time_point effectStartTime_{ std::chrono::steady_clock::now() };
 		std::chrono::steady_clock::time_point lastAnimTick_{};
 		std::chrono::steady_clock::time_point lastCondTick_{};
+		std::chrono::steady_clock::time_point lastFreshTick_{};
 		std::atomic<bool>                     animTickPending_{ false };
 		std::atomic<bool>                     condTickPending_{ false };
 	};
