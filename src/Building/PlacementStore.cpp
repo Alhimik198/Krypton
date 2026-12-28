@@ -18,6 +18,34 @@ namespace Krypton::Building
 	{
 		constexpr std::uint32_t kRecordType = 'PLAC';
 		constexpr std::uint32_t kRecordVersion = 1;
+		// Places of these references and the ones still to be destroyed. A record of its own: a version of
+		// Krypton that does not know it skips it and still reads the first one.
+		constexpr std::uint32_t kSpotsType = 'PLSP';
+		constexpr std::uint32_t kSpotsVersion = 1;
+
+		void WriteText(SKSE::SerializationInterface* a_intfc, const std::string& a_text)
+		{
+			const auto len = static_cast<std::uint16_t>(std::min<std::size_t>(a_text.size(), 0xFFFF));
+			a_intfc->WriteRecordData(len);
+			a_intfc->WriteRecordData(a_text.data(), len);
+		}
+
+		std::string ReadText(SKSE::SerializationInterface* a_intfc)
+		{
+			std::uint16_t len = 0;
+			a_intfc->ReadRecordData(len);
+			std::string text(len, '\0');
+			a_intfc->ReadRecordData(text.data(), len);
+			return text;
+		}
+
+		// 0: none, or its plugin is not loaded any more.
+		RE::FormID ReadForm(SKSE::SerializationInterface* a_intfc)
+		{
+			RE::FormID id = 0, now = 0;
+			a_intfc->ReadRecordData(id);
+			return id != 0 && a_intfc->ResolveFormID(id, now) ? now : 0;
+		}
 		constexpr std::size_t   kRecentMax = 9;
 		constexpr std::uint32_t kEslLastID = 0xFFF;
 
@@ -116,6 +144,65 @@ namespace Krypton::Building
 			a_intfc->WriteRecordData(id.data(), len);
 			a_intfc->WriteRecordData(ref);
 		}
+
+		std::vector<Leftover> spots;  // ref 0: only the place of a reference written above
+		{
+			std::scoped_lock lk(mutex_);
+			for (const auto& [id, ref] : rows) {
+				if (const auto it = spots_.find(id); it != spots_.end()) {
+					spots.push_back({ id, 0, it->second });
+				}
+			}
+			spots.insert(spots.end(), leftovers_.begin(), leftovers_.end());
+		}
+		if (!a_intfc->OpenRecord(kSpotsType, kSpotsVersion)) {
+			return;
+		}
+		a_intfc->WriteRecordData(static_cast<std::uint32_t>(spots.size()));
+		for (const auto& s : spots) {
+			WriteText(a_intfc, s.id);
+			a_intfc->WriteRecordData(s.ref);
+			a_intfc->WriteRecordData(s.spot.base);
+			a_intfc->WriteRecordData(s.spot.cell);
+			a_intfc->WriteRecordData(s.spot.world);
+			a_intfc->WriteRecordData(s.spot.x);
+			a_intfc->WriteRecordData(s.spot.y);
+		}
+	}
+
+	void PlacementStore::OnLoadSpots(SKSE::SerializationInterface* a_intfc, std::uint32_t a_version)
+	{
+		if (a_version != kSpotsVersion) {
+			return;
+		}
+		std::uint32_t count = 0;
+		a_intfc->ReadRecordData(count);
+		std::scoped_lock lk(mutex_);
+		for (std::uint32_t i = 0; i < count; ++i) {
+			Leftover      l{ .id = ReadText(a_intfc) };
+			RE::FormID    raw = 0;
+			a_intfc->ReadRecordData(raw);
+			if (raw != 0 && !a_intfc->ResolveFormID(raw, l.ref)) {
+				l.ref = 0;
+			}
+			l.spot.base = ReadForm(a_intfc);
+			l.spot.cell = ReadForm(a_intfc);
+			l.spot.world = ReadForm(a_intfc);
+			if (!a_intfc->ReadRecordData(l.spot.x) || !a_intfc->ReadRecordData(l.spot.y)) {
+				break;  // cut short
+			}
+			if (l.spot.base == 0 || (l.spot.cell == 0 && l.spot.world == 0)) {
+				continue;
+			}
+			if (raw == 0) {
+				spots_[l.id] = l.spot;
+			} else if (l.ref != 0) {
+				leftovers_.push_back(std::move(l));
+			}
+		}
+		if (!leftovers_.empty()) {
+			logger::info("[Placements] Co-save: {} reference(s) still to be removed when their place is loaded.", leftovers_.size());
+		}
 	}
 
 	void PlacementStore::OnLoad(SKSE::SerializationInterface* a_intfc, std::uint32_t a_version, std::uint32_t)
@@ -140,6 +227,11 @@ namespace Krypton::Building
 		}
 		std::scoped_lock lk(mutex_);
 		refOf_ = std::move(map);
+		for (const auto& p : items_) {  // for a save of an earlier version; 'PLSP' follows and is more exact
+			if (refOf_.contains(p.id) && p.baseID != 0) {
+				spots_[p.id] = { p.baseID, p.IsInterior() ? p.cellID : 0, p.IsInterior() ? 0 : p.worldID, p.pos.x, p.pos.y };
+			}
+		}
 		logger::info("[Placements] Co-save: {} placed reference(s) known.", refOf_.size());
 	}
 
@@ -147,6 +239,8 @@ namespace Krypton::Building
 	{
 		std::scoped_lock lk(mutex_);
 		refOf_.clear();
+		spots_.clear();
+		leftovers_.clear();
 		suspended_.store(false);
 	}
 
@@ -354,7 +448,7 @@ namespace Krypton::Building
 			return false;
 		}
 		logger::info("[Placements] Removing {} '{}' (ref {:08X}).", removed->id, removed->label, ref);
-		DestroyRef(ref, true);
+		DestroyRef(ref, true, a_id);
 		AfterEdit();
 		if (a_recordUndo) {
 			History::EditStep step;

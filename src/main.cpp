@@ -87,6 +87,8 @@ namespace
 		while (a_intfc->GetNextRecordInfo(type, version, length)) {
 			if (type == 'PLAC') {
 				Krypton::Building::PlacementStore::GetSingleton()->OnLoad(a_intfc, version, length);
+			} else if (type == 'PLSP') {
+				Krypton::Building::PlacementStore::GetSingleton()->OnLoadSpots(a_intfc, version);
 			}
 		}
 	}

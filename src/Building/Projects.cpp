@@ -377,7 +377,7 @@ namespace Krypton::Building
 			lastSaveNote_ = std::move(note);
 		}
 		for (const auto id : ofPlugins) {
-			DestroyRef(id, true);
+			DestroyRef(id, true, {});  // of an unloaded cell: HideDropped does it there
 		}
 		RescanPlacedRules();
 		WriteState();

@@ -189,10 +189,13 @@ namespace Krypton::Building
 				}
 			}
 			if (off) {
-				DestroyRef(gone, false);
+				DestroyRef(gone, false, a_p.id);
 				return;
 			}
 		}
+		const auto standsHere = [&] {  // called under the lock
+			spots_[a_p.id] = { a_p.baseID, a_p.IsInterior() ? a_p.cellID : 0, a_p.IsInterior() ? 0 : a_p.worldID, a_p.pos.x, a_p.pos.y };
+		};
 		// Objects of an active plugin come from it: drop a copy Krypton created before.
 		if (const auto refs = PluginRefs(a_p); !refs.empty()) {
 			auto* ref = refs.front();
@@ -215,11 +218,12 @@ namespace Krypton::Building
 					fresh = true;
 				}
 				slot = ref->GetFormID();
+				standsHere();
 			}
 			if (fresh) {
 				Freshen(a_p.id);
 			}
-			DestroyRef(old, false);
+			DestroyRef(old, false, a_p.id);
 			if (ref->IsDisabled()) {
 				ref->Enable(false);
 			}
@@ -238,6 +242,10 @@ namespace Krypton::Building
 			return;
 		}
 		if (auto* ref = LiveRef(a_p.id, a_p.baseID); ref) {
+			{
+				std::scoped_lock lk(mutex_);
+				standsHere();
+			}
 			if (ref->IsDisabled()) {
 				ref->Enable(false);
 			}
@@ -256,6 +264,7 @@ namespace Krypton::Building
 			{
 				std::scoped_lock lk(mutex_);
 				refOf_[a_p.id] = refID;
+				standsHere();
 			}
 			Freshen(a_p.id);
 		}
@@ -263,7 +272,11 @@ namespace Krypton::Building
 
 	void PlacementStore::SyncCell(RE::TESObjectCELL* a_cell)
 	{
-		if (!a_cell || suspended_.load() || !ready_.load()) {
+		if (!a_cell || !ready_.load()) {
+			return;
+		}
+		SweepLeftovers(a_cell);
+		if (suspended_.load()) {
 			return;
 		}
 		HideDropped(a_cell);
@@ -321,7 +334,7 @@ namespace Krypton::Building
 	void PlacementStore::SyncLoaded()
 	{
 		// References the co-save knows but the JSON no longer lists: the entry was deleted from the file.
-		std::vector<RE::FormID> orphans;
+		std::vector<std::pair<std::string, RE::FormID>> orphans;
 		{
 			std::scoped_lock                lk(mutex_);
 			std::unordered_set<std::string> ids;
@@ -336,15 +349,15 @@ namespace Krypton::Building
 			}
 			for (auto it = refOf_.begin(); it != refOf_.end();) {
 				if (!ids.contains(it->first)) {
-					orphans.push_back(it->second);
+					orphans.emplace_back(*it);
 					it = refOf_.erase(it);
 				} else {
 					++it;
 				}
 			}
 		}
-		for (const auto ref : orphans) {
-			DestroyRef(ref, true);
+		for (const auto& [id, ref] : orphans) {
+			DestroyRef(ref, true, id);
 		}
 		if (!orphans.empty()) {
 			logger::info("[Placements] Removed {} reference(s) whose entry is no longer listed.", orphans.size());
@@ -358,10 +371,30 @@ namespace Krypton::Building
 		}
 	}
 
-	void PlacementStore::DestroyRef(RE::FormID a_refID, bool a_pluginToo)
+	void PlacementStore::DestroyRef(RE::FormID a_refID, bool a_pluginToo, const std::string& a_id)
 	{
-		auto* ref = a_refID ? RE::TESForm::LookupByID<RE::TESObjectREFR>(a_refID) : nullptr;
-		if (!ref || ref->IsDeleted()) {
+		if (a_refID == 0) {
+			return;
+		}
+		const bool created = (a_refID >> 24) == 0xFF;
+		auto*      ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_refID);
+		if (!ref) {
+			// The game drops references of unloaded cells from memory and reads them again from the save.
+			if (a_id.empty() || (!created && !a_pluginToo)) {
+				return;
+			}
+			std::scoped_lock lk(mutex_);
+			const auto       it = spots_.find(a_id);
+			if (it == spots_.end()) {
+				logger::warn("[Placements] {} ({:08X}) is not loaded and its place is not known: it may stay in the world.", a_id, a_refID);
+				return;
+			}
+			std::erase_if(leftovers_, [&](const Leftover& l) { return l.ref == a_refID; });
+			leftovers_.push_back({ a_id, a_refID, it->second });
+			logger::info("[Placements] {} ({:08X}) is not loaded: it is removed when its place is.", a_id, a_refID);
+			return;
+		}
+		if (ref->IsDeleted()) {
 			return;
 		}
 		if (ref->IsDynamicForm()) {
@@ -369,6 +402,51 @@ namespace Krypton::Building
 			ref->SetDelete(true);
 		} else if (a_pluginToo && FindByRef(a_refID) == std::nullopt) {
 			ref->Disable();  // a reference of one of our plugins: only hidden, the plugin still has it
+		}
+	}
+
+	void PlacementStore::SweepLeftovers(RE::TESObjectCELL* a_cell)
+	{
+		std::vector<Leftover> all;
+		{
+			std::scoped_lock lk(mutex_);
+			if (leftovers_.empty()) {
+				return;
+			}
+			all.swap(leftovers_);
+		}
+		std::vector<Leftover> later;
+		for (auto& l : all) {
+			auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(l.ref);
+			if (!ref) {
+				Placement at;
+				at.cellID = l.spot.cell;
+				at.worldID = l.spot.world;
+				at.worldSpec = l.spot.cell != 0 ? "" : "x";  // tells indoors from outdoors
+				at.pos = { l.spot.x, l.spot.y, 0.0f };
+				if (CellMatches(at, a_cell)) {
+					logger::info("[Placements] {} ({:08X}) is not in its place any more: nothing to remove.", l.id, l.ref);
+				} else {
+					later.push_back(std::move(l));
+				}
+				continue;
+			}
+			// Created ids are reused: only what is still the thing in the place Krypton put it.
+			const auto* cell = ref->GetParentCell();
+			const auto* world = ref->GetWorldspace();
+			const bool  same = ref->GetBaseObject() && ref->GetBaseObject()->GetFormID() == l.spot.base &&
+			                  (l.spot.cell != 0 ? cell && cell->GetFormID() == l.spot.cell : world && world->GetFormID() == l.spot.world);
+			const bool wanted = FindByRef(l.ref).has_value() || (!ref->IsDynamicForm() && Get(l.id).has_value());
+			if (!same || wanted || ref->IsDeleted()) {
+				logger::info("[Placements] {} ({:08X}) is left alone: {}.", l.id, l.ref, wanted ? "it is in use again" : "it is gone or something else now");
+				continue;
+			}
+			logger::info("[Placements] {} ({:08X}) removed: its place is loaded now.", l.id, l.ref);
+			DestroyRef(l.ref, true, {});
+		}
+		if (!later.empty()) {
+			std::scoped_lock lk(mutex_);
+			leftovers_.insert(leftovers_.end(), later.begin(), later.end());
 		}
 	}
 
@@ -381,16 +459,14 @@ namespace Krypton::Building
 			SyncLoaded();
 			return;
 		}
-		std::vector<RE::FormID> refs;
+		std::vector<std::pair<std::string, RE::FormID>> refs;
 		{
 			std::scoped_lock lk(mutex_);
-			for (const auto& [id, ref] : refOf_) {
-				refs.push_back(ref);
-			}
+			refs.assign(refOf_.begin(), refOf_.end());
 			refOf_.clear();
 		}
-		for (const auto ref : refs) {
-			DestroyRef(ref, false);
+		for (const auto& [id, ref] : refs) {
+			DestroyRef(ref, false, id);
 		}
 		logger::info("[Placements] Removed {} placed reference(s) from the world for this session.", refs.size());
 	}

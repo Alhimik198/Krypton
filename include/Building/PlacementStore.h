@@ -164,6 +164,7 @@ namespace Krypton::Building
 		// SKSE co-save (record 'PLAC').
 		void OnSave(SKSE::SerializationInterface* a_intfc);
 		void OnLoad(SKSE::SerializationInterface* a_intfc, std::uint32_t a_version, std::uint32_t a_length);
+		void OnLoadSpots(SKSE::SerializationInterface* a_intfc, std::uint32_t a_version);  // record 'PLSP', after 'PLAC'
 		void OnRevert();
 
 		// Creates / reuses / moves the references of every loaded cell (after a save is loaded).
@@ -323,7 +324,10 @@ namespace Krypton::Building
 		std::map<std::string, std::string> RulesOf(const std::string& a_name) const;
 		bool                   AwayLocked(const std::string& a_set) const;  // switched off, or lives in a mod that is off
 		void                   HideDropped(RE::TESObjectCELL* a_cell);  // objects a loaded plugin still has and its project no longer
-		void                   DestroyRef(RE::FormID a_refID, bool a_pluginToo);
+		// a_id: the placement it showed. When its cell is unloaded the reference cannot be reached: it is
+		// remembered (leftovers_) and goes when its cell is attached. Empty: not remembered.
+		void                   DestroyRef(RE::FormID a_refID, bool a_pluginToo, const std::string& a_id);
+		void                   SweepLeftovers(RE::TESObjectCELL* a_cell);
 		void                   AfterEdit() const;  // writes the working list
 
 		// Undo steps recorded before a Revert do nothing afterwards (the edits they undo are gone).
@@ -351,6 +355,19 @@ namespace Krypton::Building
 		std::map<std::string, std::string>          claims_;   // normalized spec of a changed existing object -> project, until saved
 		mutable std::map<std::string, std::string>  stamps_;  // of the set files as last read or written
 		std::unordered_map<std::string, RE::FormID> refOf_;   // id -> reference (created or the plugin's)
+		struct Spot  // where a reference of ours stands: created ids are reused, so it must be recognised
+		{
+			RE::FormID base{ 0 }, cell{ 0 }, world{ 0 };
+			float      x{ 0.0f }, y{ 0.0f };
+		};
+		struct Leftover
+		{
+			std::string id;
+			RE::FormID  ref{ 0 };
+			Spot        spot;
+		};
+		std::unordered_map<std::string, Spot>       spots_;      // of the references in refOf_
+		std::vector<Leftover>                       leftovers_;  // to be destroyed when their cell is attached
 		std::vector<RE::FormID>                     recent_;  // base forms, newest first
 		std::atomic<bool>                           suspended_{ false };
 		std::atomic<bool>                           ready_{ false };
