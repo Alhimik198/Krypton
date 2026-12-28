@@ -6,6 +6,7 @@
 #include "Core/MainTask.h"
 #include "Core/SaveGuard.h"
 #include "Override/OverrideGenerator.h"
+#include "Preview/PreviewSession.h"
 #include "Runtime/EffectCommon.h"
 #include "Runtime/EffectShaderEngine.h"
 #include "Runtime/EnbLightEngine.h"
@@ -524,27 +525,23 @@ namespace Krypton::Building
 		}
 	}
 
-	std::string PlacementStore::TakeBack(const std::string& a_name)
+	void PlacementStore::ShowRules(const std::map<std::string, std::string>& a_rules)
 	{
-		SetData set;
-		{
-			std::scoped_lock lk(mutex_);
-			const auto       it = sets_.find(a_name);
-			if (it == sets_.end()) {
-				return kNoFile;
-			}
-			if (!it->second.lives) {
-				return {};
-			}
-			if (ModOnLocked(a_name)) {
-				return "The game has the plugin of this project loaded: switch its mod off in Mod Organizer.";
-			}
-			set = it->second;
+		std::vector<std::string> ids;
+		for (const auto& [id, text] : a_rules) {
+			ids.push_back(id);
 		}
+		ProjectRules::ShowNow(ids);
+		Runtime::TransformOverrideEngine::GetSingleton()->RefreshAllLoaded();
+	}
+
+	// Rules and changes of existing objects a project holds, back into Krypton's common files.
+	std::string PlacementStore::PutBack(const SetData& set)
+	{
 		// The rules first: cut short, they are in both places, with the same values.
 		for (const auto& e : set.edits) {
 			std::string msg;
-			if (e.moved) {
+			if (e.moved && !Runtime::TransformOverrideEngine::GetSingleton()->FindPersistentRecord(e.refSpec)) {  // one saved since is newer
 				Runtime::TransformRule r;
 				r.refSpec = Runtime::NormalizeSpecKey(e.refSpec);
 				r.refFormID = FormUtils::ResolveFormSpec(e.refSpec);
@@ -587,6 +584,66 @@ namespace Krypton::Building
 				}
 			}
 		}
+		return {};
+	}
+
+	// What a project has in the common files goes, and the world with it. Its own file has it all (DeleteSet).
+	void PlacementStore::TakeOut(const std::string& a_name, const SetData& a_set)
+	{
+		std::vector<std::string> own;
+		{
+			std::scoped_lock lk(mutex_);
+			for (const auto& [id, project] : ruleOwner_) {
+				if (project == a_name) {
+					own.push_back(id);
+				}
+			}
+		}
+		std::size_t rules = 0;
+		for (const auto& id : own) {
+			if (ProjectRules::Read(id)) {
+				rules += ProjectRules::Drop(id) ? 1 : 0;
+			}
+		}
+		ProjectRules::ShowNow(own);
+		std::set<std::string> deleted;
+		for (const auto& r : Override::OverrideGenerator::ListSavedRules()) {
+			if (r.isDeleteTransform) {
+				deleted.insert(Runtime::NormalizeSpecKey(r.lhsSpec));
+			}
+		}
+		auto* session = Preview::PreviewSession::GetSingleton();
+		for (const auto& e : a_set.edits) {
+			if (e.moved && Runtime::TransformOverrideEngine::GetSingleton()->FindPersistentRecord(e.refSpec)) {
+				session->RevertSavedTransformRule(e.refSpec);
+			}
+			if (e.disable && deleted.contains(Runtime::NormalizeSpecKey(e.refSpec))) {
+				session->RevertSavedBosRule("[Transforms]", e.refSpec, true);
+			}
+		}
+		logger::info("[Projects] '{}': {} rule(s) and {} change(s) of existing objects taken out.", a_name, rules, a_set.edits.size());
+	}
+
+	std::string PlacementStore::TakeBack(const std::string& a_name)
+	{
+		SetData set;
+		{
+			std::scoped_lock lk(mutex_);
+			const auto       it = sets_.find(a_name);
+			if (it == sets_.end()) {
+				return kNoFile;
+			}
+			if (!it->second.lives) {
+				return {};
+			}
+			if (ModOnLocked(a_name)) {
+				return "The game has the plugin of this project loaded: switch its mod off in Mod Organizer.";
+			}
+			set = it->second;
+		}
+		if (auto err = PutBack(set); !err.empty()) {
+			return err;
+		}
 		set.lives = false;
 		if (!WriteSetFile(a_name, set)) {
 			return kNoWrite;
@@ -603,14 +660,7 @@ namespace Krypton::Building
 		}
 		WriteState();
 		SyncLoaded();
-		Runtime::TransformOverrideEngine::GetSingleton()->RefreshAllLoaded();
-		if (!set.rules.empty()) {
-			Runtime::MaterialOverrideEngine::GetSingleton()->RefreshAllLoaded();
-			Runtime::EnbLightEngine::GetSingleton()->RefreshAllLoaded();
-			Runtime::VfxAttachEngine::GetSingleton()->RefreshAllLoaded();
-			Runtime::EffectShaderEngine::GetSingleton()->RefreshAllLoaded();
-			Runtime::SoundAttachEngine::GetSingleton()->RefreshAllLoaded();
-		}
+		ShowRules(set.rules);
 		logger::info("[Projects] '{}' is shown by Krypton again.", a_name);
 		return {};
 	}
@@ -667,10 +717,25 @@ namespace Krypton::Building
 			items_.insert(items_.end(), set.items.begin(), set.items.end());
 			sets_[name] = std::move(set);
 		}
+		SetData back;
+		{
+			std::scoped_lock lk(mutex_);
+			back = sets_[name];
+		}
+		if (!back.lives && !back.off) {
+			if (auto err = PutBack(back); !err.empty()) {
+				logger::error("[Projects] Not everything of '{}' could be put back: {}", name, err);
+			}
+			std::scoped_lock lk(mutex_);
+			for (const auto& e : back.edits) {
+				claims_.erase(Runtime::NormalizeSpecKey(e.refSpec));
+			}
+		}
 		std::error_code ec;
 		std::filesystem::remove(path, ec);
 		WriteState();
 		SyncLoaded();
+		ShowRules(back.rules);
 		logger::info("[Projects] Deleted project '{}' is back.", name);
 		return {};
 	}

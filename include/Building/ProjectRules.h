@@ -29,6 +29,9 @@ namespace Krypton::Building::ProjectRules
 	bool                          Put(const nlohmann::json& a_rule, std::string& a_error);  // into them
 	bool                          Drop(const std::string& a_id);                            // out of them
 
+	// Shows what applies now on every loaded object these rules are about, also after they are gone.
+	void ShowNow(const std::vector<std::string>& a_ids);
+
 	std::filesystem::path FileIn(const std::filesystem::path& a_mod, const std::string& a_project);
 	bool                  IsOurs(const std::filesystem::path& a_mod, const std::string& a_project);
 	// Writes the rules of a project (and the models they need) into the mod; without rules the file goes.

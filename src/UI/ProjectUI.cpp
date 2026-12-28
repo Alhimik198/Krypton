@@ -371,8 +371,8 @@ namespace Krypton::UI::ProjectUI
 		next(Tr("Delete...##prA"));
 		if (Widgets::DangerButton(Tr("Delete...##prA"))) {
 			Widgets::Ask(TrF("Delete the project \"{}\"?", a_project),
-				info->mod.empty() ? TrF("Its {} object(s) disappear from the world. The project can be brought back from the list of projects.", info->count) :
-									TrF("Its {} object(s) disappear from the world. The project can be brought back from the list of projects. The exported mod \"{}\" stays.", info->count, info->mod),
+				info->mod.empty() ? TrF("Its {} object(s), its changes of existing objects and its light, effects, sounds, materials and models disappear from the world. The project can be brought back from the list of projects.", info->count) :
+									TrF("Its {} object(s), its changes of existing objects and its light, effects, sounds, materials and models disappear from the world. The project can be brought back from the list of projects. The exported mod \"{}\" stays.", info->count, info->mod),
 				{ Widgets::DialogChoice{ Tr("Delete"), [a_project]() {
 					 Do([a_project]() {
 						 std::string note;

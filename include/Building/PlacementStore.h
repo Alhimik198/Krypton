@@ -305,6 +305,9 @@ namespace Krypton::Building
 		std::vector<RE::TESObjectREFR*> PluginRefs(const Placement& a_p) const;  // from its plugin(s); the first is the one to use
 		RE::FormID             Spawn(const Placement& a_p, RE::TESObjectCELL* a_cell);
 		void                   SyncOne(const Placement& a_p, RE::TESObjectCELL* a_cell);
+		std::string            PutBack(const SetData& a_set);
+		void                   TakeOut(const std::string& a_name, const SetData& a_set);
+		static void            ShowRules(const std::map<std::string, std::string>& a_rules);
 		bool                   ModOnLocked(const std::string& a_set) const;
 		// The rules of a project with their present content.
 		std::map<std::string, std::string> RulesOf(const std::string& a_name) const;

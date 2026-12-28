@@ -293,6 +293,42 @@ namespace Krypton::Building::ProjectRules
 		return ok;
 	}
 
+	void ShowNow(const std::vector<std::string>& a_ids)
+	{
+		std::unordered_set<RE::FormID> refs, bases;  // with another model
+		for (const auto& id : a_ids) {
+			const auto p = Split(id);
+			if (!p) {
+				continue;
+			}
+			const auto form = p->scope == EffectScope::ModelPath ? 0 : FormUtils::ResolveFormSpec(p->key);
+			ForKinds([&]<class K>(K) {
+				if (p->kind == K::kName) {
+					K::Engine::GetSingleton()->RefreshMatchingLoaded(p->scope, p->key, form);
+				}
+			});
+			if (p->kind == kModel && form != 0) {
+				(p->scope == EffectScope::Reference ? refs : bases).insert(form);
+			}
+		}
+		if (refs.empty() && bases.empty()) {
+			return;
+		}
+		std::vector<RE::TESObjectREFR*> found;
+		if (auto* tes = RE::TES::GetSingleton(); tes) {
+			tes->ForEachReference([&](RE::TESObjectREFR* a_ref) {
+				if (a_ref && a_ref->Get3D() && (refs.contains(a_ref->GetFormID()) || (a_ref->GetBaseObject() && bases.contains(a_ref->GetBaseObject()->GetFormID())))) {
+					found.push_back(a_ref);
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+		}
+		for (auto* ref : found) {
+			std::string msg;
+			Runtime::ModelSwapEngine::Refresh3D(ref, msg);
+		}
+	}
+
 	fs::path FileIn(const fs::path& a_mod, const std::string& a_project) { return a_mod / "SKSE" / "Plugins" / "Krypton" / "Projects" / Utf8(a_project + ".json"); }
 
 	bool IsOurs(const fs::path& a_mod, const std::string& a_project)

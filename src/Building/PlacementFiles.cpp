@@ -167,10 +167,15 @@ namespace Krypton::Building
 				}
 			}
 		}
-		bool exported = false;
+		bool    exported = false;
+		SetData gone;
 		{
 			std::scoped_lock lk(mutex_);
 			exported = !sets_.at(a_name).mod.empty();  // the mod itself is the player's: it stays
+			gone = sets_.at(a_name);
+			if (exported && ModOnLocked(a_name)) {
+				return "The game has the plugin of this set loaded.";
+			}
 		}
 		if ((kind == SetKind::Esl || exported) && (IsPluginLoaded(PluginFileOf(a_name)) || IsPluginLoaded(LegacyPluginOf(a_name)))) {
 			return "The game has the plugin of this set loaded.";
@@ -188,7 +193,29 @@ namespace Krypton::Building
 		}
 		std::error_code ec;
 		{
-			// Kept, so that it can be brought back (Undelete).
+			// Kept, so that it can be brought back (Undelete), with its rules and changes as they are now.
+			{
+				gone.rules = RulesOf(a_name);
+				std::map<std::string, std::string> claims;
+				{
+					std::scoped_lock lk(mutex_);
+					claims = claims_;
+				}
+				if (!gone.off && !gone.lives) {
+					std::set<std::string> mine;
+					for (const auto& e : gone.edits) {
+						mine.insert(Runtime::NormalizeSpecKey(e.refSpec));
+					}
+					std::size_t skipped = 0;
+					gone.edits = WorldEdits::Collect(gone.edits, skipped, [&](const std::string& a_spec) {
+						const auto c = claims.find(a_spec);
+						return mine.contains(a_spec) || (c != claims.end() && c->second == a_name);
+					});
+				}
+				if (!WriteSetFile(a_name, gone)) {
+					return "Could not write the file. See Krypton.log.";
+				}
+			}
 			const auto dir = Folder() / "_deleted";
 			std::filesystem::create_directories(dir, ec);
 			std::filesystem::copy_file(WritePath(a_name + ".json"), dir / std::format("{} @{}.json", a_name, FormUtils::FormatFilenameTimestampNow()), ec);
@@ -224,6 +251,9 @@ namespace Krypton::Building
 		for (const auto& id : ids) {
 			Remove(id, false);
 		}
+		if (!gone.off) {  // a copy that is off holds nothing in the world
+			TakeOut(a_name, gone);
+		}
 		{
 			std::scoped_lock lk(mutex_);
 			sets_.erase(a_name);
@@ -231,7 +261,7 @@ namespace Krypton::Building
 			std::erase_if(claims_, [&](const auto& kv) { return kv.second == a_name; });
 			std::erase_if(ruleOwner_, [&](const auto& kv) { return kv.second == a_name; });
 			if (current_ == a_name) {
-				current_.clear();
+				current_ = sets_.size() == 1 && !sets_.begin()->second.off ? sets_.begin()->first : std::string{};
 			}
 		}
 		++revertCount_;  // undo steps of its objects would bring them back
