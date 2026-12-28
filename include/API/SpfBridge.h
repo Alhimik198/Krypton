@@ -67,6 +67,10 @@ namespace Krypton::API::SpfBridge
 		std::set<std::string> All(Kind a_kind);
 	}
 
+	// The set `build save` writes to, by name. `project` keeps it in step: a project made or taken into use there is it.
+	std::string TargetSet();
+	void        UseSet(const std::string& a_name);  // empty: none
+
 	std::string Dump(const json& a_json);
 	double      Num(float a_v);  // inf / nan is not JSON
 	json        Vec(const RE::NiPoint3& a_v);

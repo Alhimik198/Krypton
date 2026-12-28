@@ -235,6 +235,63 @@ namespace Krypton::UI::Widgets
 			TrN("Saved {} EffectShader(s) ({}) for '{}'."),
 			TrN("Saved {} VFX attachment(s) ({}) for '{}'."),
 			TrN("Swapped models saved: {}"),
+			TrN("Cannot add empty NIF path to library."),
+			TrN("Updated '{}' in VFX Library."),
+			TrN("Saved '{}' to VFX Library."),
+			TrN("Item not found in user VFX Library."),
+			TrN("Removed '{}' from VFX Library."),
+			TrN("Empty shader FormSpec."),
+			TrN("Updated shader '{}' in Library."),
+			TrN("Saved shader '{}' to Library."),
+			TrN("Shader not found in Library."),
+			TrN("Removed shader '{}' from Library."),
+			TrN("Empty sound FormSpec."),
+			TrN("Updated sound '{}' in Library."),
+			TrN("Saved sound '{}' to Library."),
+			TrN("Sound not found in Library."),
+			TrN("Removed sound '{}' from Library."),
+			TrN("Preset name is empty."),
+			TrN("Updated light preset '{}'."),
+			TrN("Saved light preset '{}'."),
+			TrN("Light preset not found."),
+			TrN("Removed light preset '{}'."),
+			TrN("Updated material preset '{}'."),
+			TrN("Saved material preset '{}'."),
+			TrN("Material preset not found."),
+			TrN("Removed material preset '{}'."),
+			TrN("No built-in entries are hidden."),
+			TrN("Brought back {} built-in entries."),
+			TrN("Preview asset -> {}"),
+			TrN("Saved permanent asset -> mod '{}'"),
+			TrN("Only 1 BSA provider: {} [{}] (no conflict)."),
+			TrN("Only 1 loose provider: {} (no overwrite conflict)."),
+			TrN("{} providers overwrite this NIF (loose={}, BSA={})."),
+			TrN("Swap error"),
+			TrN("Revert error"),
+			TrN("Delete failed"),
+			TrN("Revert failed"),
+			TrN("Restore failed"),
+			TrN("Selected: {}"),
+			TrN("Already active: {}"),
+			TrN("Saved position: {}"),
+			TrN("Removed placed object: {}"),
+			TrN("Refused: cannot delete player reference."),
+			TrN("Refused: cannot persist BOS delete for dynamic (0xFF...) reference."),
+			TrN("Save failed: dynamic (0xFF...) reference cannot be persisted."),
+			TrN("Delete failed: reference is no longer loaded."),
+			TrN("Effect file not found: meshes\\{}"),
+			TrN("Pruned {} old backup file(s) (kept newest 15 per file)."),
+			TrN("Backups already within retention limit (<= 15 per file)."),
+			TrN("Error: MO2 build layout not found (see Krypton.log)"),
+			TrN("Player reference is unavailable."),
+			TrN("Cannot resolve target cell '{}' / '{}' (plugin unloaded?)."),
+			TrN("Teleported to {} ({}, {}, {})"),
+			TrN("No saved player position bookmark for '{}'."),
+			TrN("No pre-teleport return position saved."),
+			TrN("Backup file missing: '{}'."),
+			TrN("Cannot open backup '{}'."),
+			TrN("Refusing to restore empty backup '{}'."),
+			TrN("Restored {} from '{}'"),
 			TrN("Unused model files deleted: {} ({} KB)"),
 			TrN("Saved: cleared override for {} (mod '{}' already wins)"),
 			TrN("Already active: mod '{}' wins the overwrite order"),
@@ -270,6 +327,17 @@ namespace Krypton::UI::Widgets
 		}
 	}
 
+	// Words the engines put into their status texts.
+	static std::string StatusWord(const std::string& a_word)
+	{
+		return a_word == "reference"           ? ScopeName(0) :
+			   a_word == "base"                ? ScopeName(1) :
+			   a_word == "model"               ? ScopeName(2) :
+			   a_word == ", own sound silenced" ? Tr(", own sound silenced") :
+			   a_word == "<Base Game (BSA)>"   ? Tr("the game's own archives") :
+												 a_word;
+	}
+
 	std::string TranslateStatus(std::string_view a_status)
 	{
 		if (a_status.empty()) {
@@ -288,7 +356,8 @@ namespace Krypton::UI::Widgets
 			if (const auto parts = Fits(s, tpl); parts) {
 				std::string out(tr);
 				std::size_t from = 0;
-				for (const auto& p : *parts) {
+				for (const auto& part : *parts) {
+					const std::string p = StatusWord(part);
 					const auto hole = out.find("{}", from);
 					if (hole == std::string::npos) break;
 					out.replace(hole, 2, p);
@@ -302,7 +371,7 @@ namespace Krypton::UI::Widgets
 			const std::string head = s.substr(0, colon);
 			const char*       tr = Tr(head.c_str());
 			if (std::string_view(tr) != head) {
-				return std::string(tr) + s.substr(colon);
+				return std::string(tr) + ": " + TranslateStatus(std::string_view(s).substr(colon + 2));
 			}
 		}
 		return s;

@@ -42,5 +42,5 @@ namespace Krypton::Building::ProjectRules
 	void        LoadMods();                              // kDataLoaded, after the engines
 	bool        Present(const std::string& a_project);   // its file was among them
 	std::string FromMod(const std::string& a_id);        // the project whose file has this rule, or empty
-	std::size_t ModCount();                              // rules of the second layer
+	std::size_t ModCount(std::string_view a_kind);                              // rules of the second layer
 }

@@ -20,7 +20,7 @@ namespace Krypton::API::SpfBridge
 				const auto pending = store->Pending();
 				json       list = json::array();
 				for (const auto& s : store->Sets()) {
-					list.push_back({ { "name", s.name }, { "objects", s.count }, { "changes", s.edits }, { "rules", s.rules }, { "off", s.off }, { "in_use", s.name == store->Current() },
+					list.push_back({ { "name", s.name }, { "build_saves_here", FormUtils::IEquals(s.name, TargetSet()) }, { "objects", s.count }, { "changes", s.edits }, { "rules", s.rules }, { "off", s.off }, { "in_use", s.name == store->Current() },
 						{ "mod", s.mod.empty() ? json(nullptr) : json(s.mod) }, { "changed_since_export", s.modStale }, { "lives_in_mod", s.lives }, { "mod_off", s.modOff }, { "plugin_loaded", s.pluginActive },
 						{ "plugin_by_save", s.kind == SetKind::Esl } });
 				}
@@ -62,13 +62,31 @@ namespace Krypton::API::SpfBridge
 			auto*      store = PlacementStore::GetSingleton();
 			json       note = nullptr;
 			if (what == "new") {
-				Run([store, n = Named(a_args, "name")]() { return store->CreateProject(n); });
+				const auto n = Named(a_args, "name");
+				Run([store, n]() { return store->CreateProject(n); });
+				UseSet(n);
 			} else if (what == "use") {
-				Run([store, n = Known(Named(a_args, "name"))]() { return store->SetCurrent(n); });
+				const auto n = Known(Named(a_args, "name"));
+				Run([store, n]() { return store->SetCurrent(n); });
+				UseSet(n);
 			} else if (what == "rename") {
-				Run([store, n = Known(Named(a_args, "name")), to = Named(a_args, "to")]() { return store->RenameProject(n, to); });
+				const auto n = Known(Named(a_args, "name")), to = Named(a_args, "to");
+				Run([store, n, to]() { return store->RenameProject(n, to); });
+				if (FormUtils::IEquals(TargetSet(), n)) {
+					UseSet(to);
+				}
 			} else if (what == "copy") {
-				Run([store, n = Known(Named(a_args, "name")), to = Named(a_args, "to")]() { return store->CopyProject(n, to); });
+				Run([store, n = Known(Named(a_args, "name")), to = Named(a_args, "to")]() {
+					auto err = store->CopyProject(n, to);
+					if (err.empty()) {
+						for (const auto& r : store->Rows()) {
+							if (r.data.set == to) {
+								Made::Add(Made::Kind::Placed, r.data.id);
+							}
+						}
+					}
+					return err;
+				});
 			} else if (what == "on" || what == "off") {
 				Run([store, n = Known(Named(a_args, "name")), off = what == "off"]() { return store->SetProjectOff(n, off); });
 			} else if (what == "take_back") {
@@ -106,6 +124,9 @@ namespace Krypton::API::SpfBridge
 				auto text = std::make_shared<std::string>();
 				Run([store, n, text]() { return store->DeleteSet(n, *text); });
 				note = *text;
+				if (FormUtils::IEquals(TargetSet(), n)) {
+					UseSet({});
+				}
 			} else if (what != "list") {
 				Fail("bad_args", "'do' must be one of: list, new, use, rename, copy, on, off, move, take_back, save, delete, undelete");
 			}

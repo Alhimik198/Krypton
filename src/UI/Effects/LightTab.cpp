@@ -161,6 +161,7 @@ namespace Krypton::UI::EffectsTabs
 						cur.colorB = col[2];
 						cur.enabled = s_edited.enabled = changed = true;
 					}
+					Widgets::Tooltip(Tr("Double-click or Ctrl+click a number to type it."));
 					if (ImGui::SliderFloat(Tr("Brightness##elInt"), &cur.intensity, 0.1f, 15.0f, "%.2f")) {
 						cur.enabled = s_edited.enabled = changed = true;
 					}
@@ -196,6 +197,7 @@ namespace Krypton::UI::EffectsTabs
 							cur.color2B = c2[2];
 							changed = true;
 						}
+						Widgets::Tooltip(Tr("Double-click or Ctrl+click a number to type it."));
 					} else {
 						ImGui::SetNextItemWidth(160.0f);
 						changed |= ImGui::SliderFloat(Tr("Strength##elAmp"), &cur.animAmplitude, 0.05f, 0.90f, "%.2f");

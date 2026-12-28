@@ -246,6 +246,8 @@ namespace Krypton::Building
 			const auto s = sets_.find(p.set);
 			if (p.set.empty() || s == sets_.end()) {
 				++out.added;
+				const auto key = FormUtils::ToLower(p.id);
+				out.newRules += std::ranges::count_if(placedRules_, [&](const std::string& id) { return ProjectRules::PlacedOf(id) == key; });
 				continue;
 			}
 			const auto saved = std::ranges::find(s->second.items, p.id, &Placement::id);

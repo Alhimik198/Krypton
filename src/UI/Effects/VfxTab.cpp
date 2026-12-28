@@ -196,7 +196,7 @@ namespace Krypton::UI::EffectsTabs
 						curAtt2.tintB = std::clamp(tint[2], 0.0f, 4.0f);
 						changed = true;
 					}
-					Widgets::Tooltip(Tr("Multiplies the effect's own color. White keeps it as it is.\nWorks on effect shaders (fire, glow, particles) and on the glow of regular meshes."));
+					Widgets::Tooltip((std::string(Tr("Double-click or Ctrl+click a number to type it.")) + "\n" + Tr("Multiplies the effect's own color. White keeps it as it is.\nWorks on effect shaders (fire, glow, particles) and on the glow of regular meshes.")).c_str());
 					changed |= ImGui::SliderFloat(Tr("Brightness##vxBr"), &curAtt2.brightness, 0.0f, 20.0f, "%.2fx", ImGuiSliderFlags_Logarithmic);
 					changed |= ImGui::SliderFloat(Tr("Opacity##vxAl"), &curAtt2.alpha, 0.0f, 1.0f, "%.2f");
 					Widgets::Tooltip(Tr("Effect shaders only; regular meshes stay opaque."));

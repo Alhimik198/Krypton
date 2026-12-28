@@ -292,6 +292,7 @@ namespace Krypton::API::SpfBridge
                 { "pose", { { "yaw", Num(p.yawDeg) }, { "pitch", Num(p.pitchDeg) }, { "roll", Num(p.rollDeg) }, { "scale", Num(p.scale) }, { "lift", Num(p.lift) },
                               { "pinned", p.pinned }, { "snap", p.snap }, { "align", p.alignToSurface }, { "snap_objects", p.snapToObjects } } },
                 { "set", t.name.empty() ? json(nullptr) : json{ { "name", t.name }, { "format", KindName(t.kind) }, { "saved", SetByName(t.name).has_value() } } },
+                { "project", PlacementStore::GetSingleton()->Current().empty() ? json(nullptr) : json(PlacementStore::GetSingleton()->Current()) },
                 { "placed_here", std::ranges::count_if(PlacementStore::GetSingleton()->Rows(), [](const auto& r) { return Made::Has(Made::Kind::Placed, r.data.id); }) },
                 { "unsaved", { { "added", pending.added }, { "moved", pending.moved }, { "removed", pending.removed }, { "sets", pending.touchedSets } } } };
 			if (r.hasPose) {
@@ -695,4 +696,13 @@ namespace Krypton::API::SpfBridge
 	}
 
 	std::span<const Command> WorldCommands() { return kCommands; }
+
+	std::string TargetSet() { return CurrentTarget().name; }
+
+	void UseSet(const std::string& a_name)
+	{
+		const auto       known = SetByName(a_name);
+		std::scoped_lock lk(g_targetLock);
+		g_target = { a_name, known ? known->kind : SetKind::Esl };
+	}
 }

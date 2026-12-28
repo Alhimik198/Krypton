@@ -498,9 +498,9 @@ namespace Krypton::Building::ProjectRules
 		return it != g_fromMod.end() ? it->second : std::string{};
 	}
 
-	std::size_t ModCount()
+	std::size_t ModCount(std::string_view a_kind)
 	{
 		std::scoped_lock lk(g_lock);
-		return g_fromMod.size();
+		return std::ranges::count_if(g_fromMod, [&](const auto& kv) { return Split(kv.first) && kv.first.starts_with(std::string(a_kind) + "|"); });
 	}
 }

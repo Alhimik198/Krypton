@@ -370,7 +370,7 @@ namespace Krypton::API::SpfBridge
 						line["project"] = PlacementStore::GetSingleton()->RuleOwner(MadeKey(a_kind, r.scope, r.key));
 						list.push_back(std::move(line));
 					}
-					return json{ { "rules", std::move(list) }, { "from_mods", Building::ProjectRules::ModCount() } };
+					return json{ { "rules", std::move(list) }, { "from_mods", Building::ProjectRules::ModCount(a_kind) } };
 				});
 			}
 			if (a_do == "remove") {
@@ -500,7 +500,7 @@ namespace Krypton::API::SpfBridge
 						list.push_back({ { "kind", "model" }, { "scope", r.byReference ? "ref" : "base" }, { "key", r.spec }, { "form_id", r.formID }, { "from", r.originalModel }, { "to", r.targetModel },
 							{ "mod", r.sourceMod }, { "project", PlacementStore::GetSingleton()->RuleOwner(std::format("model|{}|{}", r.byReference ? "ref" : "base", Runtime::NormalizeSpecKey(r.spec))) }, { "made_here", Made::Has(Made::Kind::Rule, ModelKey(r.formID, r.byReference)) } });
 					}
-					return json{ { "rules", std::move(list) }, { "from_mods", Building::ProjectRules::ModCount() } };
+					return json{ { "rules", std::move(list) }, { "from_mods", Building::ProjectRules::ModCount("model") } };
 				});
 			}
 			const auto scope = ScopeArg(a_args);

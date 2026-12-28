@@ -100,6 +100,7 @@ namespace Krypton::Building
 			std::size_t All() const { return moved + removed + edits; }
 		};
 		std::map<std::string, Of> bySet;  // what waits in each saved set
+		std::size_t               newRules{ 0 };  // rules on placed objects that are in no project yet
 		bool Any() const { return added + moved + removed + edits > 0; }
 		bool Objects() const { return added + moved + removed > 0; }
 	};
@@ -233,6 +234,7 @@ namespace Krypton::Building
 		std::string RuleOwner(const std::string& a_id) const;  // any thread
 		RE::FormID  RefOf(const std::string& a_id) const;       // any thread; the reference that shows it now, or 0
 		std::string PluginKeyOf(const std::string& a_id) const;  // "0x801~house.esp" once exported, or empty
+		void        DropOrphanRules();    // rules of placed objects that are gone: after a save, and at the start
 		void        RescanPlacedRules();  // after the rule files were read, or rules moved about
 		// Effects on objects made a moment ago: applied once their model is there. Main thread.
 		bool        HasFresh() const { return hasFresh_.load(std::memory_order_relaxed); }  // any thread
@@ -316,7 +318,6 @@ namespace Krypton::Building
 		static void            ShowRules(const std::map<std::string, std::string>& a_rules);
 		std::string            SetOfLocked(const std::string& a_id) const;  // project of a placed object
 		void                   Freshen(const std::string& a_id);
-		void                   DropOrphanRules();
 		bool                   ModOnLocked(const std::string& a_set) const;
 		// The rules of a project with their present content.
 		std::map<std::string, std::string> RulesOf(const std::string& a_name) const;

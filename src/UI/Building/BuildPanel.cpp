@@ -742,6 +742,10 @@ namespace Krypton::UI
 					a_v.source == Source::Recent    ? Tr("Nothing placed yet.") :
 					a_v.source == Source::Favorites ? Tr("No favorites match.") :
 					                                  Tr("Nothing matches."));
+				if (a_v.source != Source::All && ImGui::Button(TrF("Search all ({})##bpAll", cat->Entries().size()).c_str())) {
+					a_v.source = Source::All;
+					a_v.cursor = -1;
+				}
 				return;
 			}
 			const float h = std::max(240.0f, ImGui::GetContentRegionAvail().y - 4.0f);

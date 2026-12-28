@@ -487,13 +487,14 @@ namespace Krypton::Building
 		placedRules_ = std::move(found);
 	}
 
-	// Rules of objects that are in no project and not in the working list any more. Called after a save.
+	// Rules of objects that are in no project and not in the working list any more. Not at the removal itself,
+	// which can be undone until the next save or start.
 	void PlacementStore::DropOrphanRules()
 	{
 		std::vector<std::string> gone;
 		{
 			std::scoped_lock lk(mutex_);
-			if (loadFailed_ || !broken_.empty()) {
+			if (loadFailed_ || !broken_.empty() || (sets_.empty() && items_.empty())) {  // nothing read at all: do not judge by that
 				return;
 			}
 			std::set<std::string> have;
@@ -515,8 +516,9 @@ namespace Krypton::Building
 			}
 		}
 		for (const auto& id : gone) {
+			const auto rule = ProjectRules::Read(id);
 			ProjectRules::Drop(id);
-			logger::info("[Projects] {} went with its object.", id);
+			logger::info("[Projects] {} went with its object. It was: {}", id, rule ? rule->dump() : "-");
 		}
 	}
 

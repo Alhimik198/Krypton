@@ -201,8 +201,9 @@ namespace Krypton::UI::ProjectUI
 				}
 				const auto pending = B::PlacementStore::GetSingleton()->Pending();
 				const bool inUse = B::PlacementStore::GetSingleton()->Current() == w.project;
+				const auto rules = info->rules + (inUse ? pending.newRules : 0);
 				ImGui::TextUnformatted(TrF("Goes along: {} placed object(s), {} change(s) of existing objects, {} light, effect, sound, material and model rule(s).", info->count,
-					info->edits, info->rules).c_str());
+					info->edits, rules).c_str());
 				const auto here = pending.bySet.contains(w.project) ? pending.bySet.at(w.project) : B::PendingInfo::Of{};
 				const auto added = inUse ? pending.added : 0;
 				if (added + here.All() > 0) {
@@ -215,7 +216,7 @@ namespace Krypton::UI::ProjectUI
 				if (w.unownedRuleCount > 0) {
 					ImGui::Checkbox(TrF("Also take {} light, effect, sound, material and model rule(s) that belong to no project##exR", w.unownedRuleCount).c_str(), &w.unownedRules);
 				}
-				if (info->rules > 0 || w.unownedRules) {
+				if (rules > 0 || w.unownedRules) {
 					DrawNeeds();
 				}
 				if (info->kind == B::SetKind::Esl) {

@@ -277,6 +277,7 @@ namespace Krypton::UI::EffectsTabs
 							curOv->emissiveB = ec[2];
 							changed = true;
 						}
+						Widgets::Tooltip(Tr("Double-click or Ctrl+click a number to type it."));
 						changed |= ImGui::SliderFloat(Tr("Glow strength##matEM"), &curOv->emissiveMult, 0.0f, 15.0f, "%.2f");
 					}
 					if (curOv->overrideSpecular && info.shaderKind == "Lighting") {
@@ -287,6 +288,7 @@ namespace Krypton::UI::EffectsTabs
 							curOv->specularB = sc[2];
 							changed = true;
 						}
+						Widgets::Tooltip(Tr("Double-click or Ctrl+click a number to type it."));
 						changed |= ImGui::SliderFloat(Tr("Sharpness##matGl"), &curOv->specularPower, 1.0f, 200.0f, "%.1f");
 						Widgets::Tooltip(Tr("Small values: broad soft shine. Large values: small sharp highlight."));
 						changed |= ImGui::SliderFloat(Tr("Shine strength##matSS"), &curOv->specularStrength, 0.0f, 8.0f, "%.2f");
