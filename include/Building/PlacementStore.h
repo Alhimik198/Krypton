@@ -89,6 +89,8 @@ namespace Krypton::Building
 		// When given, only the new objects with these ids go to the set and no other set is written; every
 		// other unsaved edit stays unsaved.
 		std::optional<std::set<std::string>> only;
+		// With `only`: the changed existing objects to write (Runtime::NormalizeSpecKey of their specs).
+		std::set<std::string> onlyEdits;
 	};
 
 	// What the save window shows before writing (PlacementCheck.cpp).
@@ -148,8 +150,11 @@ namespace Krypton::Building
 		std::string Save(const SaveRequest& a_req);
 		std::string LastSaveNote() const;                             // any thread; extra info of the last save (translated)
 		std::vector<std::string> LastSaveFiles() const;               // any thread; files the last save wrote, also when it failed later
-		// Deletes a saved set: its objects from the world, its .json and the plugin Krypton wrote for it. Error text or empty.
-		std::string DeleteSet(const std::string& a_name);
+		// Deletes a saved set: its objects from the world, its .json and the plugin Krypton wrote for it. Error text or
+		// empty. The game holds every plugin in Data open, also a disabled one: such a plugin is deleted at the next
+		// game start (Placements\<name>.delete asks for it) and a_note says so (translated).
+		std::string DeleteSet(const std::string& a_name, std::string& a_note);
+		static constexpr const char* kDeleteMark = ".delete";
 		std::vector<CheckLine> Check(const SaveRequest& a_req) const;  // main thread; what a save would write and what to watch for
 		void        Revert();
 		PendingInfo Pending() const;                                   // any thread
@@ -186,13 +191,17 @@ namespace Krypton::Building
 			std::uint32_t          nextID{ 0x800 };
 			std::vector<Placement> items;  // as saved on disk
 			std::vector<WorldEdit> edits;  // ESL: changes of existing objects
+			std::string            stamp;  // new with every write of the set file, see WriteState()
 		};
 
 		// PlacementFiles.cpp
 		bool ReadSetFile(const std::filesystem::path& a_path, SetData& a_out) const;
 		bool WriteSetFile(const std::string& a_name, const SetData& a_set) const;
-		void WriteState() const;  // recent list and, while there are unsaved edits, the working list
-		bool ReadState(std::vector<Placement>& a_items, std::vector<std::string>& a_recent, bool& a_unsaved) const;
+		// Recent list and, while there are unsaved edits, the working list, with the stamps of the set files it
+		// goes with: a set file written later than the state (which could not be written then) wins at load.
+		bool WriteState() const;
+		bool ReadState(std::vector<Placement>& a_items, std::vector<std::string>& a_recent, bool& a_unsaved,
+			std::optional<std::map<std::string, std::string>>& a_stamps) const;
 		void MigrateLegacyFile() const;
 
 		// PlacementSave.cpp
@@ -202,6 +211,13 @@ namespace Krypton::Building
 		// What keeps the plugin of a set from working as saved: disabled, too early in the load order for
 		// a_needed (its masters and the mods it changes), or an old .esl still enabled. Translated.
 		static std::vector<std::string> PluginWarnings(const std::string& a_set, const std::vector<std::string>& a_needed);
+
+		// The set files hold every change of an existing object once: which other plugin set has which (by
+		// normalized spec), as seen from the set a_target.
+		static std::map<std::string, std::string> EditOwners(const std::map<std::string, SetData>& a_sets, const std::string& a_target);
+		// Gathers the changes of existing objects for a save. Returns the other sets whose list changed.
+		static std::vector<std::string> GatherEdits(std::map<std::string, SetData>& a_sets, const std::string& a_target, const SaveRequest& a_req,
+			std::size_t& a_skipped);
 
 		void                   ResolveLocked(Placement& a_p) const;
 		bool                   DirtyLocked() const;
@@ -224,6 +240,8 @@ namespace Krypton::Building
 		mutable std::mutex                          mutex_;
 		std::vector<Placement>                      items_;   // working list
 		std::map<std::string, SetData>              sets_;    // saved sets by name
+		std::set<std::string>                       broken_;  // sets whose file is there but cannot be read: never written, their objects stay theirs
+		mutable std::map<std::string, std::string>  stamps_;  // of the set files as last read or written
 		std::unordered_map<std::string, RE::FormID> refOf_;   // id -> reference (created or the plugin's)
 		std::vector<RE::FormID>                     recent_;  // base forms, newest first
 		std::atomic<bool>                           suspended_{ false };

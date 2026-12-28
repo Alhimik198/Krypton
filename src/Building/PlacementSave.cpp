@@ -100,6 +100,20 @@ namespace Krypton::Building
 		// Runs before the mod layout is read: real paths come from the files themselves.
 		std::error_code ec;
 		for (const auto& entry : std::filesystem::directory_iterator(PlacementStore::Folder(), ec)) {
+			if (entry.path().extension() == PlacementStore::kDeleteMark) {
+				// A set deleted while the game held its plugin open.
+				const auto      plugin = Output::RealPath(DataDir() / (entry.path().stem().wstring() + L".esp"));
+				std::error_code err;
+				if (!plugin.empty() && Esl::WrittenByKrypton(plugin)) {
+					if (std::filesystem::remove(plugin, err); err) {
+						logger::error("[ESL] Could not delete {} of a deleted set: {}. Trying again at the next start.", FormUtils::PathToUtf8(plugin), err.message());
+						continue;
+					}
+					logger::info("[ESL] Deleted {} of a set deleted last session.", FormUtils::PathToUtf8(plugin));
+				}
+				std::filesystem::remove(entry.path(), err);
+				continue;
+			}
 			if (entry.path().extension() != L".json") {
 				continue;
 			}
@@ -274,6 +288,9 @@ namespace Krypton::Building
 		Esl::Job job;
 		if (auto err = BuildJob(a_name, a_set, job); !err.empty()) {
 			return err;
+		}
+		if (std::error_code ec; std::filesystem::exists(Folder() / (a_name + kDeleteMark), ec)) {
+			std::filesystem::remove(Folder() / (a_name + kDeleteMark), ec);  // a set of this name again
 		}
 		const bool inUse = IsPluginLoaded(job.fileName);
 		if (inUse) {

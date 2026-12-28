@@ -955,4 +955,7 @@ namespace Krypton::Runtime
 			root.dump(2),
 			a_outMessage);
 	}
+
+	nlohmann::json VfxAttachEngine::ItemToJson(const VfxAttachment& a_item) { return SerializeAttachmentJson(a_item); }
+	VfxAttachment VfxAttachEngine::ItemFromJson(const nlohmann::json& a_j) { return ParseAttachmentJson(a_j, 0); }
 }

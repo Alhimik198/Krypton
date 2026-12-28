@@ -782,7 +782,9 @@ namespace Krypton::Building::Esl
 
 				// The game calls references persistent that it only made so while playing: outdoors the file
 				// decides between the worldspace's persistent cell and a grid cell.
-				if (c.interior || persistent == c.persistentCell || src->FoundCell() == 0) {
+				// A deleted one stays in the cell its record is in, wherever the game has moved it since.
+				const bool elsewhere = r.disable && !persistent && cellID != src->FoundCell();
+				if (c.interior || (persistent == c.persistentCell && !elsewhere) || src->FoundCell() == 0) {
 					++j;
 					continue;
 				}

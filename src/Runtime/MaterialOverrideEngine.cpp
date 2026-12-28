@@ -1213,4 +1213,7 @@ namespace Krypton::Runtime
 			root.dump(2),
 			a_outMessage);
 	}
+
+	nlohmann::json MaterialOverrideEngine::ItemToJson(const SubMeshOverride& a_item) { return SerializePartJson(a_item); }
+	SubMeshOverride MaterialOverrideEngine::ItemFromJson(const nlohmann::json& a_j) { return ParsePartJson(a_j); }
 }

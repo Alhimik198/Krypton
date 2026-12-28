@@ -884,4 +884,7 @@ namespace Krypton::Runtime
 			root.dump(2),
 			a_outMessage);
 	}
+
+	nlohmann::json SoundAttachEngine::ItemToJson(const SoundAttachment& a_item) { return SerializeSoundAttachmentJson(a_item); }
+	SoundAttachment SoundAttachEngine::ItemFromJson(const nlohmann::json& a_j) { return ParseSoundAttachmentJson(a_j); }
 }

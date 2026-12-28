@@ -3,6 +3,8 @@
 #include "Runtime/ScopedRuleStore.h"
 
 #include "Runtime/EffectCommon.h"
+
+#include <nlohmann/json_fwd.hpp>
 #include "Runtime/TextureSlots.h"
 
 namespace Krypton::Runtime
@@ -97,6 +99,10 @@ namespace Krypton::Runtime
 	{
 	public:
 		static MaterialOverrideEngine* GetSingleton();
+
+		// One item of a rule as the rule file has it.
+		static nlohmann::json ItemToJson(const SubMeshOverride& a_item);
+		static SubMeshOverride ItemFromJson(const nlohmann::json& a_j);
 
 		void Initialize();
 		bool HasAnyRule() const { return hasAny_.load(std::memory_order_relaxed); }

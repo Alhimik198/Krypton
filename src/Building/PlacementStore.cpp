@@ -1,7 +1,10 @@
 ﻿#include "Building/PlacementStore.h"
 #include "History/EditHistory.h"
+#include "Runtime/EffectCommon.h"
 #include "UI/Localization.h"
 #include "Utils/FormUtils.h"
+
+#include <nlohmann/json.hpp>
 
 // Data side of the placement store: the co-save record, add / remove / move with undo, and saving
 // or reverting the unsaved edits. Files: PlacementFiles.cpp; the ESL: PlacementSave.cpp; creating
@@ -54,6 +57,11 @@ namespace Krypton::Building
 		std::vector<Placement> out;
 		for (const auto& [name, set] : sets_) {
 			out.insert(out.end(), set.items.begin(), set.items.end());
+		}
+		for (const auto& p : items_) {
+			if (broken_.contains(p.set)) {
+				out.push_back(p);  // its file cannot be read: this is the only copy
+			}
 		}
 		return out;
 	}
@@ -218,6 +226,9 @@ namespace Krypton::Building
 		std::unordered_set<std::string> present;
 		for (const auto& p : items_) {
 			present.insert(p.id);
+			if (broken_.contains(p.set)) {
+				continue;  // cannot be saved until its file is repaired
+			}
 			const auto s = sets_.find(p.set);
 			if (p.set.empty() || s == sets_.end()) {
 				++out.added;
@@ -393,6 +404,9 @@ namespace Krypton::Building
 			return UI::TrN("Use up to 48 Latin letters, digits, spaces, - and _ (not at the start).");
 		}
 		std::scoped_lock lk(mutex_);
+		if (std::ranges::any_of(broken_, [&](const std::string& b) { return FormUtils::IEquals(b, n); })) {
+			return UI::TrN("The file of this name is damaged and cannot be read. Repair or remove it first; Krypton does not write over it.");
+		}
 		const auto       it = std::ranges::find_if(sets_, [&](const auto& a_kv) { return FormUtils::ToLower(a_kv.first) == FormUtils::ToLower(n); });
 		if (!a_req.isNew) {
 			return it == sets_.end() ? UI::TrN("This file does not exist.") : "";
@@ -443,9 +457,11 @@ namespace Krypton::Building
 		}
 		std::map<std::string, SetData> sets;
 		std::vector<Placement>         items;
+		std::set<std::string>          broken;
 		std::string                    target = a_req.name;
 		{
 			std::scoped_lock lk(mutex_);
+			broken = broken_;
 			sets = sets_;
 			items = items_;
 		}
@@ -463,6 +479,9 @@ namespace Krypton::Building
 		// New objects go to the target; each object then lands in its set's new list.
 		std::map<std::string, std::vector<Placement>> lists;
 		const auto leftOut = [&](const Placement& a_p) {  // see SaveRequest::only
+			if (broken.contains(a_p.set)) {
+				return true;  // stays with its unreadable file
+			}
 			const bool fresh = a_p.set.empty() || !sets.contains(a_p.set);
 			return a_req.only && (fresh ? !a_req.only->contains(a_p.id) : a_p.set != target);
 		};
@@ -486,12 +505,17 @@ namespace Krypton::Building
 
 		// Changes of existing objects, for an ESL target.
 		std::string note;
+		if (const auto kept = std::ranges::count_if(items, [&](const Placement& p) { return broken.contains(p.set); }); kept > 0) {
+			note = UI::TrF("{} object(s) were left out: the file of their set is damaged.", kept);
+		}
+		std::vector<std::string> otherSets;
 		if (a_req.worldEdits && sets[target].kind == SetKind::Esl) {
 			std::size_t skipped = 0;
-			sets[target].edits = WorldEdits::Collect(sets[target].edits, skipped);
-			note = skipped ? UI::TrF("{} changed object(s) were left out: their cell is not loaded and they were never saved before. Visit them and "
-			                         "save again.", skipped) :
-			                 std::string{};
+			otherSets = GatherEdits(sets, target, a_req, skipped);
+			if (skipped) {
+				note += (note.empty() ? "" : "\n") + UI::TrF("{} changed object(s) were left out: their cell is not loaded and they were never saved before. Visit them and "
+				                                             "save again.", skipped);
+			}
 		}
 
 		// Sets whose content changed.
@@ -506,7 +530,7 @@ namespace Krypton::Building
 				same = now[i].id == set.items[i].id && now[i].SamePose(set.items[i]) && now[i].eslID == set.items[i].eslID;
 			}
 			set.items = std::move(now);
-			if (!same || name == target) {
+			if (!same || name == target || std::ranges::contains(otherSets, name)) {
 				changed.push_back(name);
 			}
 		}
@@ -561,7 +585,11 @@ namespace Krypton::Building
 			items_ = std::move(items);
 			lastSaveNote_ = std::move(note);
 		}
-		WriteState();
+		if (!WriteState()) {
+			std::scoped_lock lk(mutex_);
+			lastSaveNote_ += (lastSaveNote_.empty() ? "" : "\n") +
+			                 std::string(UI::Tr("The set is saved, but the list of unsaved edits could not be written. The saved files win at the next start; edits not saved to a set may be lost."));
+		}
 		logger::info("[Placements] Saved {} file(s): {}.", changed.size(), [&] {
 			std::string s;
 			for (const auto& n : changed) {
@@ -570,6 +598,58 @@ namespace Krypton::Building
 			return s;
 		}());
 		return {};
+	}
+
+	std::map<std::string, std::string> PlacementStore::EditOwners(const std::map<std::string, SetData>& a_sets, const std::string& a_target)
+	{
+		std::set<std::string> mine;
+		if (const auto it = a_sets.find(a_target); it != a_sets.end()) {
+			for (const auto& e : it->second.edits) {
+				mine.insert(Runtime::NormalizeSpecKey(e.refSpec));  // held twice by an earlier version: the target keeps it
+			}
+		}
+		std::map<std::string, std::string> out;
+		for (const auto& [name, set] : a_sets) {
+			if (name == a_target || set.kind != SetKind::Esl) {
+				continue;
+			}
+			for (const auto& e : set.edits) {
+				if (const auto key = Runtime::NormalizeSpecKey(e.refSpec); !mine.contains(key)) {
+					out.try_emplace(key, name);
+				}
+			}
+		}
+		return out;
+	}
+
+	std::vector<std::string> PlacementStore::GatherEdits(std::map<std::string, SetData>& a_sets, const std::string& a_target, const SaveRequest& a_req,
+		std::size_t& a_skipped)
+	{
+		auto& target = a_sets[a_target];
+		if (a_req.only) {
+			target.edits = WorldEdits::Collect(target.edits, a_skipped, [&](const std::string& a_spec) { return a_req.onlyEdits.contains(a_spec); });
+			return {};
+		}
+		const auto owners = EditOwners(a_sets, a_target);
+		target.edits = WorldEdits::Collect(target.edits, a_skipped, [&](const std::string& a_spec) { return !owners.contains(a_spec); });
+		// The others keep theirs, brought up to date.
+		std::vector<std::string> changed;
+		for (auto& [name, set] : a_sets) {
+			if (name == a_target || set.edits.empty()) {
+				continue;
+			}
+			std::size_t ignored = 0;
+			auto        now = WorldEdits::Collect(set.edits, ignored, [&](const std::string& a_spec) {
+                const auto it = owners.find(a_spec);
+                return it != owners.end() && it->second == name;
+			});
+			WorldEdits::AvoidOwnSource(now, name);
+			if (!std::ranges::equal(now, set.edits, [](const WorldEdit& a, const WorldEdit& b) { return WorldEdits::ToJson(a) == WorldEdits::ToJson(b); })) {
+				set.edits = std::move(now);
+				changed.push_back(name);
+			}
+		}
+		return changed;
 	}
 
 	std::function<std::string()> PlacementStore::Guard(std::function<std::string()> a_fn) const

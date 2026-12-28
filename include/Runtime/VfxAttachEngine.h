@@ -4,6 +4,8 @@
 
 #include "Runtime/EffectCommon.h"
 
+#include <nlohmann/json_fwd.hpp>
+
 namespace Krypton::Runtime
 {
 	struct VfxAttachment
@@ -52,6 +54,10 @@ namespace Krypton::Runtime
 		static constexpr std::string_view kAuditionNodeName = "Krypton_Vfx_Audition";
 
 		static VfxAttachEngine* GetSingleton();
+
+		// One item of a rule as the rule file has it.
+		static nlohmann::json ItemToJson(const VfxAttachment& a_item);
+		static VfxAttachment ItemFromJson(const nlohmann::json& a_j);
 
 		void Initialize();
 		bool HasAnyRule() const { return hasAny_.load(std::memory_order_relaxed); }

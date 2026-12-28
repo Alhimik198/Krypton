@@ -1415,4 +1415,7 @@ namespace Krypton::Runtime
 			root.dump(2),
 			a_outMessage);
 	}
+
+	nlohmann::json EnbLightEngine::ItemToJson(const EnbEmitter& a_item) { return SerializeEmitterJson(a_item); }
+	EnbEmitter EnbLightEngine::ItemFromJson(const nlohmann::json& a_j) { return ParseEmitterJson(a_j, 0); }
 }

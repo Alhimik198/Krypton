@@ -4,6 +4,8 @@
 
 #include "Runtime/EffectCommon.h"
 
+#include <nlohmann/json_fwd.hpp>
+
 namespace Krypton::Runtime
 {
 	using LightScope = EffectScope;
@@ -65,6 +67,10 @@ namespace Krypton::Runtime
 		static constexpr std::string_view kAuditionNodeName = "Krypton_EnbLight_Audition";
 
 		static EnbLightEngine* GetSingleton();
+
+		// One item of a rule as the rule file has it.
+		static nlohmann::json ItemToJson(const EnbEmitter& a_item);
+		static EnbEmitter ItemFromJson(const nlohmann::json& a_j);
 
 		// Generates/validates internal minimal SSE ENB NIF templates, registers them with
 		// BSResource / BSModelDB, and loads Krypton_Lights.json. Main thread only.

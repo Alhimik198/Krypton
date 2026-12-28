@@ -4,14 +4,14 @@
 
 - На `kDataLoaded` Krypton просит интерфейс SPF (`SPF_MSG_REQUEST_API`) и регистрирует команды под именем `Krypton`. В логе: *[SPF] The Elder Python Scrolls found*.
 - Вызов из Python: `spf.plugins.invoke_plugin_command("Krypton", "state", {})`.
-- Код: `src/API/SpfBridge.cpp` (основа, `state`, `panel`, `select`), `SpfUiCommands.cpp` (`ui`, `pointer`, `text`, `key`), `SpfWorldCommands.cpp` (`view`, `build`). `include/API/SpfPluginApi.h` — заголовок SPF без изменений.
+- Код: `src/API/SpfBridge.cpp` (основа, `state`, `panel`, `select`), `SpfUiCommands.cpp` (`ui`, `pointer`, `text`, `key`), `SpfWorldCommands.cpp` (`view`, `build`), `SpfEditCommands.cpp` (`edit`, `rule`, `log`). `include/API/SpfPluginApi.h` — заголовок SPF без изменений.
 
 ## Правила
 
 - Аргументы и ответы — объекты JSON. `form_id`: число, `"0x1A2B"` или `"0x1A2B~Plugin.esp"`. Углы в градусах.
 - Ошибка: `{"code": "...", "error": "code: text"}`.
 - Команда встаёт в очередь к потоку, которому принадлежат данные (задачи игры или рисование), и ждёт его. `timeout`: за 2 с до неё не дошло, ничего не сделано и не будет. `no_answer`: началась, но не закончилась за 10 с.
-- Коды: `bad_args`, `not_in_game`, `timeout`, `no_answer`, `failed`, `window_closed`, `cannot_open`, `not_available`, `no_such`, `not_loaded`, `unsaved`, `not_saved`, `busy`, `no_field`, `not_building`, `cannot_place`, `nothing`, `no_set`, `bad_name`, `not_ours`, `not_a_test`.
+- Коды: `bad_args`, `not_in_game`, `timeout`, `no_answer`, `failed`, `window_closed`, `cannot_open`, `not_available`, `no_such`, `not_loaded`, `unsaved`, `not_saved`, `busy`, `no_field`, `not_building`, `cannot_place`, `nothing`, `no_set`, `bad_name`, `not_ours`, `not_a_test`, `players` (это правка или правило игрока).
 
 ## Команды
 
@@ -26,6 +26,9 @@
 | `key` | `name`, `mods?` | как у `pointer` |
 | `view` | `do?` (`list`, `set`, `off`), `mode?`, `on?`, `distance?`, `settings?`, `details?` | `scan`, `on`, `scripted`, `modes`, `settings`, `stats` |
 | `build` | `do?` и его аргументы, см. ниже | |
+| `edit` | `do?`, `form_id` и поза, см. ниже | положение, `unsaved`, `saved`, `deleted`, `placed`, `made_here` |
+| `rule` | `kind`, `do?`, `form_id?`, `scope?`, `key?`, `params?` | `rule`, `saved`, `unsaved`, `made_here`, `status` |
+| `log` | `lines?` (1-500, по умолчанию 30), `all?`, `filter?` | `matching`, `lines`: предупреждения и ошибки из `Krypton.log`; `all: true` — любые строки |
 
 ### state, panel, select
 - `blocked`: `main_menu`, `loading_screen`, `console`, `game_paused`, `dialog`, `save_window`, `free_look`.
@@ -65,15 +68,41 @@
 | `remove` | `id` | убрать объект, поставленный командами |
 | `sets` | | сохранённые наборы |
 | `new_set`, `use_set` | `name`, `format?` (`json`, `esp`) | куда сохранять; файл появится при `save` |
-| `delete_set` | `name` | удалить набор, его объекты и файлы. Только имена на `test_` |
+| `delete_set` | `name` | удалить набор, его объекты и файлы. Только имена на `test_`. Занятый игрой плагин удалится при следующем запуске, об этом `note` |
 | `check` | `world_edits?` | проверка из окна сохранения без записи |
 | `save` | `format?`, `world_edits?` | записать в выбранный набор |
 
-- **`save` и `check` берут только объекты, поставленные командами** (`place`, `place_ghost`) после запуска игры. Чужие несохранённые правки остаются несохранёнными, другие наборы не переписываются. Окно «Сохранить» в самой панели работает по-старому: новые объекты из него попадут в выбранный набор все.
-- `world_edits: true` добавляет в плагин изменения существующих объектов, в том числе сделанные игроком. По умолчанию выключено.
+- **`save` и `check` берут только объекты, поставленные командами** (`place`, `place_ghost`), в том числе до перезапуска игры. Чужие несохранённые правки остаются несохранёнными, другие наборы не переписываются. Окно «Сохранить» в самой панели работает по-старому: новые объекты из него попадут в выбранный набор все.
+- `world_edits: true` добавляет в плагин изменения существующих объектов, но только сделанные командой `edit`. По умолчанию выключено.
 - `save` отвечает `ok`, `problem`, `written`, `not_written`, `warnings`, `still_unsaved`. Ошибка записи — это `ok: false`, а не ошибка команды.
 - Поставленный объект сразу попадает в `_state.json`, как и при работе мышью: это рабочий список несохранённых правок.
 - После `delete_set` прежние шаги отмены строительства не действуют.
 
-## Ещё не сделано
-`edit`, `rule` и `log` (изменение существующих объектов, правила света, материалов и звука, строки лога).
+### Что сделали команды
+Поставленные объекты, перемещения, удаления и сохранённые правила записываются в `Data\SKSE\Plugins\Krypton\Krypton_ScriptMade.json`. Поэтому их можно убрать и после перезапуска. Чужое команды не заменяют и не удаляют: ответ `players` или `not_ours`.
+
+### edit
+
+| `do` | Что делает |
+|---|---|
+| `state` | как стоит объект и что Krypton о нём хранит |
+| `list` | все сохранённые перемещения и удаления, `made_here` — сделаны командами |
+| `move`, `rotate`, `scale` | показать новую позу: `x`, `y`, `z`, `pitch`, `roll`, `yaw`, `scale`, `static_lock`, `no_collision`; чего нет, остаётся. Имена равнозначны, поля можно смешивать |
+| `save`, `revert` | сохранить или отбросить показанную позу |
+| `delete` | удалить, как кнопка «Удалить объект»; пишет правило BOS |
+| `restore` | вернуть удалённый или сохранённый командами объект |
+
+- Нужна открытая панель, объект выбирается сам. Несохранённые просмотры другого объекта: `save` / `discard`, как у `select`.
+- Перемещение объекта, поставленного командой `place`, сразу попадает в рабочий список, `save` ему не нужен.
+
+### rule
+- `kind`: `light`, `vfx`, `material` (или `texture`), `shader`, `sound`, `model`. Положение объекта — это `edit`.
+- `do`: `list`, `state`, `preview`, `save`, `revert`, `remove`. `scope`: `ref` (этот объект), `base` (все копии), `model` (та же модель; у `kind: model` нет).
+- `preview` берёт `params: {"items": [...]}` в том же виде, что в файлах правил и в ответе `list`. Чего в элементе нет, получает значение по умолчанию. У звука есть `"mute_original": true`, список звуков может быть пустым.
+  - свет: `{"offset": [0, 0, 20], "color": [1.0, 0.7, 0.4], "intensity": 2.0, "radius": 120}`;
+  - звук: `{"soundSpec": "0x123~Skyrim.esm", "volume": 1.0}`;
+  - шейдер: `{"shaderSpec": "0x123~Skyrim.esm"}`;
+  - эффект: `{"nifPath": "effects\\fxfirewithembers01.nif", "offset": [0, 0, 20], "scale": 1.0}`;
+  - материал: `{"shapeIndex": 0, "shapeName": "...", "hidden": true}`.
+- `kind: model`: `state` перечисляет `variants`, `preview` берёт `params: {"index": n}`.
+- `remove` убирает только сохранённое командами: по `form_id` и `scope` или по `scope` и `key` из `list`.

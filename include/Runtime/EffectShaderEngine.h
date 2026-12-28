@@ -4,6 +4,8 @@
 
 #include "Runtime/EffectCommon.h"
 
+#include <nlohmann/json_fwd.hpp>
+
 namespace Krypton::Runtime
 {
 	struct ShaderCatalogEntry
@@ -55,6 +57,10 @@ namespace Krypton::Runtime
 	{
 	public:
 		static EffectShaderEngine* GetSingleton();
+
+		// One item of a rule as the rule file has it.
+		static nlohmann::json ItemToJson(const EffectShaderEntry& a_item);
+		static EffectShaderEntry ItemFromJson(const nlohmann::json& a_j);
 
 		void Initialize();
 		bool HasAnyRule() const { return hasAny_.load(std::memory_order_relaxed); }

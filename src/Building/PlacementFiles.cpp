@@ -1,6 +1,7 @@
 #include "Building/BuildOutput.h"
 #include "Building/PlacementStore.h"
 #include "Runtime/EffectCommon.h"
+#include "UI/Localization.h"
 #include "Utils/FormUtils.h"
 
 #include <nlohmann/json.hpp>
@@ -141,7 +142,7 @@ namespace Krypton::Building
 		WriteState();
 	}
 
-	std::string PlacementStore::DeleteSet(const std::string& a_name)
+	std::string PlacementStore::DeleteSet(const std::string& a_name, std::string& a_note)
 	{
 		std::vector<std::string> ids;
 		SetKind                  kind{};
@@ -161,24 +162,41 @@ namespace Krypton::Building
 		if (kind == SetKind::Esl && (IsPluginLoaded(PluginFileOf(a_name)) || IsPluginLoaded(LegacyPluginOf(a_name)))) {
 			return "The game has the plugin of this set loaded.";
 		}
-		std::vector<std::filesystem::path> files{ WritePath(a_name + ".json") };
+		std::vector<std::filesystem::path> plugins;
 		if (kind == SetKind::Esl) {
 			const auto plugin = Output::PathFor(PluginFileOf(a_name));
-			if (Esl::WrittenByKrypton(plugin)) {
-				files.push_back(plugin);
-			}
-			if (auto pending = plugin; Esl::WrittenByKrypton(pending += Esl::kPendingExt)) {
-				files.push_back(pending);
+			auto       pending = plugin;
+			pending += Esl::kPendingExt;
+			for (const auto& f : { pending, plugin }) {
+				if (Esl::WrittenByKrypton(f)) {
+					plugins.push_back(f);
+				}
 			}
 		}
-		for (const auto& f : files) {
-			std::error_code ec;
-			std::filesystem::remove(f, ec);
-			if (ec) {
-				logger::error("[Placements] Could not delete {}: {}", FormUtils::PathToUtf8(f), ec.message());
-				return "Could not delete the file. See Krypton.log.";
+		std::error_code ec;
+		const auto      mark = WritePath(a_name + kDeleteMark);
+		if (!plugins.empty() && !(std::ofstream(mark, std::ios::trunc) << a_name)) {
+			return "Could not delete the file. See Krypton.log.";  // nothing was done yet
+		}
+		if (std::filesystem::remove(WritePath(a_name + ".json"), ec); ec) {
+			logger::error("[Placements] Could not delete the file of the set '{}': {}", a_name, ec.message());
+			std::error_code ignored;
+			std::filesystem::remove(mark, ignored);
+			return "Could not delete the file. See Krypton.log.";
+		}
+		bool all = true;
+		for (const auto& f : plugins) {
+			if (std::filesystem::remove(f, ec); ec) {
+				all = false;
+				logger::info("[Placements] {} is in use ({}): it is deleted at the next game start.", FormUtils::PathToUtf8(f), ec.message());
+			} else {
+				logger::info("[Placements] Deleted {}.", FormUtils::PathToUtf8(f));
 			}
-			logger::info("[Placements] Deleted {}.", FormUtils::PathToUtf8(f));
+		}
+		if (all) {
+			std::filesystem::remove(mark, ec);
+		} else {
+			a_note = UI::TrF("The game holds {} open: it is deleted at the next game start.", PluginFileOf(a_name));
 		}
 		for (const auto& id : ids) {
 			Remove(id, false);
@@ -186,6 +204,7 @@ namespace Krypton::Building
 		{
 			std::scoped_lock lk(mutex_);
 			sets_.erase(a_name);
+			stamps_.erase(a_name);
 		}
 		++revertCount_;  // undo steps of its objects would bring them back
 		WriteState();
@@ -196,34 +215,43 @@ namespace Krypton::Building
 	bool PlacementStore::ReadSetFile(const std::filesystem::path& a_path, SetData& a_out) const
 	{
 		const auto j = ReadJson(a_path);
-		if (!j) {
+		if (!j || !j->is_object()) {
 			return false;
 		}
-		a_out.kind = j->value("kind", std::string{ "json" }) == "esl" ? SetKind::Esl : SetKind::Json;
-		a_out.plugin = j->value("plugin", std::string{});
-		a_out.nextID = std::max<std::uint32_t>(0x800, ReadHex(*j, "nextID", 0x800));
-		const auto name = a_path.stem().string();
-		for (const auto& o : j->value("objects", nlohmann::json::array())) {
-			if (auto p = ReadObject(o); p) {
-				p->set = name;
-				if (p->eslID >= a_out.nextID) {
-					a_out.nextID = p->eslID + 1;
+		try {
+			a_out.stamp = j->value("stamp", std::string{});
+			a_out.kind = j->value("kind", std::string{ "json" }) == "esl" ? SetKind::Esl : SetKind::Json;
+			a_out.plugin = j->value("plugin", std::string{});
+			a_out.nextID = std::max<std::uint32_t>(0x800, ReadHex(*j, "nextID", 0x800));
+			const auto name = a_path.stem().string();
+			for (const auto& o : j->value("objects", nlohmann::json::array())) {
+				if (auto p = ReadObject(o); p) {
+					p->set = name;
+					if (p->eslID >= a_out.nextID) {
+						a_out.nextID = p->eslID + 1;
+					}
+					a_out.items.push_back(std::move(*p));
 				}
-				a_out.items.push_back(std::move(*p));
 			}
-		}
-		for (const auto& o : j->value("worldEdits", nlohmann::json::array())) {
-			if (auto e = WorldEdits::FromJson(o); e) {
-				a_out.edits.push_back(std::move(*e));
+			for (const auto& o : j->value("worldEdits", nlohmann::json::array())) {
+				if (auto e = WorldEdits::FromJson(o); e) {
+					a_out.edits.push_back(std::move(*e));
+				}
 			}
+		} catch (const std::exception& e) {
+			logger::error("[Placements] {} holds something unexpected: {}", FormUtils::PathToUtf8(a_path), e.what());
+			return false;
 		}
 		return true;
 	}
 
 	bool PlacementStore::WriteSetFile(const std::string& a_name, const SetData& a_set) const
 	{
+		static std::atomic<std::uint32_t> s_count{ 0 };
+		const auto stamp = std::format("{:x}-{:x}", std::chrono::system_clock::now().time_since_epoch().count(), s_count.fetch_add(1));
 		nlohmann::json j;
 		j["version"] = 2;
+		j["stamp"] = stamp;
 		j["kind"] = a_set.kind == SetKind::Esl ? "esl" : "json";
 		if (a_set.kind == SetKind::Esl) {
 			j["plugin"] = PluginFileOf(a_name);
@@ -239,10 +267,15 @@ namespace Krypton::Building
 				edits.push_back(WorldEdits::ToJson(e));
 			}
 		}
-		return WriteJson(WritePath(a_name + ".json"), j);
+		if (!WriteJson(WritePath(a_name + ".json"), j)) {
+			return false;
+		}
+		std::scoped_lock lk(mutex_);
+		stamps_[a_name] = stamp;
+		return true;
 	}
 
-	void PlacementStore::WriteState() const
+	bool PlacementStore::WriteState() const
 	{
 		nlohmann::json j;
 		j["version"] = 2;
@@ -262,12 +295,14 @@ namespace Krypton::Building
 					objs.push_back(WriteObject(p, true));
 				}
 			}
+			j["sets"] = stamps_;
 		}
 		j["writeTo"] = Output::GetPlace() == Output::Place::KryptonMod ? "mod" : "overwrite";
-		WriteJson(WritePath(kStateFile), j);
+		return WriteJson(WritePath(kStateFile), j);
 	}
 
-	bool PlacementStore::ReadState(std::vector<Placement>& a_items, std::vector<std::string>& a_recent, bool& a_unsaved) const
+	bool PlacementStore::ReadState(std::vector<Placement>& a_items, std::vector<std::string>& a_recent, bool& a_unsaved,
+		std::optional<std::map<std::string, std::string>>& a_stamps) const
 	{
 		a_unsaved = false;
 		const auto path = Folder() / kStateFile;
@@ -275,22 +310,31 @@ namespace Krypton::Building
 			return true;
 		}
 		const auto j = ReadJson(path);
-		if (!j) {
+		if (!j || !j->is_object()) {
+			Runtime::QuarantineBrokenConfig(path, "not readable");  // kept aside: it may be the only copy of unsaved edits
 			return false;
 		}
-		for (const auto& r : j->value("recent", nlohmann::json::array())) {
-			if (r.is_string()) {
-				a_recent.push_back(r.get<std::string>());
+		try {
+			if (const auto it = j->find("sets"); it != j->end() && it->is_object()) {
+				a_stamps = it->get<std::map<std::string, std::string>>();
 			}
-		}
-		a_unsaved = j->value("unsaved", false);
-		Output::SetPlace(j->value("writeTo", std::string{}) == "mod" ? Output::Place::KryptonMod : Output::Place::Overwrite);
-		if (a_unsaved) {
-			for (const auto& o : j->value("objects", nlohmann::json::array())) {
-				if (auto p = ReadObject(o); p) {
-					a_items.push_back(std::move(*p));
+			for (const auto& r : j->value("recent", nlohmann::json::array())) {
+				if (r.is_string()) {
+					a_recent.push_back(r.get<std::string>());
 				}
 			}
+			a_unsaved = j->value("unsaved", false);
+			Output::SetPlace(j->value("writeTo", std::string{}) == "mod" ? Output::Place::KryptonMod : Output::Place::Overwrite);
+			if (a_unsaved) {
+				for (const auto& o : j->value("objects", nlohmann::json::array())) {
+					if (auto p = ReadObject(o); p) {
+						a_items.push_back(std::move(*p));
+					}
+				}
+			}
+		} catch (const std::exception& e) {
+			Runtime::QuarantineBrokenConfig(path, e.what());
+			return false;
 		}
 		return true;
 	}
@@ -328,6 +372,7 @@ namespace Krypton::Building
 		MigrateLegacyFile();
 
 		std::map<std::string, SetData> sets;
+		std::set<std::string>          broken;
 		bool                           failed = false;
 		std::error_code                ec;
 		for (const auto& entry : std::filesystem::directory_iterator(Folder(), ec)) {
@@ -340,26 +385,52 @@ namespace Krypton::Building
 				sets[path.stem().string()] = std::move(data);
 			} else {
 				failed = true;
+				broken.insert(path.stem().string());
+				logger::error("[Placements] The set file {} cannot be read. Its objects are kept as they are and the file is not written over.",
+					FormUtils::PathToUtf8(path));
 			}
 		}
 
 		std::vector<Placement>   working;
 		std::vector<std::string> recent;
 		bool                     unsaved = false;
-		failed |= !ReadState(working, recent, unsaved);
+		std::optional<std::map<std::string, std::string>> known;  // stamps the state goes with; none: written by an earlier version
+		failed |= !ReadState(working, recent, unsaved, known);
 
 		std::size_t unresolved = 0;
 		std::scoped_lock lk(mutex_);
 		loadFailed_ = failed;
 		sets_ = std::move(sets);
+		broken_ = std::move(broken);
+		stamps_ = known.value_or(std::map<std::string, std::string>{});
+		std::erase_if(stamps_, [&](const auto& kv) { return !sets_.contains(kv.first) && !broken_.contains(kv.first); });
 		for (auto& [name, set] : sets_) {
 			for (auto& p : set.items) {
 				ResolveLocked(p);
 			}
 		}
+		if (unsaved && known) {
+			// Set files written after the state (it could not be written then): the file is right.
+			for (const auto& [name, set] : sets_) {
+				const auto it = known->find(name);
+				if (it != known->end() ? it->second == set.stamp : set.stamp.empty()) {
+					continue;
+				}
+				std::unordered_set<std::string> ids;
+				for (const auto& p : set.items) {
+					ids.insert(p.id);
+				}
+				std::erase_if(working, [&](const Placement& p) { return p.set == name || ids.contains(p.id); });
+				working.insert(working.end(), set.items.begin(), set.items.end());
+				logger::warn("[Placements] The set '{}' was saved after the list of unsaved edits: its file is used.", name);
+			}
+		}
+		for (const auto& [name, set] : sets_) {
+			stamps_[name] = set.stamp;
+		}
 		if (unsaved) {
 			for (auto& p : working) {
-				if (!p.set.empty() && !sets_.contains(p.set)) {
+				if (!p.set.empty() && !sets_.contains(p.set) && !broken_.contains(p.set)) {
 					p.set.clear();  // its set file is gone: the object counts as new
 					p.eslID = 0;
 				}

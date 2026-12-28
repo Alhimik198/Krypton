@@ -1,5 +1,6 @@
 #include "Building/Clearance.h"
 #include "Building/PlacementStore.h"
+#include "Runtime/EffectCommon.h"
 #include "UI/Localization.h"
 #include "Utils/FormUtils.h"
 #include "World/WorldLayers.h"
@@ -58,6 +59,9 @@ namespace Krypton::Building
 		SetKind                kind = a_req.kind;
 		bool                   pluginLoaded = false;
 		std::string            plugin;  // file the set was last saved to
+		std::map<std::string, SetData> sets;    // copy, to see which set gets which change
+		std::string                    name = a_req.name;
+		std::string                    damaged;
 		{
 			std::scoped_lock lk(mutex_);
 			const auto       it = std::ranges::find_if(sets_, [&](const auto& kv) { return FormUtils::IEquals(kv.first, a_req.name); });
@@ -68,7 +72,15 @@ namespace Krypton::Building
 				plugin = it->second.plugin;
 				pluginLoaded = std::ranges::contains(ActivePlugins(it->first), PluginFileOf(it->first));
 			}
+			sets = sets_;
+			if (it != sets_.end()) {
+				name = it->first;
+			}
 			for (const auto& p : items_) {
+				if (broken_.contains(p.set)) {
+					damaged = p.set;
+					continue;
+				}
 				if (p.set.empty() || !sets_.contains(p.set)) {
 					if (a_req.only && !a_req.only->contains(p.id)) {
 						continue;
@@ -81,6 +93,9 @@ namespace Krypton::Building
 			}
 		}
 		const bool esl = kind == SetKind::Esl;
+		if (!damaged.empty()) {
+			add(L::Warn, UI::TrF("The file of the set {} is damaged and cannot be read. Its objects are left out and the file is not written over.", damaged));
+		}
 		add(L::Info, UI::TrF("{} new object(s) go to {}.{}; the file will hold {}.", fresh.size(), a_req.name, esl ? "esp" : "json", target.size()));
 
 		// Objects on the navmesh (only those near enough to be checked).
@@ -113,7 +128,25 @@ namespace Krypton::Building
 		std::vector<WorldEdit> edits = oldEdits;
 		if (a_req.worldEdits) {
 			std::size_t skipped = 0;
-			edits = WorldEdits::Collect(oldEdits, skipped);
+			sets[name].kind = SetKind::Esl;
+			const auto others = a_req.only ? std::map<std::string, std::string>{} : EditOwners(sets, name);
+			const auto rewritten = GatherEdits(sets, name, a_req, skipped);
+			edits = sets[name].edits;
+			std::map<std::string, std::size_t> stay;
+			for (const auto& [other, set] : sets) {
+				if (const auto n = std::ranges::count_if(set.edits, [&](const WorldEdit& e) {
+						const auto o = others.find(Runtime::NormalizeSpecKey(e.refSpec));
+						return o != others.end() && o->second == other;
+					}); n > 0) {
+					stay[other] = static_cast<std::size_t>(n);
+				}
+			}
+			for (const auto& [other, n] : stay) {
+				add(L::Info, UI::TrF("{} change(s) of existing objects stay in {}, where they were saved before.", n, PluginFileOf(other)));
+			}
+			for (const auto& other : rewritten) {
+				add(L::Warn, UI::TrF("{} is written too: changes of existing objects it holds are different now.", PluginFileOf(other)));
+			}
 			if (skipped > 0) {
 				add(L::Warn, UI::TrF("{} changed object(s) will be left out: their cell is not loaded and they were never saved before.", skipped));
 			}

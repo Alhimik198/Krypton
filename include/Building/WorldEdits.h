@@ -55,7 +55,9 @@ namespace Krypton::Building
 		Counts Count();  // any thread (re-read every few seconds)
 
 		// Main thread. a_previous: what a set already holds (used for references not loaded now).
-		std::vector<WorldEdit> Collect(const std::vector<WorldEdit>& a_previous, std::size_t& a_skipped);
+		// a_wanted (optional): only the changes it says yes to, by normalized spec.
+		std::vector<WorldEdit> Collect(const std::vector<WorldEdit>& a_previous, std::size_t& a_skipped,
+			const std::function<bool(const std::string&)>& a_wanted = {});
 
 		// Main thread. Edits whose source is the set's own plugin get the next one that holds the object.
 		void AvoidOwnSource(std::vector<WorldEdit>& a_edits, const std::string& a_set);

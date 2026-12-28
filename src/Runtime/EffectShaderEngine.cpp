@@ -713,4 +713,7 @@ namespace Krypton::Runtime
 			root.dump(2),
 			a_outMessage);
 	}
+
+	nlohmann::json EffectShaderEngine::ItemToJson(const EffectShaderEntry& a_item) { return SerializeShaderEntryJson(a_item); }
+	EffectShaderEntry EffectShaderEngine::ItemFromJson(const nlohmann::json& a_j) { return ParseShaderEntryJson(a_j); }
 }

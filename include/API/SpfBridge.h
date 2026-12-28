@@ -35,6 +35,7 @@ namespace Krypton::API::SpfBridge
 	};
 	std::span<const Command> UiCommands();     // SpfUiCommands.cpp
 	std::span<const Command> WorldCommands();  // SpfWorldCommands.cpp
+	std::span<const Command> EditCommands();   // SpfEditCommands.cpp
 
 	// Run there and bring back what it returned or threw. "timeout": it never began and never will;
 	// "no_answer": it began but did not end in time.
@@ -42,6 +43,28 @@ namespace Krypton::API::SpfBridge
 	json OnRender(std::function<json()> a_fn);
 	// Asks a_done (true / false) again and again until it is so. False: not within a_most.
 	bool WaitFor(std::chrono::milliseconds a_most, json (*a_where)(std::function<json()>), const std::function<bool()>& a_done);
+
+	// Selects an object as `select` does (with its `save` / `discard`), when it is not selected already.
+	void SelectObject(RE::FormID a_id, const json& a_args);
+	// Everything queued to the main thread before this has run.
+	void Settle();
+
+	// What the commands made: placed objects, changes of existing objects, saved rules. Kept in
+	// Data\SKSE\Plugins\Krypton\Krypton_ScriptMade.json, so that it can still be taken away after a restart.
+	namespace Made
+	{
+		enum class Kind
+		{
+			Placed,  // PlacementStore id
+			Moved,   // normalized spec of the reference
+			Deleted,
+			Rule  // "light|0|0x123~mod.esp"
+		};
+		void                  Add(Kind a_kind, const std::string& a_key);
+		void                  Drop(Kind a_kind, const std::string& a_key);
+		bool                  Has(Kind a_kind, const std::string& a_key);
+		std::set<std::string> All(Kind a_kind);
+	}
 
 	std::string Dump(const json& a_json);
 	double      Num(float a_v);  // inf / nan is not JSON

@@ -5,6 +5,7 @@
 #include "Core/MainTask.h"
 #include "KryptonVersion.h"
 #include "Preview/PreviewSession.h"
+#include "Runtime/EffectCommon.h"
 #include "UI/BuildUI.h"
 #include "UI/InspectorUI.h"
 #include "UI/OverlayRenderer.h"
@@ -437,47 +438,7 @@ namespace Krypton::API::SpfBridge
 			if (clear == (id != 0)) {
 				Fail("bad_args", "give 'form_id', or clear: true");
 			}
-			if (!OverlayRenderer::GetSingleton()->IsVisible()) {
-				Fail("window_closed", "the panel is closed");
-			}
-			OnMain([id]() -> json {
-				NeedGame();
-				if (id == 0) {
-					return {};
-				}
-				const auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
-				if (!ref) {
-					Fail("no_such", std::format("{:08X} is not an object in the world", id));
-				}
-				const auto* cell = ref->GetParentCell();
-				if (ref->IsDeleted() || ref->IsDisabled()) {
-					Fail("not_available", "the object is deleted or switched off");
-				}
-				if (!ref->Get3D() && !(cell && cell->IsAttached())) {
-					Fail("not_loaded", "the object is not loaded nearby");
-				}
-				return {};
-			});
-			if (OnMain([]() { return json(PreviewSession::GetSingleton()->GetSnapshot().report.refFormID); }).get<RE::FormID>() != id || clear) {
-				SettleUnsaved(a_args);
-			}
-			OnMain([id]() -> json {
-				auto* s = PreviewSession::GetSingleton();
-				if (id == 0) {
-					s->Deselect();
-				} else {
-					s->InspectByRefSpec(FormUtils::FormatHexFormID(id));
-				}
-				return {};
-			});
-			const bool done = WaitFor(5000ms, &OnMain, [id]() {
-				const auto s = PreviewSession::GetSingleton()->GetSnapshot();
-				return id == 0 ? !s.active : s.active && s.report.refFormID == id;
-			});
-			if (!done) {
-				const auto why = OnMain([]() { return json(PreviewSession::GetSingleton()->GetSnapshot().statusMessage); }).get<std::string>();
-				Fail("failed", why.empty() ? "the selection did not change" : why);
-			}
+			SelectObject(id, a_args);
 			return OnMain([]() { return json{ { "selected", Selected() } }; });
 		}
 
@@ -488,6 +449,52 @@ namespace Krypton::API::SpfBridge
 			{ "select", "Select an object as a click in the world does, or clear the selection.",
 				R"({"form_id":"int|str?","clear":"bool?","save":"bool?","discard":"bool?"})", &Select },
 		};
+
+		// ---- what the commands made ----
+
+		constexpr std::array kMadeNames{ "placed", "moved", "deleted", "rules" };
+
+		struct MadeFile
+		{
+			std::mutex                           lock;
+			std::array<std::set<std::string>, 4> lists;
+			bool                                 read{ false };
+		};
+		MadeFile g_made;
+
+		std::filesystem::path MadePath() { return Runtime::GetKryptonDataDir() / "Krypton_ScriptMade.json"; }
+
+		void ReadMadeLocked()
+		{
+			if (std::exchange(g_made.read, true)) {
+				return;
+			}
+			std::ifstream in(MadePath(), std::ios::binary);
+			const auto    j = in ? json::parse(in, nullptr, false) : json();
+			for (std::size_t i = 0; i < kMadeNames.size(); ++i) {
+				if (const auto it = j.is_object() ? j.find(kMadeNames[i]) : j.end(); j.is_object() && it != j.end() && it->is_array()) {
+					for (const auto& v : *it) {
+						if (v.is_string()) {
+							g_made.lists[i].insert(v.get<std::string>());
+						}
+					}
+				}
+			}
+		}
+
+		void WriteMadeLocked()
+		{
+			json j;
+			for (std::size_t i = 0; i < kMadeNames.size(); ++i) {
+				j[kMadeNames[i]] = g_made.lists[i];
+			}
+			std::error_code ec;
+			std::filesystem::create_directories(MadePath().parent_path(), ec);
+			std::ofstream out(MadePath(), std::ios::binary | std::ios::trunc);
+			if (!(out << j.dump(1, '\t'))) {
+				logger::error("[SPF] Could not write {}.", FormUtils::PathToUtf8(MadePath()));
+			}
+		}
 
 		bool Reply(const json& a_json, bool a_ok, char* a_out, std::uint32_t a_cap)
 		{
@@ -532,6 +539,94 @@ namespace Krypton::API::SpfBridge
 		}
 	}
 
+	namespace Made
+	{
+		void Add(Kind a_kind, const std::string& a_key)
+		{
+			std::scoped_lock lk(g_made.lock);
+			ReadMadeLocked();
+			if (g_made.lists[static_cast<std::size_t>(a_kind)].insert(a_key).second) {
+				WriteMadeLocked();
+			}
+		}
+		void Drop(Kind a_kind, const std::string& a_key)
+		{
+			std::scoped_lock lk(g_made.lock);
+			ReadMadeLocked();
+			if (g_made.lists[static_cast<std::size_t>(a_kind)].erase(a_key) > 0) {
+				WriteMadeLocked();
+			}
+		}
+		bool Has(Kind a_kind, const std::string& a_key)
+		{
+			std::scoped_lock lk(g_made.lock);
+			ReadMadeLocked();
+			return g_made.lists[static_cast<std::size_t>(a_kind)].contains(a_key);
+		}
+		std::set<std::string> All(Kind a_kind)
+		{
+			std::scoped_lock lk(g_made.lock);
+			ReadMadeLocked();
+			return g_made.lists[static_cast<std::size_t>(a_kind)];
+		}
+	}
+
+	void Settle()
+	{
+		// Krypton's own steps queue one more behind themselves now and then.
+		for (int i = 0; i < 3; ++i) {
+			OnMain([]() { return json(); });
+		}
+	}
+
+	void SelectObject(RE::FormID a_id, const json& a_args)
+	{
+		if (!OverlayRenderer::GetSingleton()->IsVisible()) {
+			Fail("window_closed", "the panel is closed");
+		}
+		const auto now = OnMain([a_id]() {
+			NeedGame();
+			const auto s = PreviewSession::GetSingleton()->GetSnapshot();
+			const auto current = s.active ? s.report.refFormID : 0;
+			if (a_id == 0 || a_id == current) {
+				return json(current);
+			}
+			const auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_id);
+			if (!ref) {
+				Fail("no_such", std::format("{:08X} is not an object in the world", a_id));
+			}
+			const auto* cell = ref->GetParentCell();
+			if (ref->IsDeleted() || ref->IsDisabled()) {
+				Fail("not_available", "the object is deleted or switched off");
+			}
+			if (!ref->Get3D() && !(cell && cell->IsAttached())) {
+				Fail("not_loaded", "the object is not loaded nearby");
+			}
+			return json(current);
+		}).get<RE::FormID>();
+		if (now == a_id) {
+			return;
+		}
+		SettleUnsaved(a_args);
+		OnMain([a_id]() -> json {
+			auto* s = PreviewSession::GetSingleton();
+			if (a_id == 0) {
+				s->Deselect();
+			} else {
+				s->InspectByRefSpec(FormUtils::FormatHexFormID(a_id));
+			}
+			return {};
+		});
+		const bool done = WaitFor(5000ms, &OnMain, [a_id]() {
+			const auto s = PreviewSession::GetSingleton()->GetSnapshot();
+			return a_id == 0 ? !s.active : s.active && s.report.refFormID == a_id;
+		});
+		if (!done) {
+			const auto why = OnMain([]() { return json(PreviewSession::GetSingleton()->GetSnapshot().statusMessage); }).get<std::string>();
+			Fail("failed", why.empty() ? "the selection did not change" : why);
+		}
+	}
+
 	void Request()
 	{
 		// to everyone: its name is of no matter, and nobody answers when SPF is not there
@@ -553,7 +648,7 @@ namespace Krypton::API::SpfBridge
 		}
 		std::size_t count = 0, all = 0;
 		if (api->register_plugin(kPluginId, KRYPTON_VERSION_STRING)) {
-			for (const auto commands : { std::span<const Command>(kCommands), UiCommands(), WorldCommands() }) {
+			for (const auto commands : { std::span<const Command>(kCommands), UiCommands(), WorldCommands(), EditCommands() }) {
 				for (const auto& c : commands) {
 					++all;
 					count += api->register_command(kPluginId, c.name, c.doc, c.signature, &Run, const_cast<Command*>(&c)) ? 1 : 0;

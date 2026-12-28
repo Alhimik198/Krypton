@@ -117,7 +117,8 @@ namespace Krypton::Building
 		std::vector<std::string> out;
 		const auto               it = sets_.find(a_set);
 		auto*                    dh = RE::TESDataHandler::GetSingleton();
-		if (it == sets_.end() || it->second.kind != SetKind::Esl || !dh) {
+		const bool damaged = broken_.contains(a_set);  // its kind is unknown: a plugin of its name tells
+		if (!dh || (!damaged && (it == sets_.end() || it->second.kind != SetKind::Esl))) {
 			return out;
 		}
 		for (auto& name : { PluginFileOf(a_set), LegacyPluginOf(a_set) }) {

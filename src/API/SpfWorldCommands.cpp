@@ -242,12 +242,11 @@ namespace Krypton::API::SpfBridge
 
 		// ------------------------------------------------------------------ build
 
-		// The set the commands save to, and the objects they placed: nothing else is ever saved by them.
+		// The set the commands save to. They save only what they made (Made).
 		struct Target
 		{
-			std::string           name;
-			SetKind               kind{ SetKind::Json };
-			std::set<std::string> placed;
+			std::string name;
+			SetKind     kind{ SetKind::Json };
 		};
 		std::mutex g_targetLock;
 		Target     g_target;
@@ -270,12 +269,12 @@ namespace Krypton::API::SpfBridge
 			return std::nullopt;
 		}
 
-		json Row(const Building::PlacedRow& a_r, const Target& a_t)
+		json Row(const Building::PlacedRow& a_r)
 		{
 			const auto& p = a_r.data;
 			return { { "id", p.id }, { "label", p.label }, { "base", p.baseSpec }, { "form_id", a_r.refID }, { "set", p.set.empty() ? json(nullptr) : json(p.set) },
 				{ "position", Vec(p.pos) }, { "angle", Vec(p.rotDeg) }, { "scale", Num(p.scale) }, { "location", p.IsInterior() ? p.cellSpec : p.worldSpec },
-				{ "changed", a_r.changed }, { "placed_here", a_t.placed.contains(p.id) } };
+				{ "changed", a_r.changed }, { "placed_here", Made::Has(Made::Kind::Placed, p.id) } };
 		}
 
 		// Main thread.
@@ -292,7 +291,7 @@ namespace Krypton::API::SpfBridge
                 { "pose", { { "yaw", Num(p.yawDeg) }, { "pitch", Num(p.pitchDeg) }, { "roll", Num(p.rollDeg) }, { "scale", Num(p.scale) }, { "lift", Num(p.lift) },
                               { "pinned", p.pinned }, { "snap", p.snap }, { "align", p.alignToSurface }, { "snap_objects", p.snapToObjects } } },
                 { "set", t.name.empty() ? json(nullptr) : json{ { "name", t.name }, { "format", KindName(t.kind) }, { "saved", SetByName(t.name).has_value() } } },
-                { "placed_here", t.placed.size() },
+                { "placed_here", std::ranges::count_if(PlacementStore::GetSingleton()->Rows(), [](const auto& r) { return Made::Has(Made::Kind::Placed, r.data.id); }) },
                 { "unsaved", { { "added", pending.added }, { "moved", pending.moved }, { "removed", pending.removed }, { "sets", pending.touchedSets } } } };
 			if (r.hasPose) {
 				out["ghost"] = { { "position", Vec(r.pos) }, { "angle", Vec(r.rotDeg) }, { "on_surface", r.onSurface }, { "surface", Vec(r.surfacePos) }, { "model", r.hasModel },
@@ -363,14 +362,10 @@ namespace Krypton::API::SpfBridge
 				p->rotDeg = rot;
 				p->scale = scale;
 				const auto key = PlacementStore::GetSingleton()->Add(std::move(*p));
-				{
-					std::scoped_lock lk(g_targetLock);
-					g_target.placed.insert(key);
-				}
-				const auto t = CurrentTarget();
+				Made::Add(Made::Kind::Placed, key);
 				for (const auto& r : PlacementStore::GetSingleton()->Rows()) {
 					if (r.data.id == key) {
-						return Row(r, t);
+						return Row(r);
 					}
 				}
 				Fail("failed", "the object was not added");
@@ -437,7 +432,9 @@ namespace Krypton::API::SpfBridge
 			if (const auto f = Text(a_args, "format"); f && !FormUtils::IEquals(*f, KindName(kind))) {
 				Fail("bad_args", std::format("the set '{}' is {}; its format is chosen with new_set", t.name, KindName(kind)));
 			}
-			return { .name = known ? known->name : t.name, .kind = kind, .isNew = !known, .worldEdits = Flag(a_args, "world_edits").value_or(false), .only = t.placed };
+			auto ours = Made::All(Made::Kind::Moved);
+			ours.merge(Made::All(Made::Kind::Deleted));
+			return { .name = known ? known->name : t.name, .kind = kind, .isNew = !known, .worldEdits = Flag(a_args, "world_edits").value_or(false), .only = Made::All(Made::Kind::Placed), .onlyEdits = ours };
 		}
 
 		json Lines(const std::vector<Building::CheckLine>& a_lines)
@@ -534,14 +531,10 @@ namespace Krypton::API::SpfBridge
 				const bool carrying = mode->IsMoving();
 				mode->RequestPlace();
 				return OnMain([=]() {
-					const auto t = CurrentTarget();
 					for (const auto& r : store->Rows()) {
 						if (!std::ranges::contains(before, json(r.data.id))) {
-							{
-								std::scoped_lock lk(g_targetLock);
-								g_target.placed.insert(r.data.id);
-							}
-							return Row(r, CurrentTarget());
+							Made::Add(Made::Kind::Placed, r.data.id);
+							return Row(r);
 						}
 					}
 					if (carrying) {
@@ -562,7 +555,6 @@ namespace Krypton::API::SpfBridge
 				return Step(what == "undo");
 			}
 			if (what == "list") {
-				const auto  t = CurrentTarget();
 				const auto  set = Text(a_args, "set");
 				const auto  offset = static_cast<std::size_t>(Integer(a_args, "offset", 0, 100000).value_or(0));
 				const auto  rows = store->Rows();
@@ -573,7 +565,7 @@ namespace Krypton::API::SpfBridge
 					if ((set && !FormUtils::IEquals(r.data.set, *set)) || at++ < offset) {
 						continue;
 					}
-					auto line = Row(r, t);
+					auto line = Row(r);
 					used += Dump(line).size() + 1;
 					if (used > a_room) {
 						next = at - 1;
@@ -588,8 +580,8 @@ namespace Krypton::API::SpfBridge
 				if (!id) {
 					Fail("bad_args", "'id' is missing; list has it");
 				}
-				if (!CurrentTarget().placed.contains(*id)) {
-					Fail("not_ours", "only objects placed by these commands since the game started can be removed");
+				if (!Made::Has(Made::Kind::Placed, *id)) {
+					Fail("not_ours", "only objects placed by these commands can be removed");
 				}
 				return OnMain([=]() {
 					if (!store->Remove(*id)) {
@@ -615,14 +607,23 @@ namespace Krypton::API::SpfBridge
 					if (!IsTestName(known->name)) {
 						Fail("not_a_test", "only sets whose name begins with \"test_\" can be deleted from here");
 					}
-					const auto err = OnMain([store, n = known->name]() { return json(store->DeleteSet(n)); }).get<std::string>();
-					if (!err.empty()) {
+					const auto done = OnMain([store, n = known->name]() {
+						std::string note;
+						const auto  err = store->DeleteSet(n, note);
+						return json{ err, note };
+					});
+					if (const auto err = done[0].get<std::string>(); !err.empty()) {
 						Fail("failed", err);
 					}
-					std::scoped_lock lk(g_targetLock);
-					if (FormUtils::IEquals(g_target.name, known->name)) {
-						g_target.name.clear();
+					{
+						std::scoped_lock lk(g_targetLock);
+						if (FormUtils::IEquals(g_target.name, known->name)) {
+							g_target.name.clear();
+						}
 					}
+					auto out = Sets();
+					out["note"] = done[1].get<std::string>().empty() ? json(nullptr) : done[1];
+					return out;
 				} else {
 					const auto kind = known ? known->kind : format == "esp" ? SetKind::Esl : SetKind::Json;
 					if (what == "new_set") {

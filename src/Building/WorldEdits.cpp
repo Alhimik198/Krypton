@@ -129,7 +129,8 @@ namespace Krypton::Building
 			return c;
 		}
 
-		std::vector<WorldEdit> Collect(const std::vector<WorldEdit>& a_previous, std::size_t& a_skipped)
+		std::vector<WorldEdit> Collect(const std::vector<WorldEdit>& a_previous, std::size_t& a_skipped,
+			const std::function<bool(const std::string&)>& a_wanted)
 		{
 			a_skipped = 0;
 			std::map<std::string, WorldEdit> wanted;  // by lower-case spec
@@ -149,6 +150,9 @@ namespace Krypton::Building
 				auto& e = wanted[FormUtils::ToLower(spec)];
 				e.refSpec = spec;
 				e.disable = true;
+			}
+			if (a_wanted) {
+				std::erase_if(wanted, [&](const auto& kv) { return !a_wanted(Runtime::NormalizeSpecKey(kv.second.refSpec)); });
 			}
 			std::map<std::string, const WorldEdit*> before;
 			for (const auto& e : a_previous) {
