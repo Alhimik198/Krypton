@@ -194,6 +194,7 @@ namespace
 			case SKSE::MessagingInterface::kPreLoadGame:
 			case SKSE::MessagingInterface::kNewGame:
 				Krypton::Building::PlacementStore::GetSingleton()->SetReady(a_msg->type == SKSE::MessagingInterface::kNewGame);
+				Krypton::Core::DataPlace::FinishLate();  // Base Object Swapper has read its files by now
 				logger::info("[Lifecycle] Game load/new game started — clearing active preview session.");
 				Krypton::Preview::PreviewSession::GetSingleton()->OnGameRevertOrLoad();
 				Krypton::Building::BuildMode::GetSingleton()->OnGameLoad();

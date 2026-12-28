@@ -78,8 +78,11 @@ namespace Krypton::Building
 					last = n;
 				}
 			}
-			out.push_back(UI::TrF("{} is not enabled in your mod manager. Enable it and put it at the end of the load order (after {}) to have the "
-			                      "game load these objects; until then Krypton places them itself.", name, last));
+			out.push_back(last.empty() ?
+			                  UI::TrF("{} is not enabled in your mod manager. Enable it and put it at the end of the load order to have the game load these "
+			                          "objects; until then Krypton places them itself.", name) :
+			                  UI::TrF("{} is not enabled in your mod manager. Enable it and put it at the end of the load order (after {}) to have the "
+			                          "game load these objects; until then Krypton places them itself.", name, last));
 		} else if (const auto late = Esl::LoadedAfter(order, name, a_needed); !late.empty()) {
 			constexpr std::size_t kMax = 6;
 			std::string           list;

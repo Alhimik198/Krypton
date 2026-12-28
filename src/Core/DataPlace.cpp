@@ -124,9 +124,8 @@ namespace Krypton::Core::DataPlace
 				if (!fs::exists(old, ec)) {
 					continue;
 				}
-				// The game must see the new BOS file before the old one goes.
-				if (Same(old.filename(), kBos) && !Same(g_layout.real(kBos), a_m.root / kBos)) {
-					logger::warn("[DataPlace] Data still shows the BOS file {}. Move the mod with Krypton's data further down in Mod Organizer.", Utf8(old));
+				// The one Data shows is about to be read by Base Object Swapper: see FinishLate().
+				if (Same(old.filename(), kBos) && Same(g_layout.real(kBos), old)) {
 					left.push_back(old);
 					continue;
 				}
@@ -208,10 +207,15 @@ namespace Krypton::Core::DataPlace
 				logger::warn("[DataPlace] {} also claims to hold Krypton's data. It is not used and nothing is merged.", Utf8(m.root));
 			}
 		}
-		if (shown && !it->seen) {
+		if (shown && (!it->seen || !it->olds.empty())) {
 			Finish(*it);
 		}
 		Fill(*it, shown ? State::Ready : found.size() > 1 ? State::Conflict : it->seen ? State::Off : State::Waiting);
+		if (const auto now = g_layout.real(kBos); shown && !now.empty() && !Same(now, it->root / kBos) &&
+			std::ranges::none_of(it->olds, [&](const fs::path& o) { return Same(o, now); })) {
+			g_info.hides = now;
+			logger::warn("[DataPlace] Data shows another BOS file, {}, instead of Krypton's. Krypton did not put it there and leaves it alone.", Utf8(now));
+		}
 		logger::info("[DataPlace] Krypton's data: {} ({}).", Utf8(g_info.root),
 			g_info.state == State::Ready ? "in use" : g_info.state == State::Waiting ? "not shown in Data yet" : g_info.state == State::Off ? "the mod is switched off" : "several places");
 	}
@@ -359,7 +363,7 @@ namespace Krypton::Core::DataPlace
 	void AfterBosWrite()
 	{
 		std::scoped_lock lk(g_lock);
-		if (g_info.state != State::Waiting) {
+		if (g_info.state != State::Waiting && g_info.state != State::Ready) {
 			return;
 		}
 		for (const auto& old : g_olds) {
@@ -370,6 +374,52 @@ namespace Krypton::Core::DataPlace
 					logger::warn("[DataPlace] The BOS file in {} could not be kept the same: {}", Utf8(old), ec.message());
 				}
 			}
+		}
+	}
+
+	void FinishLate()
+	{
+		std::scoped_lock lk(g_lock);
+		if (g_info.state != State::Ready || !g_info.canChoose || g_olds.empty() || !ShownInData(g_info.root)) {
+			return;
+		}
+		auto m = ReadMarker(g_info.root);
+		if (!m) {
+			return;
+		}
+		const auto mine = g_info.root / kBos;
+		bool       changed = false;
+		for (auto it = m->olds.begin(); it != m->olds.end();) {
+			std::error_code ec;
+			if (!Same(it->filename(), kBos)) {
+				++it;
+				continue;
+			}
+			if (!fs::exists(*it, ec)) {
+				it = m->olds.erase(it);
+				changed = true;
+				continue;
+			}
+			const auto was = ReadAll(*it), now = ReadAll(mine);
+			// Different and newer: somebody wrote into the old one. Both stay.
+			if (!was || !now || (*was != *now && fs::last_write_time(*it, ec) > fs::last_write_time(mine, ec))) {
+				logger::warn("[DataPlace] The old BOS file {} was changed by something else after the move: it stays.", Utf8(*it));
+				++it;
+				continue;
+			}
+			const auto to = PutAside(*it);
+			if (to.empty()) {
+				logger::warn("[DataPlace] The old BOS file {} is in use; trying again at the next start.", Utf8(*it));
+				++it;
+				continue;
+			}
+			logger::info("[DataPlace] The old BOS file is now {}; from the next start Data shows Krypton's.", Utf8(to));
+			it = m->olds.erase(it);
+			changed = true;
+		}
+		if (changed) {
+			WriteMarker(*m);
+			g_olds = m->olds;
 		}
 	}
 }

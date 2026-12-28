@@ -27,6 +27,8 @@ namespace Krypton::UI::DataPlaceUI
 		std::mutex                 g_lock;
 		std::optional<std::string> g_result;  // main thread -> render thread
 
+		std::string Shown(std::filesystem::path a_p) { return FormUtils::PathToUtf8(a_p.make_preferred()); }
+
 		// What is to be done now, or empty.
 		std::string Todo(const P::Info& a_i)
 		{
@@ -42,7 +44,10 @@ namespace Krypton::UI::DataPlaceUI
 			case P::State::Conflict:
 				return Tr("Several folders hold Krypton's data and none of them is switched on. Switch on the right one and restart the game.");
 			default:
-				return a_i.others.empty() ? std::string{} : TrF("Another folder holds an older copy of Krypton's data; it is not used: {}", FormUtils::PathToUtf8(a_i.others.front()));
+				if (!a_i.hides.empty()) {
+					return TrF("Another BOS file hides Krypton's: {}. Rename or remove it, otherwise deletions made with Krypton do not work.", Shown(a_i.hides));
+				}
+				return a_i.others.empty() ? std::string{} : TrF("Another folder holds an older copy of Krypton's data; it is not used: {}", Shown(a_i.others.front()));
 			}
 		}
 
@@ -57,6 +62,8 @@ namespace Krypton::UI::DataPlaceUI
 			std::thread([full]() { ::ShellExecuteW(nullptr, L"open", full.c_str(), nullptr, nullptr, SW_SHOWNORMAL); }).detach();
 		}
 	}
+
+	bool IsOpen() { return g.open; }
 
 	void DrawNotice()
 	{
@@ -82,7 +89,7 @@ namespace Krypton::UI::DataPlaceUI
 		const auto info = P::Get();
 		ImGui::PushTextWrapPos(0.0f);
 		ImGui::TextUnformatted(Tr("Krypton keeps your work here:"));
-		ImGui::TextColored(Theme::kMuted, "%s", FormUtils::PathToUtf8(P::SettingsDir()).c_str());
+		ImGui::TextColored(Theme::kMuted, "%s", Shown(P::SettingsDir()).c_str());
 		ImGui::PopTextWrapPos();
 		if (ImGui::SmallButton(Tr("Open folder##dp"))) {
 			OpenFolder();
@@ -118,7 +125,7 @@ namespace Krypton::UI::DataPlaceUI
 		if (ImGui::Begin(std::format("{}###KryptonDataPlace", Tr("Where Krypton keeps your work")).c_str(), &g.open,
 				ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
 			ImGui::PushTextWrapPos(0.0f);
-			ImGui::TextUnformatted(TrF("Now: {}", FormUtils::PathToUtf8(P::SettingsDir())).c_str());
+			ImGui::TextUnformatted(TrF("Now: {}", Shown(P::SettingsDir())).c_str());
 			if (const auto todo = Todo(info); !todo.empty()) {
 				ImGui::TextColored(Theme::kWarn, "%s", todo.c_str());
 			}
@@ -164,6 +171,9 @@ namespace Krypton::UI::DataPlaceUI
 			ImGui::SameLine();
 			if (ImGui::Button(Tr("Open folder##dpW"))) {
 				OpenFolder();
+			}
+			if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::GetIO().WantTextInput) {
+				g.open = false;
 			}
 		}
 		ImGui::End();

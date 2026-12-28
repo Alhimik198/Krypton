@@ -111,7 +111,7 @@ namespace Krypton::Building
 		}
 
 		if (!esl) {
-			add(L::Info, UI::TrN("JSON: no plugin slot is used; Krypton places the objects when their cell loads."));
+			add(L::Info, UI::Tr("JSON: no plugin slot is used; Krypton places the objects when their cell loads."));
 			return out;
 		}
 
@@ -170,7 +170,7 @@ namespace Krypton::Building
 				                     "load order: {}", byMods, modList));
 			}
 		} else if (a_req.worldEdits) {
-			add(L::Info, UI::TrN("No changes of existing objects to write."));
+			add(L::Info, UI::Tr("No changes of existing objects to write."));
 		}
 
 		// Cells the plugin copies, and the other plugins that change them.
@@ -229,7 +229,7 @@ namespace Krypton::Building
 			add(L::Info, UI::TrF("Master plugins it will need ({}): {}", report.masters.size(), mlist));
 		}
 		if (pluginLoaded) {
-			add(L::Warn, UI::TrN("The game has this plugin loaded: the new version is put in place at the next game start."));
+			add(L::Warn, UI::Tr("The game has this plugin loaded: the new version is put in place at the next game start."));
 		}
 		if (!a_req.isNew) {
 			auto needed = report.masters;

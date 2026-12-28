@@ -1185,7 +1185,7 @@ namespace Krypton::UI
 			// Esc: an open list or menu first, then the panel (which asks when something is unsaved). Build mode
 			// and the save window have an Esc of their own.
 			if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !Building::BuildMode::GetSingleton()->IsActive() && !BuildSave::IsOpen() &&
-				!ImGui::IsAnyMouseDown()) {
+				!DataPlaceUI::IsOpen() && !ImGui::IsAnyMouseDown()) {
 				if (ImGui::GetCurrentContext()->OpenPopupStack.Size > 0) {
 					ImGui::ClosePopupToLevel(ImGui::GetCurrentContext()->OpenPopupStack.Size - 1, true);
 				} else {

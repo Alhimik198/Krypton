@@ -779,6 +779,8 @@
   "Mod Organizer was not found.": "Mod Organizer не найден.",
   "Krypton's folder could not be read.": "Папку Krypton не удалось прочитать.",
   "The files could not be copied; nothing was changed. ({})": "Файлы не удалось скопировать, ничего не изменено. ({})",
+  "Another BOS file hides Krypton's: {}. Rename or remove it, otherwise deletions made with Krypton do not work.": "Файл BOS из другого места перекрывает файл Krypton: {}. Переименуйте или уберите его, иначе удаления, сделанные в Krypton, не работают.",
+  "{} is not enabled in your mod manager. Enable it and put it at the end of the load order to have the game load these objects; until then Krypton places them itself.": "{} не включён в менеджере модов. Включите его и поставьте в конец порядка загрузки, чтобы игра загружала эти объекты; до этого Krypton расставляет их сам.",
   "Overlapping reference is no longer loaded": "Перекрывающийся объект уже выгружен",
   "The scripts of a reference in {} could not be read.": "Не удалось прочитать скрипты ссылки в {}.",
   "The reference {:X}~{} was not found in {}.": "Ссылка {:X}~{} не найдена в {}.",

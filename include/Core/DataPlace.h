@@ -45,6 +45,7 @@ namespace Krypton::Core::DataPlace
 		std::filesystem::path              root;  // the real folder that stands for Data
 		std::string                        mod;   // its name, for a mod folder
 		std::vector<std::filesystem::path> others;  // further folders with a marker
+		std::filesystem::path              hides;   // somebody else's file that Data shows instead of Krypton's BOS file
 		bool                               canChoose{ false };
 	};
 
@@ -64,6 +65,11 @@ namespace Krypton::Core::DataPlace
 	// Why this name cannot be used for a new mod folder, or empty.
 	std::string CheckModName(const std::string& a_name);
 
-	// The BOS file was written: while Waiting the copy Data still shows is kept the same.
+	// The BOS file was written: an old copy that Data still shows is kept the same.
 	void AfterBosWrite();
+
+	// Once Base Object Swapper has read its files (a game was loaded): puts the old BOS file aside when it still
+	// hides the new one. Overwrite wins over every mod, so at plugin load it cannot go: after the rename Data may
+	// show no BOS file at all until the next start.
+	void FinishLate();
 }
