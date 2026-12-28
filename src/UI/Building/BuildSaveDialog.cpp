@@ -22,6 +22,7 @@ namespace Krypton::UI::BuildSave
 			std::string project;         // an existing one
 			std::string error;
 			bool        busy{ false };
+			bool        others{ false };  // also save the other projects
 
 			// Check results (main thread -> render thread).
 			std::vector<B::CheckLine> check;
@@ -66,6 +67,7 @@ namespace Krypton::UI::BuildSave
 			s.open = true;
 			s.error.clear();
 			s.checkedFor.clear();
+			s.others = false;
 			auto* store = B::PlacementStore::GetSingleton();
 			s.project = store->Current();
 			const auto sets = store->Sets();
@@ -231,15 +233,26 @@ namespace Krypton::UI::BuildSave
 		if (pending.added > 0) {
 			ImGui::TextUnformatted(TrF("{} new object(s) go to this project.", pending.added).c_str());
 		}
-		if (pending.moved + pending.removed > 0) {
-			std::string list;
-			for (const auto& n : pending.touchedSets) {
-				list += (list.empty() ? "" : ", ") + n;
-			}
-			ImGui::TextUnformatted(TrF("{} moved and {} removed objects are saved where they belong: {}.", pending.moved, pending.removed, list).c_str());
+		const auto here = !req.isNew && pending.bySet.contains(req.name) ? pending.bySet.at(req.name) : B::PendingInfo::Of{};
+		if (here.moved + here.removed > 0) {
+			ImGui::TextUnformatted(TrF("In this project: {} moved, {} removed.", here.moved, here.removed).c_str());
 		}
-		if (pending.edits > 0) {
-			ImGui::TextUnformatted(TrF("{} change(s) of existing objects are saved in the projects they were made for.", pending.edits).c_str());
+		if (here.edits > 0) {
+			ImGui::TextUnformatted(TrF("In this project: {} change(s) of existing objects.", here.edits).c_str());
+		}
+		std::string others;
+		for (const auto& [name, of] : pending.bySet) {
+			if (name != req.name && of.All() > 0) {
+				others += std::format("{}{} ({})", others.empty() ? "" : ", ", name, of.All());
+			}
+		}
+		if (!others.empty()) {
+			ImGui::Checkbox(TrF("Also save what is unsaved in other projects: {}##bsOthers", others).c_str(), &s.others);
+		}
+		req.others = !others.empty() && s.others;
+		const bool hasWork = pending.added > 0 || here.All() > 0 || req.others;
+		if (!hasWork) {
+			ImGui::TextColored(Theme::kMuted, "%s", Tr("Nothing unsaved in this project."));
 		}
 		if (!req.isNew && it != sets.end() && !it->mod.empty()) {
 			ImGui::TextColored(Theme::kMuted, "%s", TrF("The mod \"{}\" gets them when you export the project again.", it->mod).c_str());
@@ -279,7 +292,7 @@ namespace Krypton::UI::BuildSave
 		}
 		ImGui::PopTextWrapPos();
 		ImGui::Separator();
-		ImGui::BeginDisabled(s.busy || !why.empty() || !pending.Any());
+		ImGui::BeginDisabled(s.busy || !why.empty() || !hasWork);
 		if (Widgets::PrimaryButton(s.busy ? Tr("Saving...") : Tr("Save##bsDo"))) {
 			StartSave(req);
 		}

@@ -101,7 +101,8 @@ namespace Krypton::Building::Output
 			if (a_place == Place::KryptonMod && !KryptonModDir().empty()) {
 				return KryptonModDir();
 			}
-			return MO2::ModIndex::GetSingleton()->GetOverwriteDir();
+			auto dir = MO2::ModIndex::GetSingleton()->GetOverwriteDir();
+			return dir.make_preferred();
 		}
 		return std::filesystem::path{ "Data" };
 	}

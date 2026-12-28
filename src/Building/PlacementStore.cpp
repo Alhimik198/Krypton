@@ -241,6 +241,7 @@ namespace Krypton::Building
 				++out.added;
 			} else if (!saved->SamePose(p)) {
 				++out.moved;
+				++out.bySet[p.set].moved;
 				touched.insert(p.set);
 			}
 		}
@@ -248,11 +249,15 @@ namespace Krypton::Building
 			for (const auto& p : set.items) {
 				if (!present.contains(p.id)) {
 					++out.removed;
+					++out.bySet[name].removed;
 					touched.insert(name);
 				}
 			}
 		}
 		out.edits = claims_.size();
+		for (const auto& [spec, project] : claims_) {
+			++out.bySet[project].edits;
+		}
 		out.touchedSets.assign(touched.begin(), touched.end());
 		return out;
 	}
@@ -486,12 +491,13 @@ namespace Krypton::Building
 
 		// New objects go to the target; each object then lands in its set's new list.
 		std::map<std::string, std::vector<Placement>> lists;
+		const bool alone = a_req.only || !a_req.others;  // no other set is written
 		const auto leftOut = [&](const Placement& a_p) {  // see SaveRequest::only
 			if (broken.contains(a_p.set)) {
 				return true;  // stays with its unreadable file
 			}
 			const bool fresh = a_p.set.empty() || !sets.contains(a_p.set);
-			return a_req.only && (fresh ? !a_req.only->contains(a_p.id) : a_p.set != target);
+			return fresh ? a_req.only && !a_req.only->contains(a_p.id) : alone && a_p.set != target;
 		};
 		for (auto& p : items) {
 			if (leftOut(p)) {
@@ -530,7 +536,7 @@ namespace Krypton::Building
 		// Sets whose content changed.
 		std::vector<std::string> changed;
 		for (auto& [name, set] : sets) {
-			if (a_req.only && name != target) {
+			if (alone && name != target) {
 				continue;
 			}
 			auto& now = lists[name];
@@ -638,8 +644,8 @@ namespace Krypton::Building
 		}
 		std::map<std::string, std::string> out;
 		for (const auto& [name, set] : a_sets) {
-			if (name == a_target) {
-				continue;
+			if (name == a_target || set.off) {
+				continue;  // one that is switched off (a copy) claims nothing
 			}
 			for (const auto& e : set.edits) {
 				if (const auto key = Runtime::NormalizeSpecKey(e.refSpec); !mine.contains(key)) {
@@ -672,6 +678,9 @@ namespace Krypton::Building
 			}
 			std::ranges::sort(a_set.edits, {}, [](const WorldEdit& e) { return Runtime::NormalizeSpecKey(e.refSpec); });
 		};
+		if (target.off) {
+			return {};  // its list stays as it is, e.g. a copy made for an export
+		}
 		const auto targetBefore = target.edits;
 		const bool unowned = a_req.unowned || (!a_req.only && a_req.worldEdits);
 		target.edits = WorldEdits::Collect(target.edits, a_skipped, [&](const std::string& a_spec) {
@@ -685,14 +694,14 @@ namespace Krypton::Building
 			return claim != a_claims.end() ? claim->second == a_target : unowned;
 		});
 		keepHanded(target, targetBefore);
-		if (a_req.only) {
+		if (a_req.only || !a_req.others) {
 			return {};
 		}
 		// The others keep theirs, brought up to date.
 		std::vector<std::string> changed;
 		for (auto& [name, set] : a_sets) {
 			const bool claims = std::ranges::any_of(a_claims, [&](const auto& kv) { return kv.second == name; });
-			if (name == a_target || (set.edits.empty() && !claims)) {
+			if (name == a_target || set.off || (set.edits.empty() && !claims)) {
 				continue;
 			}
 			std::size_t ignored = 0;

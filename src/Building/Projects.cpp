@@ -3,6 +3,7 @@
 #include "Building/PlacementStore.h"
 #include "Core/DataPlace.h"
 #include "Core/MainTask.h"
+#include "Core/SaveGuard.h"
 #include "Override/OverrideGenerator.h"
 #include "Runtime/EffectCommon.h"
 #include "Runtime/TransformOverrideEngine.h"
@@ -37,6 +38,21 @@ namespace Krypton::Building
 				return s;
 			};
 			return !a.empty() && !b.empty() && fold(a) == fold(b);
+		}
+
+		// Plugins of this name that Krypton wrote, other than a_mine. The one the game knows comes last.
+		std::vector<std::filesystem::path> OldPlugins(const std::string& a_project, const std::filesystem::path& a_mine)
+		{
+			const auto                         file = PluginFileOf(a_project);
+			const auto                         shown = Output::RealPath(std::filesystem::path{ "Data" } / file);
+			std::vector<std::filesystem::path> out;
+			for (const auto& p : { Output::PathFor(file), Output::RootFor(Output::Place::Overwrite) / file, Core::DataPlace::Root() / file, shown }) {
+				if (!p.empty() && p.is_absolute() && !SamePath(p, a_mine) && std::ranges::none_of(out, [&](const auto& o) { return SamePath(o, p); }) && Esl::WrittenByKrypton(p)) {
+					out.push_back(p);
+				}
+			}
+			std::ranges::stable_partition(out, [&](const auto& p) { return !SamePath(p, shown); });
+			return out;
 		}
 
 		std::filesystem::path ModFolder(const std::string& a_mod)
@@ -163,7 +179,8 @@ namespace Krypton::Building
 			if (it == sets_.end()) {
 				return kNoFile;
 			}
-			copy.items = it->second.items;  // changes of existing objects have one owner only: they are not copied
+			copy.items = it->second.items;
+			copy.edits = it->second.edits;  // for an export; switched on, the ones another project holds stay there
 		}
 		for (auto& p : copy.items) {
 			p.id = NewId();
@@ -199,6 +216,15 @@ namespace Krypton::Building
 				return "The game has the plugin of this project loaded: switch its mod off in Mod Organizer.";
 			}
 			set = it->second;
+			if (!a_off) {
+				auto all = sets_;
+				all[a_name].edits.clear();
+				const auto owners = EditOwners(all, a_name);
+				const auto n = std::erase_if(set.edits, [&](const WorldEdit& e) { return owners.contains(Runtime::NormalizeSpecKey(e.refSpec)); });
+				if (n > 0) {
+					logger::info("[Projects] '{}': {} change(s) of existing objects belong to another project and stay there.", a_name, n);
+				}
+			}
 		}
 		set.off = a_off;
 		if (!WriteSetFile(a_name, set)) {
@@ -207,6 +233,7 @@ namespace Krypton::Building
 		{
 			std::scoped_lock lk(mutex_);
 			sets_[a_name].off = a_off;
+			sets_[a_name].edits = set.edits;
 			if (a_off && current_ == a_name) {
 				current_.clear();
 			}
@@ -300,6 +327,18 @@ namespace Krypton::Building
 		}
 		WriteState();
 		SyncLoaded();
+		// At once, as when an object is placed, and with a line in the log for each.
+		for (const auto& id : moved) {
+			const auto p = Get(id);
+			auto*      cell = p ? FindLoadedCell(*p) : nullptr;
+			if (!cell) {
+				continue;
+			}
+			SyncOne(*p, cell);
+			const auto* ref = LiveRef(id, p->baseID);
+			logger::info("[Projects] {} '{}' in '{}': {}.", id, p->label, a_name,
+				ref ? std::format("shown as {:08X}{}", ref->GetFormID(), ref->IsDisabled() ? " (disabled)" : "") : std::string{ "NOT shown" });
+		}
 		logger::info("[Projects] {} object(s) moved to '{}'.", moved.size(), a_name);
 		return {};
 	}
@@ -405,8 +444,22 @@ namespace Krypton::Building
 					return msg;
 				}
 			}
-			if (e.disable && !Override::OverrideGenerator::TakeBackDelete(e.refSpec, e.label, msg)) {
-				return msg;
+			if (e.disable) {
+				auto*                       ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(FormUtils::ResolveFormSpec(e.refSpec));
+				std::optional<RE::NiPoint3> at;
+				if (ref) {
+					at = ref->GetPosition();
+				} else if (e.moved) {
+					at = e.pos;
+				}
+				if (!Override::OverrideGenerator::TakeBackDelete(e.refSpec, e.label, at, msg)) {
+					return msg;
+				}
+				if (ref && !ref->IsDisabled()) {  // BOS reads the line at the next start only
+					ref->Disable();
+					Core::SaveGuard::Track(ref->GetFormID(), Core::SaveGuard::kFormFlagsBits);
+					Core::SaveGuard::MarkDeleted(ref->GetFormID());
+				}
 			}
 		}
 		set.lives = false;
@@ -616,7 +669,7 @@ namespace Krypton::Building
 		}
 
 		// What is not saved yet. Objects that belong to no project go only to the one in use.
-		SaveRequest save{ .name = a_req.project, .kind = kind, .isNew = false, .worldEdits = true, .unowned = a_req.unowned };
+		SaveRequest save{ .name = a_req.project, .kind = kind, .isNew = false, .worldEdits = true, .others = false, .unowned = a_req.unowned };
 		if (current != a_req.project) {
 			save.only.emplace();
 		} else {
@@ -671,17 +724,32 @@ namespace Krypton::Building
 			return err;
 		}
 
-		// The plugin an earlier save wrote somewhere else would load beside or instead of the mod's.
-		if (kind == SetKind::Esl && !shown.empty() && !SamePath(shown, plugin) && Esl::WrittenByKrypton(shown)) {
-			auto waiting = shown;
+		// A plugin an earlier save wrote somewhere else hides the mod's (Overwrite wins over every mod). Looked for by
+		// real paths: Data does not show a file made in this session.
+		const auto olds = OldPlugins(a_req.project, plugin);
+		for (const auto& old : olds) {
+			auto waiting = old;
 			waiting += Esl::kPendingExt;
 			if (Esl::WrittenByKrypton(waiting)) {
 				std::filesystem::remove(waiting, ec);
 			}
+			if (!SamePath(old, shown)) {  // the game does not know it
+				auto aside = old;
+				aside += L".moved";
+				for (int n = 2; std::filesystem::exists(aside, ec) && n < 100; ++n) {
+					aside = old;
+					aside += std::format(L".moved{}", n);
+				}
+				std::filesystem::rename(old, aside, ec);
+				if (!ec) {
+					logger::info("[Projects] {} is put aside: the plugin is in the mod now.", FormUtils::PathToUtf8(old));
+					continue;
+				}
+			}
 			// The game holds it open: put aside at the next start, if the mod's plugin is there then.
 			std::ofstream(Folder() / (a_req.project + kDeleteMark), std::ios::binary | std::ios::trunc)
-				<< FormUtils::PathToUtf8(shown) << '\n' << FormUtils::PathToUtf8(plugin);
-			logger::info("[Projects] {} is put aside at the next game start: the plugin is in the mod now.", FormUtils::PathToUtf8(shown));
+				<< FormUtils::PathToUtf8(old) << '\n' << FormUtils::PathToUtf8(plugin);
+			logger::info("[Projects] {} is put aside at the next game start: the plugin is in the mod now.", FormUtils::PathToUtf8(old));
 		}
 
 		keepKind.armed = false;

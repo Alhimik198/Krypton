@@ -161,6 +161,8 @@ namespace Krypton::Core::DataPlace
 	{
 		std::scoped_lock lk(g_lock);
 		g_layout = std::move(a_layout);
+		g_layout.mods.make_preferred();
+		g_layout.overwrite.make_preferred();
 		g_info = {};
 		g_olds.clear();
 		g_info.root = g_layout.data;

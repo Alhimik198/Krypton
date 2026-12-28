@@ -107,7 +107,7 @@ namespace Krypton::UI::ProjectUI
 			if (ImGui::Begin(std::format("{}###KryptonProjectName", title).c_str(), &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
 				ImGui::PushTextWrapPos(0.0f);
 				if (g_name.what == Ask::Copy) {
-					ImGui::TextColored(Theme::kMuted, "%s", Tr("The copy is switched off, otherwise every object would stand twice. Changes of existing objects stay with the original."));
+					ImGui::TextColored(Theme::kMuted, "%s", Tr("The copy is switched off, otherwise every object would stand twice. Changes of existing objects are copied for an export; switched on here, they stay with the original."));
 				}
 				if (ImGui::IsWindowAppearing()) {
 					ImGui::SetKeyboardFocusHere();

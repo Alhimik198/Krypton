@@ -93,6 +93,12 @@ namespace Krypton::Building
 		std::size_t              removed{ 0 };
 		std::size_t              edits{ 0 };   // changes of existing objects made for a project and not saved in it yet
 		std::vector<std::string> touchedSets;  // saved sets with moved / removed objects
+		struct Of
+		{
+			std::size_t moved{ 0 }, removed{ 0 }, edits{ 0 };
+			std::size_t All() const { return moved + removed + edits; }
+		};
+		std::map<std::string, Of> bySet;  // what waits in each saved set
 		bool Any() const { return added + moved + removed + edits > 0; }
 		bool Objects() const { return added + moved + removed > 0; }
 	};
@@ -108,6 +114,7 @@ namespace Krypton::Building
 		std::optional<std::set<std::string>> only;
 		// With `only`: the changed existing objects to write (Runtime::NormalizeSpecKey of their specs).
 		std::set<std::string> onlyEdits;
+		bool                  others{ true };    // also what is unsaved in the other sets; false: they are left alone
 		bool                  unowned{ false };  // also the changes of existing objects that belong to no project
 	};
 

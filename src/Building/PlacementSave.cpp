@@ -336,7 +336,7 @@ namespace Krypton::Building
 			return err;
 		}
 		if (inUse || report.deferred) {
-			addNote(UI::TrN("The game has this plugin open: the new version is put in place at the next game start."));
+			addNote(UI::Tr("The game has this plugin open: the new version is put in place at the next game start."));
 		}
 		auto needed = report.masters;
 		needed.insert(needed.end(), report.sources.begin(), report.sources.end());

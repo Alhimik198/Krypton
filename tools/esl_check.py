@@ -153,7 +153,10 @@ def compare(j, poses, path, problems):
         num, file = spec.split("~")
         return file.lower(), int(num, 16)
 
-    want = {int(o["esl"], 16): (o, key(o["base"])) for o in j.get("objects", [])}
+    late = [o for o in j.get("objects", []) if "esl" not in o]
+    if late:
+        print(f"{len(late)} object(s) of the set were added after the plugin was written")
+    want = {int(o["esl"], 16): (o, key(o["base"])) for o in j.get("objects", []) if "esl" in o}
     want.update({key(e["ref"]): (e, None) for e in j.get("worldEdits", [])})
     for k in set(want) ^ set(poses):
         problems.append(f"{k} is only in the {'set' if k in want else 'plugin'}")

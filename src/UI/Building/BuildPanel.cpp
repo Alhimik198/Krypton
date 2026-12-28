@@ -851,7 +851,7 @@ namespace Krypton::UI
 			}
 			ImGui::EndDisabled();
 
-			constexpr auto kFlags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV;
+			constexpr auto kFlags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable;
 			const float    height = std::clamp(ImGui::GetContentRegionAvail().y - 4.0f, 160.0f, ImGui::GetFrameHeightWithSpacing() * (rows.size() + 1.5f) + 160.0f);
 			if (!ImGui::BeginTable("##buildPlacedT", 5, kFlags, ImVec2(0.0f, height))) {
 				return;
@@ -861,7 +861,7 @@ namespace Krypton::UI
 			ImGui::TableSetupColumn(Tr("Object"), ImGuiTableColumnFlags_WidthStretch, 1.6f);
 			ImGui::TableSetupColumn(Tr("Where"), ImGuiTableColumnFlags_WidthStretch, 1.4f);
 			ImGui::TableSetupColumn(Tr("Project"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
-			ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, Widgets::ButtonsWidth({ Tr("Select##pl"), Tr("Remove##pl") }));
+			ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, Widgets::ButtonsWidth({ "x" }));
 			ImGui::TableHeadersRow();
 			const auto cell = [](const ImVec4& a_color, const std::string& a_text) {  // cut texts are whole in the tooltip
 				ImGui::TextColored(a_color, "%s", a_text.c_str());
@@ -877,8 +877,13 @@ namespace Krypton::UI
 					picked ? (void)g_placedPicked.insert(row.data.id) : (void)g_placedPicked.erase(row.data.id);
 				}
 				ImGui::TableNextColumn();
-				if (cell(ImGui::GetStyleColorVec4(ImGuiCol_Text), row.data.label)) {
-					ImGui::SetTooltip("%s\n%s", row.data.label.c_str(), row.data.baseSpec.c_str());
+				ImGui::BeginDisabled(row.refID == 0);
+				if (ImGui::Selectable((row.data.label + "##sel").c_str())) {
+					Diagnostics::SelectReference(a_ctx, row.refID);
+				}
+				ImGui::EndDisabled();
+				if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+					ImGui::SetTooltip("%s\n%s\n%s", row.data.label.c_str(), row.data.baseSpec.c_str(), row.refID ? Tr("Click to select it.") : Tr("Not loaded (far away)"));
 				}
 				ImGui::TableNextColumn();
 				const auto place = B::PlacementStore::PlaceName(row.data);
@@ -893,18 +898,13 @@ namespace Krypton::UI
 					ImGui::SetTooltip("%s%s", row.data.set.c_str(), row.changed ? (std::string("\n") + Tr("Moved since the last save")).c_str() : "");
 				}
 				ImGui::TableNextColumn();
-				ImGui::BeginDisabled(row.refID == 0);
-				if (ImGui::SmallButton(Tr("Select##pl"))) {
-					Diagnostics::SelectReference(a_ctx, row.refID);
-				}
-				ImGui::EndDisabled();
-				ImGui::SameLine();
 				// The next row moves under the mouse: the second click of a double click must not take it too.
 				static double s_removedAt = -1.0;
-				if (Widgets::DangerButton(Tr("Remove##pl"), ImVec2(0, 0), true) && ImGui::GetTime() - s_removedAt > 0.6) {
+				if (Widgets::DangerButton("x##pl", ImVec2(0, 0), true) && ImGui::GetTime() - s_removedAt > 0.6) {
 					s_removedAt = ImGui::GetTime();
 					Core::QueueMainTask([id = row.data.id]() { B::PlacementStore::GetSingleton()->Remove(id); });
 				}
+				Widgets::Tooltip(Tr("Remove"));
 				ImGui::PopID();
 			}
 			ImGui::EndTable();

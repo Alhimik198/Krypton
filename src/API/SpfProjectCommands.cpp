@@ -90,12 +90,12 @@ namespace Krypton::API::SpfBridge
 				Run([store, ids, n = Known(Named(a_args, "to"))]() { return store->MoveToProject(ids, n); });
 			} else if (what == "save") {
 				const auto n = Known(Named(a_args, "name"));
-				Run([store, n]() {
+				Run([store, n, others = Flag(a_args, "others").value_or(false)]() {
 					auto kind = SetKind::Json;
 					for (const auto& s : store->Sets()) {
 						if (s.name == n) kind = s.kind;
 					}
-					return store->Save({ .name = n, .kind = kind, .isNew = false });
+					return store->Save({ .name = n, .kind = kind, .isNew = false, .others = others });
 				});
 				note = store->LastSaveNote();
 			} else if (what == "delete") {
@@ -153,7 +153,7 @@ namespace Krypton::API::SpfBridge
 
 		constexpr Command kCommands[] = {
 			{ "project", "Projects: which one is in use, new, rename, copy, on / off, move objects, save, delete.",
-				R"({"do":"str?","name":"str?","to":"str?","ids":"list?","sure":"bool?"})", &Project },
+				R"({"do":"str?","name":"str?","to":"str?","ids":"list?","others":"bool?","sure":"bool?"})", &Project },
 			{ "export", "A project as a mod of its own: check what would happen, or write it.",
 				R"({"do":"str?","project":"str?","mod":"str?","again":"bool?","unowned":"bool?"})", &Export },
 		};

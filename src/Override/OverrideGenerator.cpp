@@ -250,7 +250,7 @@ namespace Krypton::Override
 			return false;
 		}
 
-		a_outMessage = std::format("Saved rule to {}: {} -> {}", FormUtils::PathToUtf8(iniPath), val.lhsSpec, val.rhsSpec);
+		a_outMessage = std::format("{} -> {}", val.lhsSpec, val.rhsSpec);
 		logger::info("[OverrideGenerator] {}", a_outMessage);
 		return true;
 	}
@@ -286,7 +286,7 @@ namespace Krypton::Override
 			return false;
 		}
 
-		a_outMessage = std::format("Deleted {} and saved [Transforms] rule to {}", refSpec, FormUtils::PathToUtf8(iniPath));
+		a_outMessage = std::format("Deleted: {}", display);
 		logger::info("[OverrideGenerator] {}", a_outMessage);
 		Building::PlacementStore::GetSingleton()->ClaimEdit(refSpec, false);
 		return true;
@@ -302,11 +302,11 @@ namespace Krypton::Override
 		return true;
 	}
 
-	bool OverrideGenerator::TakeBackDelete(std::string_view a_refSpec, std::string_view a_label, std::string& a_outMessage)
+	bool OverrideGenerator::TakeBackDelete(std::string_view a_refSpec, std::string_view a_label, const std::optional<RE::NiPoint3>& a_at, std::string& a_outMessage)
 	{
 		bool existed = false;
 		return ModifyIniRule(GetOutputIniPath(), GetBackupDir(), "[Transforms]", std::string(a_refSpec),
-			std::format("; Deleted {} ({}) at {}", a_label, a_refSpec, FormUtils::FormatDateTimeNow()), std::format("{}|flags(0x00000800)", a_refSpec), false, existed, a_outMessage);
+			std::format("; Deleted {} ({}) at {}", a_label, a_refSpec, FormUtils::FormatDateTimeNow()), a_at ? std::format("{}|posA({:.2f},{:.2f},-30000.0),flags(0x00000800)", a_refSpec, a_at->x, a_at->y) : std::format("{}|flags(0x00000800)", a_refSpec), false, existed, a_outMessage);
 	}
 
 	bool OverrideGenerator::RemoveDisableTransform(
@@ -324,7 +324,7 @@ namespace Krypton::Override
 			return false;
 		}
 
-		a_outMessage = std::format("Removed [Transforms] disable rule for {} from {}", a_refBosSpec, FormUtils::PathToUtf8(iniPath));
+		a_outMessage = std::format("Restored: {}", a_refBosSpec);
 		logger::info("[OverrideGenerator] {}", a_outMessage);
 		Building::PlacementStore::GetSingleton()->ClaimEdit(a_refBosSpec, true);
 		return true;
@@ -401,7 +401,7 @@ namespace Krypton::Override
 			return false;
 		}
 
-		a_outMessage = std::format("Removed {} rule for {} from {}", a_sectionHeader, a_lhsSpec, FormUtils::PathToUtf8(iniPath));
+		a_outMessage = std::format("Saved change removed: {}", a_lhsSpec);
 		logger::info("[OverrideGenerator] {}", a_outMessage);
 		Building::PlacementStore::GetSingleton()->ClaimEdit(a_lhsSpec, true);
 		return true;
