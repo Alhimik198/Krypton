@@ -1,4 +1,5 @@
 #include "Vision/VisionConfig.h"
+#include "Runtime/EffectCommon.h"
 #include "Utils/FormUtils.h"
 
 #include <nlohmann/json.hpp>
@@ -9,7 +10,7 @@ namespace Krypton::Vision
 	{
 		std::filesystem::path ConfigPath()
 		{
-			return std::filesystem::path{ "Data" } / "SKSE" / "Plugins" / "Krypton" / "Krypton_ViewModes.json";
+			return Runtime::GetKryptonDataDir() / "Krypton_ViewModes.json";
 		}
 
 		std::int64_t NowMs()

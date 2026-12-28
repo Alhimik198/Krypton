@@ -129,7 +129,7 @@ namespace Krypton::Building
 		if (a_req.worldEdits) {
 			std::size_t skipped = 0;
 			sets[name].kind = SetKind::Esl;
-			const auto others = a_req.only ? std::map<std::string, std::string>{} : EditOwners(sets, name);
+			const auto others = EditOwners(sets, name);
 			const auto rewritten = GatherEdits(sets, name, a_req, skipped);
 			edits = sets[name].edits;
 			std::map<std::string, std::size_t> stay;

@@ -797,7 +797,7 @@ namespace Krypton::UI
 			ImGui::TableSetupColumn(Tr("Object"), ImGuiTableColumnFlags_WidthStretch, 2.0f);
 			ImGui::TableSetupColumn(Tr("Where"), ImGuiTableColumnFlags_WidthStretch, 1.5f);
 			ImGui::TableSetupColumn(Tr("File"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
-			ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, 130.0f);
+			ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, Widgets::ButtonsWidth({ Tr("Select##pl"), Tr("Remove##pl") }));
 			ImGui::TableHeadersRow();
 			for (std::size_t i = rows.size(); i-- > 0;) {  // newest first
 				const auto& row = rows[i];

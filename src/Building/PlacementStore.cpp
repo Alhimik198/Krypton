@@ -625,12 +625,13 @@ namespace Krypton::Building
 	std::vector<std::string> PlacementStore::GatherEdits(std::map<std::string, SetData>& a_sets, const std::string& a_target, const SaveRequest& a_req,
 		std::size_t& a_skipped)
 	{
-		auto& target = a_sets[a_target];
+		const auto owners = EditOwners(a_sets, a_target);
+		auto&      target = a_sets[a_target];
 		if (a_req.only) {
-			target.edits = WorldEdits::Collect(target.edits, a_skipped, [&](const std::string& a_spec) { return a_req.onlyEdits.contains(a_spec); });
+			target.edits = WorldEdits::Collect(target.edits, a_skipped,
+				[&](const std::string& a_spec) { return a_req.onlyEdits.contains(a_spec) && !owners.contains(a_spec); });
 			return {};
 		}
-		const auto owners = EditOwners(a_sets, a_target);
 		target.edits = WorldEdits::Collect(target.edits, a_skipped, [&](const std::string& a_spec) { return !owners.contains(a_spec); });
 		// The others keep theirs, brought up to date.
 		std::vector<std::string> changed;

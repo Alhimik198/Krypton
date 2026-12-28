@@ -2,6 +2,7 @@
 #include "Core/MainTask.h"
 #include "Core/PerfMonitor.h"
 #include "Preview/PreviewSession.h"
+#include "Runtime/EffectCommon.h"
 #include "Runtime/EffectShaderEngine.h"
 #include "Runtime/EnbLightEngine.h"
 #include "Runtime/MaterialOverrideEngine.h"
@@ -300,7 +301,7 @@ namespace Krypton::UI
 		ImGuiIO& io = ImGui::GetIO();
 		static std::string s_uiIniPath;
 		{
-			const auto uiIniFs = std::filesystem::path{ "Data" } / "SKSE" / "Plugins" / "Krypton" / "Krypton_UI.ini";
+			const auto uiIniFs = Runtime::GetKryptonDataDir() / "Krypton_UI.ini";
 			std::error_code dirEc;
 			if (uiIniFs.has_parent_path()) {
 				std::filesystem::create_directories(uiIniFs.parent_path(), dirEc);

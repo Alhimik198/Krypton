@@ -23,7 +23,9 @@ namespace Krypton::UI::BuildSave
 			int         pick{ -1 };  // index into Sets()
 			std::string error;
 			bool        busy{ false };
-			bool        worldEdits{ true };  // ESL: also write changes of existing objects
+			// ESL: also write changes of existing objects. A new file starts without them: they may belong elsewhere.
+			bool        worldEditsNew{ false };
+			bool        worldEditsOld{ true };
 
 			// Check results (main thread -> render thread).
 			std::vector<B::CheckLine> check;
@@ -51,6 +53,9 @@ namespace Krypton::UI::BuildSave
 		void StartCheck(const B::SaveRequest& a_req)
 		{
 			auto& s = S();
+			if (s.checkedFor != RequestKey(a_req)) {
+				s.check.clear();  // about another file or format
+			}
 			s.checking = true;
 			s.checkedFor = RequestKey(a_req);
 			Core::QueueMainTask([req = a_req]() {
@@ -136,6 +141,7 @@ namespace Krypton::UI::BuildSave
 				if (ImGui::SmallButton(Tr("Save changes of existing objects to a plugin...##bsWE"))) {
 					Open();
 					S().esl = true;
+					S().worldEditsNew = S().worldEditsOld = true;
 				}
 				Widgets::Tooltip(TrF("{} moved and {} deleted objects from plugins (Position tab, Delete object) can go into a plugin as overrides.",
 					we.moved, we.hidden).c_str());
@@ -206,6 +212,11 @@ namespace Krypton::UI::BuildSave
 			ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
 			ImGui::SetNextItemWidth(-1.0f);
 			ImGui::InputText("##bsName", s.name, sizeof(s.name));
+			if (const auto why = store->ValidateSetName({ s.name, s.esl ? B::SetKind::Esl : B::SetKind::Json, true }); !why.empty()) {
+				ImGui::PushTextWrapPos(0.0f);
+				ImGui::TextColored(Theme::kBad, "%s", Tr(why.c_str()));
+				ImGui::PopTextWrapPos();
+			}
 			ImGui::TextUnformatted(Tr("Format"));
 			ImGui::SameLine(ImGui::GetFontSize() * 6.0f);
 			if (ImGui::RadioButton("JSON##bsK", !s.esl)) {
@@ -263,22 +274,28 @@ namespace Krypton::UI::BuildSave
 		const bool eslTarget = req.kind == B::SetKind::Esl;
 		const auto we = B::WorldEdits::Count();
 		if (eslTarget) {
-			ImGui::Checkbox(TrF("Also write changes of existing objects ({} moved, {} deleted)##bsWE", we.moved, we.hidden).c_str(), &s.worldEdits);
+			ImGui::Checkbox(TrF("Also write changes of existing objects ({} moved, {} deleted)##bsWE", we.moved, we.hidden).c_str(), req.isNew ? &s.worldEditsNew : &s.worldEditsOld);
 			Widgets::Tooltip(Tr("Objects from plugins moved with the Position tab or deleted with Delete object become overrides of their references "
 			                    "in this plugin (deleted ones are turned off, not removed). Krypton keeps applying its own rules too, so the game looks "
 			                    "the same with or without the plugin."));
-			req.worldEdits = s.worldEdits;
+			req.worldEdits = req.isNew ? s.worldEditsNew : s.worldEditsOld;
 		}
 		const bool hasWork = pending.Any() || (eslTarget && req.worldEdits && (we.Total() > 0 || !req.isNew));
 
 		// The check of what will be written.
 		ImGui::Separator();
-		if (s.checkedFor != RequestKey(req) && !s.checking && (store->ValidateSetName(req).empty() || !req.isNew)) {
+		const bool nameOk = store->ValidateSetName(req).empty();
+		if (!nameOk) {
+			s.check.clear();
+			s.checkedFor.clear();
+		} else if (s.checkedFor != RequestKey(req) && !s.checking) {
 			StartCheck(req);
 		}
+		ImGui::BeginDisabled(!nameOk);
 		if (ImGui::SmallButton(Tr("Check again##bsChk"))) {
 			StartCheck(req);
 		}
+		ImGui::EndDisabled();
 		if (s.checking) {
 			ImGui::SameLine();
 			ImGui::TextColored(Theme::kMuted, "%s", Tr("Checking..."));
@@ -299,9 +316,6 @@ namespace Krypton::UI::BuildSave
 		}
 
 		const auto check = store->ValidateSetName(req);
-		if (!check.empty() && !(s.existing && !sets.empty())) {
-			ImGui::TextColored(Theme::kWarn, "%s", Tr(check.c_str()));
-		}
 		if (!s.error.empty()) {
 			ImGui::PushTextWrapPos(0.0f);
 			ImGui::TextColored(Theme::kBad, "%s", s.error.c_str());
@@ -315,6 +329,9 @@ namespace Krypton::UI::BuildSave
 		ImGui::EndDisabled();
 		ImGui::SameLine();
 		if (ImGui::Button(Tr("Cancel##bsDo"))) {
+			keep = false;
+		}
+		if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::GetIO().WantTextInput && !Widgets::IsDialogOpen()) {
 			keep = false;
 		}
 		ImGui::End();

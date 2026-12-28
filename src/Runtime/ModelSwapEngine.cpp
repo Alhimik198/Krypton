@@ -614,7 +614,7 @@ namespace Krypton::Runtime
 
 	std::filesystem::path ModelSwapEngine::GetPatchFilePath()
 	{
-		return std::filesystem::path{ "Data" } / "SKSE" / "Plugins" / "Krypton" / "Krypton_Meshes.ini";
+		return GetKryptonDataDir() / "Krypton_Meshes.ini";
 	}
 
 	std::filesystem::path ModelSwapEngine::GetBackupDir()

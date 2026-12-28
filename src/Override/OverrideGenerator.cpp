@@ -7,7 +7,7 @@ namespace Krypton::Override
 {
 	std::filesystem::path OverrideGenerator::GetOutputIniPath()
 	{
-		return std::filesystem::path("Data") / "zz_Krypton_SWAP.ini";
+		return Runtime::GetBosFilePath();
 	}
 
 	std::filesystem::path OverrideGenerator::GetBackupDir()

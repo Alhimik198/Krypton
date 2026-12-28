@@ -104,7 +104,7 @@ namespace Krypton::UI::EffectsTabs
 			}
 			if (ImGui::SmallButton(Tr("Add"))) attachSound(a_spec, a_name, a_id);
 		};
-		const float actionW = s_ownCanMute ? 160.0f : 76.0f;
+		const float actionW = s_ownCanMute ? Widgets::ButtonsWidth({ Tr("Replace##snR"), Tr("Add"), "+ " }) : Widgets::ButtonsWidth({ Tr("Add"), "+ " });
 		const bool  playingAny = a_snap.auditionSoundID != 0;
 
 		const bool hasSaved = a_snap.hasSavedSoundForTarget;

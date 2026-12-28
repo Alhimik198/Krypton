@@ -1,4 +1,5 @@
 #include "UI/Settings.h"
+#include "Runtime/EffectCommon.h"
 #include "UI/Localization.h"
 #include "Utils/FormUtils.h"
 
@@ -10,7 +11,7 @@ namespace Krypton::UI
 	{
 		std::filesystem::path SettingsPath()
 		{
-			return std::filesystem::path{ "Data" } / "SKSE" / "Plugins" / "Krypton" / "Krypton_Settings.json";
+			return Runtime::GetKryptonDataDir() / "Krypton_Settings.json";
 		}
 	}
 

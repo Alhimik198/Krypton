@@ -576,9 +576,9 @@ namespace Krypton::UI::ItemPanel
 				return;
 			}
 			ImGui::TableSetupColumn(Tr("Stat"), ImGuiTableColumnFlags_WidthFixed, 140.0f);
-			ImGui::TableSetupColumn(Tr("Value"));
+			ImGui::TableSetupColumn(Tr("Now"));
 			ImGui::TableSetupColumn(Tr("Original"), ImGuiTableColumnFlags_WidthFixed, 90.0f);
-			ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 60.0f);
+			ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, Widgets::ButtonsWidth({ Tr("Reset") }));
 			ImGui::TableHeadersRow();
 			for (const auto& f : I::Fields()) {
 				if (!I::Supports(a_form, f.field)) {

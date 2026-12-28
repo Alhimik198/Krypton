@@ -367,7 +367,7 @@ namespace Krypton::UI::EffectsTabs
 					ImGui::TableSetupColumn(Tr("Preset"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
 					ImGui::TableSetupColumn(Tr("Group"), ImGuiTableColumnFlags_WidthFixed, 64.0f);
 					ImGui::TableSetupColumn(Tr("Does"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
-					ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, 100.0f);
+					ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, Widgets::ButtonsWidth({ Tr("All parts"), "x" }));
 					ImGui::TableHeadersRow();
 					for (int i = 0; i < static_cast<int>(presets.size()); ++i) {
 						const auto& mp = presets[i];
@@ -495,7 +495,7 @@ namespace Krypton::UI::EffectsTabs
 			if (ImGui::BeginTable("##texSlots", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
 				ImGui::TableSetupColumn("##slot", ImGuiTableColumnFlags_WidthFixed, 120.0f);
 				ImGui::TableSetupColumn("##file", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-				ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, 96.0f);
+				ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, Widgets::ButtonsWidth({ Tr("Choose...##tex"), "x" }));
 				for (std::size_t t = 0; t < Runtime::kTextureSlots; ++t) {
 					const auto*        ovNow = findPartByShape(info.index);
 					const std::string& cur = info.textures[t];

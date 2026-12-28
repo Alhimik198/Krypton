@@ -111,7 +111,7 @@ namespace Krypton::UI::EffectsTabs
 					ImGui::TableSetupColumn(Tr("Shader"), ImGuiTableColumnFlags_WidthStretch, 1.1f);
 					ImGui::TableSetupColumn(Tr("Group"), ImGuiTableColumnFlags_WidthFixed, 60.0f);
 					ImGui::TableSetupColumn(Tr("Plugin"), ImGuiTableColumnFlags_WidthStretch, 0.6f);
-					ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, 76.0f);
+					ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, Widgets::ButtonsWidth({ Tr("Add"), "+ " }));
 					ImGui::TableHeadersRow();
 					ImGuiListClipper clip;
 					clip.Begin(static_cast<int>(s_st.rows.size()));
@@ -163,7 +163,7 @@ namespace Krypton::UI::EffectsTabs
 					ImGui::TableSetupColumn(Tr("Shader"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
 					ImGui::TableSetupColumn(Tr("Group"), ImGuiTableColumnFlags_WidthFixed, 70.0f);
 					ImGui::TableSetupColumn(Tr("Plugin"), ImGuiTableColumnFlags_WidthFixed, 110.0f);
-					ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, 76.0f);
+					ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, Widgets::ButtonsWidth({ Tr("Add"), "+ " }));
 					ImGui::TableHeadersRow();
 					for (int i = 0; i < static_cast<int>(favs.size()); ++i) {
 						const auto&      f = favs[i];
@@ -210,7 +210,7 @@ namespace Krypton::UI::EffectsTabs
 					ImGui::TableSetupColumn(Tr("Distance"), ImGuiTableColumnFlags_WidthFixed, 64.0f);
 					ImGui::TableSetupColumn(Tr("On object"), ImGuiTableColumnFlags_WidthStretch, 0.85f);
 					ImGui::TableSetupColumn(Tr("Shader"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
-					ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, 76.0f);
+					ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, Widgets::ButtonsWidth({ Tr("Add"), "+ " }));
 					ImGui::TableHeadersRow();
 					for (int i = 0; i < static_cast<int>(a_snap.activeShaderHits.size()); ++i) {
 						const auto& h = a_snap.activeShaderHits[i];

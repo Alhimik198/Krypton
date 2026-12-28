@@ -4,6 +4,7 @@
 #include "Preview/PreviewSession.h"
 #include "UI/DiagnosticsUI.h"
 #include "UI/PanelRegistry.h"
+#include "UI/Settings.h"
 #include "UI/Theme.h"
 #include "Utils/FormUtils.h"
 #include "Vision/VisionConfig.h"
@@ -83,7 +84,10 @@ namespace Krypton::UI
 		bool cfgChanged = false;
 
 		const ImGuiViewport* vp = ImGui::GetMainViewport();
-		ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 18.0f, vp->WorkPos.y + 72.0f), ImGuiCond_FirstUseEver);
+		// Beside the left panel, not over it (its width: see BeginDock).
+		const auto& ui = Settings::GetSingleton()->Get();
+		const float dock = !ui.leftDockOpen ? 0.0f : ui.leftDockW > 0.0f ? ui.leftDockW : std::clamp(vp->WorkSize.x * 0.16f, 240.0f, 340.0f);
+		ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + dock + 18.0f, vp->WorkPos.y + ImGui::GetFrameHeight() * 2.0f + 40.0f), ImGuiCond_FirstUseEver);
 		ImGui::SetNextWindowSize(ImVec2(390.0f, 520.0f), ImGuiCond_FirstUseEver);
 		ImGui::SetNextWindowSizeConstraints(ImVec2(290.0f, 290.0f), ImVec2(900.0f, 950.0f));
 
@@ -92,7 +96,7 @@ namespace Krypton::UI
 		                                    (ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar);
 
 		bool open = true;
-		if (!ImGui::Begin(Tr("Radar###KryptonRadar"), a_panelOpen ? &open : nullptr, wflags)) {
+		if (!ImGui::Begin(Tr("Radar###KryptonRadarMap"), a_panelOpen ? &open : nullptr, wflags)) {
 			ImGui::End();
 			return;
 		}
@@ -156,8 +160,9 @@ namespace Krypton::UI
 			if (ImGui::SmallButton(Tr("Clear the path"))) {
 				Vision::NavPathfinder::GetSingleton()->Clear();
 			}
-			ImGui::SameLine();
+			ImGui::PushTextWrapPos(0.0f);
 			ImGui::TextColored(Theme::kMuted, "%s", Tr("Shift+click: walk there"));
+			ImGui::PopTextWrapPos();
 		} else {
 			ImGui::TextColored(Theme::kCyan, "%s", a_frame.cellName.c_str());
 		}

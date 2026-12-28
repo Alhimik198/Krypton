@@ -256,7 +256,7 @@ namespace Krypton::UI::EffectsTabs
 					ImGui::TableSetupColumn(Tr("Preset"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
 					ImGui::TableSetupColumn(Tr("Group"), ImGuiTableColumnFlags_WidthFixed, 70.0f);
 					ImGui::TableSetupColumn(Tr("Settings"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
-					ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, 110.0f);
+					ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, Widgets::ButtonsWidth({ Tr("Add"), Tr("Use"), "x" }));
 					ImGui::TableHeadersRow();
 					for (int i = 0; i < static_cast<int>(presets.size()); ++i) {
 						const auto& pr = presets[i];

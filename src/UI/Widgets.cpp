@@ -164,6 +164,85 @@ namespace Krypton::UI::Widgets
 	}
 
 	// ---------------------------------------------------------------------------------------------
+	float ButtonsWidth(std::initializer_list<const char*> a_labels)
+	{
+		const auto& st = ImGui::GetStyle();
+		float       w = 0.0f;
+		for (const auto* l : a_labels) {
+			w += ImGui::CalcTextSize(l, nullptr, true).x + st.FramePadding.x * 2.0f + st.ItemSpacing.x;
+		}
+		return w;
+	}
+
+	namespace
+	{
+		// Messages the engines build in English: the same sentence with its parts filled in.
+		constexpr const char* kStatusTemplates[] = {
+			TrN("3D rebuild queued."),
+			TrN("Cannot save transform: dynamic or invalid reference FormSpec."),
+			TrN("No asset variant selected."),
+			TrN("Nothing to save: the list is empty and there is no saved rule."),
+			TrN("Reference is gone."),
+			TrN("Target form could not be resolved."),
+			TrN("Target form has no plugin-qualified FormID (dynamic form?)."),
+			TrN("Blocked: Actors/NPCs are not supported for BOS Base Swap"),
+			TrN("Blocked: Dynamic reference (0xFF) cannot be saved into BOS INI"),
+			TrN("Blocked: Reference has no base object"),
+			TrN("No saved ENB light rule for '{}' ({})."),
+			TrN("No saved EffectShader rule for '{}'."),
+			TrN("No saved VFX rule for '{}' ({})."),
+			TrN("No saved material rule for '{}'."),
+			TrN("No saved sound rule for '{}'."),
+			TrN("No saved transform rule for '{}'."),
+			TrN("Reference '{}' is not loaded nearby (use TP to travel there)."),
+			TrN("Reloaded {} BOS INI files ({} rules)"),
+			TrN("Removed ENB light rule '{}' ({})."),
+			TrN("Removed EffectShader rule '{}' ({})."),
+			TrN("Removed VFX rule '{}' ({})."),
+			TrN("Removed material rule '{}' ({})."),
+			TrN("Removed sound rule '{}' ({})."),
+			TrN("Removed transform rule for '{}'."),
+			TrN("Restored active form -> {} ({})"),
+			TrN("Reverted mesh override (refreshed {} loaded ref(s))"),
+			TrN("Saved ENB light ({}, {} emitter(s)) for '{}' to {}"),
+			TrN("Saved material override ({} part(s), {}) for '{}'."),
+			TrN("Saved transform{}{} for '{}' to {}"),
+			TrN("Saved {} 3D sound(s){} ({}) for '{}'."),
+			TrN("Saved {} EffectShader(s) ({}) for '{}'."),
+			TrN("Saved {} VFX attachment(s) ({}) for '{}'."),
+			TrN("Saved {} reference + {} form mesh override(s) to {}"),
+			TrN("Scanned active EffectShaders: {} found"),
+			TrN("Scanned nearby 3D sounds: {} found"),
+			TrN("Scanned nearby FX: {} target + {} nearby object(s)"),
+			TrN("Snapped Z to {} (click Save to keep)"),
+		};
+
+		// The parts of a_text where a_template has {}; nullopt when it is another sentence.
+		std::optional<std::vector<std::string>> Fits(std::string_view a_text, std::string_view a_template)
+		{
+			std::vector<std::string> parts;
+			std::size_t              at = 0;
+			for (bool first = true;; first = false) {
+				const auto hole = a_template.find("{}");
+				const auto words = a_template.substr(0, hole);
+				std::size_t found = 0;
+				if (hole == std::string_view::npos && !first) {
+					if (a_text.size() < at + words.size() || !a_text.ends_with(words)) return std::nullopt;
+					found = a_text.size() - words.size();
+				} else {
+					found = a_text.find(words, at);
+				}
+				if (found == std::string_view::npos || (first && found != 0)) return std::nullopt;
+				if (!first) parts.emplace_back(a_text.substr(at, found - at));
+				at = found + words.size();
+				if (hole == std::string_view::npos) {
+					return at == a_text.size() ? std::optional{ parts } : std::nullopt;
+				}
+				a_template.remove_prefix(hole + 2);
+			}
+		}
+	}
+
 	std::string TranslateStatus(std::string_view a_status)
 	{
 		if (a_status.empty()) {
@@ -173,6 +252,23 @@ namespace Krypton::UI::Widgets
 		const char*       whole = Tr(s.c_str());
 		if (whole != s.c_str() && std::string_view(whole) != s) {
 			return whole;
+		}
+		for (const auto* tpl : kStatusTemplates) {
+			const char* tr = Tr(tpl);
+			if (tr == tpl) {
+				break;  // English
+			}
+			if (const auto parts = Fits(s, tpl); parts) {
+				std::string out(tr);
+				std::size_t from = 0;
+				for (const auto& p : *parts) {
+					const auto hole = out.find("{}", from);
+					if (hole == std::string::npos) break;
+					out.replace(hole, 2, p);
+					from = hole + p.size();
+				}
+				return out;
+			}
 		}
 		// "Prefix: details" -> translate the prefix only.
 		if (const auto colon = s.find(": "); colon != std::string::npos && colon < 48) {

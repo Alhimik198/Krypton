@@ -60,7 +60,10 @@ namespace Krypton::Runtime
 		std::int64_t          sortEpochMs{ 0 };
 	};
 
+	// Where Krypton keeps everything the player makes. The only place that knows it: no other code builds this
+	// path itself. (Languages come with the mod and are read from Data.)
 	std::filesystem::path GetKryptonDataDir();
+	std::filesystem::path GetBosFilePath();  // zz_Krypton_SWAP.ini, read by Base Object Swapper from Data
 	std::filesystem::path GetKryptonBackupDir();
 
 	std::filesystem::path    ResolveTargetPathForBackupPrefix(std::string_view a_prefix);

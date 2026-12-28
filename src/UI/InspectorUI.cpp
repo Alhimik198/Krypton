@@ -34,6 +34,9 @@
 #include "UI/ItemPanel.h"
 #include "KryptonVersion.h"
 
+
+#include <imgui_internal.h>
+
 namespace Krypton::UI
 {
 	namespace
@@ -157,6 +160,7 @@ namespace Krypton::UI
 					{ Tr("Left click"), Tr("select the object under the cursor") },
 					{ Tr("Mouse wheel"), Tr("next / previous object under the cursor (when several overlap)") },
 					{ Tr("Hold right button"), Tr("free look: walk and look around, the panel stays open") },
+					{ "Esc", Tr("close the open list, then the panel") },
 					{ "Ctrl+S", Tr("save all changes of the object") },
 					{ "Ctrl+Z / Ctrl+Y", Tr("undo / redo the last edit (saves, removals, moves, deletes)") },
 					{ "W / E / R / Q", Tr("gizmo: move / rotate / scale / off") },
@@ -1175,6 +1179,17 @@ namespace Krypton::UI
 		{
 			const ImGuiIO& io = ImGui::GetIO();
 			if (io.WantTextInput || Widgets::IsDialogOpen() || OverlayRenderer::GetSingleton()->IsFreeLook()) {
+				return;
+			}
+			// Esc: an open list or menu first, then the panel (which asks when something is unsaved). Build mode
+			// and the save window have an Esc of their own.
+			if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !Building::BuildMode::GetSingleton()->IsActive() && !BuildSave::IsOpen() &&
+				!ImGui::IsAnyMouseDown()) {
+				if (ImGui::GetCurrentContext()->OpenPopupStack.Size > 0) {
+					ImGui::ClosePopupToLevel(ImGui::GetCurrentContext()->OpenPopupStack.Size - 1, true);
+				} else {
+					InspectorUI::RequestClose();
+				}
 				return;
 			}
 			if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false) && DirtyCount(a_snap) > 0) {

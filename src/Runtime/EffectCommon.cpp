@@ -202,6 +202,8 @@ namespace Krypton::Runtime
 		return std::filesystem::path{ "Data" } / "SKSE" / "Plugins" / "Krypton";
 	}
 
+	std::filesystem::path GetBosFilePath() { return std::filesystem::path{ "Data" } / "zz_Krypton_SWAP.ini"; }
+
 	std::filesystem::path GetKryptonBackupDir()
 	{
 		return GetKryptonDataDir() / "Backups";
