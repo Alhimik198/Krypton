@@ -2284,6 +2284,15 @@ namespace Krypton::Preview
 		}
 	}
 
+	std::vector<Assets::MeshVariantResolver::Orphan> PreviewSession::UnusedMeshes()
+	{
+		std::unordered_set<std::string> keep;
+		for (const auto& r : Runtime::ModelSwapEngine::GetSingleton()->GetPersistentRecords()) {
+			keep.insert(FormUtils::ToLower(Assets::MeshVariantResolver::NormalizeModelPath(r.targetModel)));
+		}
+		return Assets::MeshVariantResolver::FindOrphans(keep);
+	}
+
 	void PreviewSession::CleanupUnusedPermanentMeshes()
 	{
 		std::unordered_set<std::string> keep;

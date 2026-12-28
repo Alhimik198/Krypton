@@ -1,4 +1,5 @@
 #include "Assets/MeshVariantResolver.h"
+#include "Building/BuildOutput.h"
 #include "Core/DataPlace.h"
 #include "Runtime/ModelSwapEngine.h"
 #include "Utils/FormUtils.h"
@@ -367,89 +368,97 @@ namespace Krypton::Assets
 		return removed;
 	}
 
+	std::vector<MeshVariantResolver::Orphan> MeshVariantResolver::FindOrphans(const std::unordered_set<std::string>& a_keepLowerModelPaths)
+	{
+		auto keep = a_keepLowerModelPaths;
+		for (const auto& r : Runtime::ModelSwapEngine::GetSingleton()->GetModRules()) {
+			keep.insert(FormUtils::ToLower(NormalizeModelPath(r.targetModel)));
+		}
+		const auto          meshesRoot = VirtualDataDir() / "meshes";
+		const auto          own = meshesRoot / kVariantRoot;
+		std::vector<Orphan> out;
+		std::error_code     ec;
+		if (!std::filesystem::exists(own, ec)) {
+			return out;
+		}
+
+		// Krypton's own places, as real folders.
+		const auto fold = [](const std::filesystem::path& a_p) {
+			std::error_code fec;
+			auto            s = FormUtils::ToLower(FormUtils::PathToUtf8(std::filesystem::absolute(a_p, fec).lexically_normal().make_preferred()));
+			while (!s.empty() && s.back() == '\\') {
+				s.pop_back();
+			}
+			return s;
+		};
+		std::vector<std::string> places;
+		for (const auto& root : { Core::DataPlace::Root(), Building::Output::RootFor(Building::Output::Place::Overwrite) }) {
+			if (const auto real = Building::Output::RealPath(root); !real.empty()) {
+				places.push_back(fold(real / "meshes" / kVariantRoot) + "\\");
+			}
+		}
+
+		const auto skipped = [&](const std::string& a_rel) {
+			for (const auto& sub : { std::string(kPreviewSubdir), std::string("_templates") }) {
+				if (a_rel.starts_with(FormUtils::ToLower(std::format("{}\\{}\\", kVariantRoot, sub)))) {
+					return true;
+				}
+			}
+			return false;
+		};
+		for (std::filesystem::recursive_directory_iterator it(own, std::filesystem::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+			std::error_code fec;
+			if (!it->is_regular_file(fec)) {
+				continue;
+			}
+			const auto rel = FormUtils::ToLower(NormalizeModelPath(FormUtils::PathToUtf8(std::filesystem::relative(it->path(), meshesRoot, fec))));
+			if (fec || skipped(rel) || keep.contains(rel)) {
+				continue;
+			}
+			Orphan o;
+			o.real = Building::Output::RealPath(it->path());
+			o.size = std::filesystem::file_size(it->path(), fec);
+			const auto where = o.real.empty() ? std::string{} : fold(o.real);
+			o.ours = !where.empty() && std::ranges::any_of(places, [&](const std::string& p) { return where.starts_with(p); });
+			if (o.real.empty()) {
+				o.real = it->path();
+			}
+			out.push_back(std::move(o));
+		}
+		return out;
+	}
+
 	std::size_t MeshVariantResolver::CleanupOrphanedPermanentFiles(
-		const std::unordered_set<std::string>& a_keep,
+		const std::unordered_set<std::string>& a_keepLowerModelPaths,
 		std::uintmax_t*                        a_outFreedBytes)
 	{
-		auto a_keepLowerModelPaths = a_keep;
-		for (const auto& r : Runtime::ModelSwapEngine::GetSingleton()->GetModRules()) {  // files of exported mods are not ours to clean
-			a_keepLowerModelPaths.insert(FormUtils::ToLower(NormalizeModelPath(r.targetModel)));
-		}
-		const auto      meshesRoot = VirtualDataDir() / "meshes";
-		const auto      inspRoot = meshesRoot / kVariantRoot;
+		std::size_t     removed = 0, left = 0;
+		std::uintmax_t  freed = 0;
 		std::error_code ec;
-		if (a_outFreedBytes) {
-			*a_outFreedBytes = 0;
-		}
-		if (!std::filesystem::exists(inspRoot, ec)) {
-			return 0;
-		}
-
-		const std::string previewPrefix = FormUtils::ToLower(std::format("{}\\{}\\", kVariantRoot, kPreviewSubdir));
-		const std::string templatesPrefix = FormUtils::ToLower(std::format("{}\\_templates\\", kVariantRoot));
-
-		std::vector<std::filesystem::path> filesToDelete;
-		std::vector<std::filesystem::path> dirs;
-		std::size_t                        keptCount = 0;
-
-		for (const auto& entry : std::filesystem::recursive_directory_iterator(
-				 inspRoot, std::filesystem::directory_options::skip_permission_denied, ec)) {
-			if (ec) {
-				break;
-			}
-			const auto rel = std::filesystem::relative(entry.path(), meshesRoot, ec);
-			const auto relNorm = FormUtils::ToLower(NormalizeModelPath(FormUtils::PathToUtf8(rel)));
-
-			if (relNorm == FormUtils::ToLower(std::format("{}\\{}", kVariantRoot, kPreviewSubdir)) ||
-				relNorm.starts_with(previewPrefix) ||
-				relNorm == FormUtils::ToLower(std::format("{}\\_templates", kVariantRoot)) ||
-				relNorm.starts_with(templatesPrefix)) {
+		for (const auto& o : FindOrphans(a_keepLowerModelPaths)) {
+			if (!o.ours) {
+				++left;
 				continue;
 			}
-
-			if (entry.is_directory(ec)) {
-				dirs.push_back(entry.path());
-				continue;
-			}
-			if (!entry.is_regular_file(ec)) {
-				continue;
-			}
-
-			if (a_keepLowerModelPaths.contains(relNorm)) {
-				++keptCount;
-				continue;
-			}
-			filesToDelete.push_back(entry.path());
-		}
-
-		std::size_t    removed = 0;
-		std::uintmax_t freedBytes = 0;
-		for (const auto& f : filesToDelete) {
-			const auto sz = std::filesystem::file_size(f, ec);
-			ec.clear();
-			if (std::filesystem::remove(f, ec)) {
+			if (std::filesystem::remove(o.real, ec) && !ec) {
 				++removed;
-				freedBytes += sz;
+				freed += o.size;
+				logger::info("[MeshVariantResolver] Deleted unused model copy '{}' ({} bytes).", FormUtils::PathToUtf8(o.real), o.size);
+				// Empty folders above it, up to meshes\Krypton.
+				for (auto dir = o.real.parent_path(); !FormUtils::IEquals(FormUtils::PathToUtf8(dir.filename()), kVariantRoot) && std::filesystem::is_empty(dir, ec) && !ec; dir = dir.parent_path()) {
+					if (!std::filesystem::remove(dir, ec)) {
+						break;
+					}
+				}
 			} else {
-				logger::warn("[MeshVariantResolver] Failed to remove unused permanent NIF '{}': {}",
-					FormUtils::PathToUtf8(f), ec.message());
-			}
-		}
-
-		std::ranges::sort(dirs, [](const auto& a, const auto& b) {
-			return a.native().size() > b.native().size();
-		});
-		for (const auto& d : dirs) {
-			if (std::filesystem::is_empty(d, ec)) {
-				std::filesystem::remove(d, ec);
+				logger::warn("[MeshVariantResolver] Could not delete unused model copy '{}': {}", FormUtils::PathToUtf8(o.real), ec.message());
 			}
 		}
 		if (a_outFreedBytes) {
-			*a_outFreedBytes = freedBytes;
+			*a_outFreedBytes = freed;
 		}
-		if (removed > 0) {
-			logger::info("[MeshVariantResolver] Cleaned {} unused permanent NIF(s) ({:.1f} KB), kept {} active.",
-				removed, static_cast<double>(freedBytes) / 1024.0, keptCount);
+		if (removed + left > 0) {
+			logger::info("[MeshVariantResolver] Unused model copies: {} deleted ({:.1f} KB), {} in other mods left alone.", removed, static_cast<double>(freed) / 1024.0, left);
 		}
 		return removed;
 	}

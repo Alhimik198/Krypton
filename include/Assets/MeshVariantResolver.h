@@ -50,6 +50,18 @@ namespace Krypton::Assets
 
 		// Removes permanent files under `Data\meshes\Krypton` (excluding `_preview` and `_templates`)
 		// whose normalized lowercase TESModel-relative path is not in `a_keepLowerModelPaths`.
+		// Model copies that no saved rule uses, by the place they really lie in. Only those in Krypton's own places
+		// (its data place and Overwrite) may be deleted; a file of any other mod, or one whose place is not known, is
+		// never touched: an exported or somebody else's mod can need it without a rule here naming it.
+		struct Orphan
+		{
+			std::filesystem::path real;
+			std::uintmax_t        size{ 0 };
+			bool                  ours{ false };
+		};
+		static std::vector<Orphan> FindOrphans(const std::unordered_set<std::string>& a_keepLowerModelPaths);
+
+		// Deletes the ones of FindOrphans() that are ours, each with a line in the log.
 		static std::size_t CleanupOrphanedPermanentFiles(
 			const std::unordered_set<std::string>& a_keepLowerModelPaths,
 			std::uintmax_t*                        a_outFreedBytes = nullptr);

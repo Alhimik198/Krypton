@@ -89,6 +89,9 @@ namespace Krypton::UI
 			return out;
 		}
 
+		std::mutex                                                      s_unusedLock;  // main thread -> render thread
+		std::optional<std::vector<Assets::MeshVariantResolver::Orphan>> s_unused;
+
 		std::string RefSpecOf(const BOS::InspectionReport& a_r)
 		{
 			return a_r.refBosSpec.empty() ? FormUtils::FormatHexFormID(a_r.refFormID) : a_r.refBosSpec;
@@ -1000,9 +1003,42 @@ namespace Krypton::UI
 			ImGui::Combo("##chgAxis", &s_filter, comboItems.c_str());
 			ImGui::SameLine(0.0f, 5.0f);
 			if (ImGui::SmallButton(Tr("Clean up files##chgClean"))) {
-				Widgets::Confirm(Tr("Delete unused model files?"),
-					Tr("Removes .nif copies in Data\\meshes\\Krypton that no saved model rule uses any more."),
-					Tr("Delete files"), []() { Queue([]() { Session()->CleanupUnusedPermanentMeshes(); }); });
+				Queue([]() {
+					auto             list = Preview::PreviewSession::UnusedMeshes();
+					std::scoped_lock lk(s_unusedLock);
+					s_unused = std::move(list);
+				});
+			}
+			{
+				std::optional<std::vector<Assets::MeshVariantResolver::Orphan>> found;
+				{
+					std::scoped_lock lk(s_unusedLock);
+					found.swap(s_unused);
+				}
+				if (found) {
+					std::string mine, foreign;
+					std::size_t nMine = 0, nForeign = 0;
+					for (const auto& o : *found) {
+						auto&       text = o.ours ? mine : foreign;
+						const auto  n = ++(o.ours ? nMine : nForeign);
+						if (n <= 10) {
+							text += std::format("\n{}  ({:.1f} KB)", FormUtils::PathToUtf8(o.real), static_cast<double>(o.size) / 1024.0);
+						} else if (n == 11) {
+							text += "\n...";
+						}
+					}
+					if (nMine == 0) {
+						Widgets::Notify(nForeign == 0 ? std::string(Tr("No unused model files.")) :
+						                                TrF("Nothing to delete: the {} unused model file(s) lie in other mods and are left alone.", nForeign));
+					} else {
+						auto body = TrF("No saved rule uses these {} model copies in Krypton's own folders:", nMine) + mine;
+						if (nForeign > 0) {
+							body += "\n\n" + TrF("{} more lie in other mods and are left alone:", nForeign) + foreign;
+						}
+						Widgets::Ask(Tr("Delete unused model files?"), body,
+							{ Widgets::DialogChoice{ Tr("Delete files"), []() { Queue([]() { Session()->CleanupUnusedPermanentMeshes(); }); }, true, false } });
+					}
+				}
 			}
 			Widgets::Tooltip(Tr("Delete model copies that Krypton made earlier but no rule uses any more."));
 			ImGui::SameLine(0.0f, 4.0f);
