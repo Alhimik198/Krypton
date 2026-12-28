@@ -1,5 +1,6 @@
 #include "Building/Favorites.h"
 #include "Building/BuildOutput.h"
+#include "Core/DataPlace.h"
 #include "Runtime/EffectCommon.h"
 #include "Utils/FormUtils.h"
 
@@ -10,7 +11,7 @@ namespace Krypton::Building
 	namespace
 	{
 		std::filesystem::path ReadPath() { return Runtime::GetKryptonDataDir() / "BuildFavorites.json"; }
-		std::filesystem::path WritePath() { return Output::PathFor(std::filesystem::path{ "SKSE" } / "Plugins" / "Krypton" / "BuildFavorites.json"); }
+		std::filesystem::path WritePath() { return ReadPath(); }
 
 		std::string SpecOf(RE::FormID a_base) { return FormUtils::FormatBosFormSpec(RE::TESForm::LookupByID(a_base)); }
 	}
@@ -56,6 +57,9 @@ namespace Krypton::Building
 		auto& arr = j["groups"] = nlohmann::json::array();
 		for (const auto& g : groups_) {
 			arr.push_back({ { "name", g.name }, { "objects", g.specs } });
+		}
+		if (!Core::DataPlace::CanWrite()) {
+			return;
 		}
 		const auto path = WritePath();
 		try {

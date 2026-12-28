@@ -4,6 +4,7 @@
 #include "UI/Localization.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
+#include "Utils/FormUtils.h"
 #include "Vision/ViewStats.h"
 #include "Vision/VisionConfig.h"
 
@@ -291,7 +292,8 @@ namespace Krypton::UI::PluginHighlight
 				}
 				const RE::TESFile* file = nullptr;
 				if (!a_ref->IsDynamicForm()) {
-					file = a_ref->GetFile(a_lastChange ? -1 : 0);
+					// The one that added it by its form id: the engine often keeps only the winner in the file list.
+					file = a_lastChange ? a_ref->GetFile(-1) : FormUtils::GetMasterFile(a_ref);
 					if (!file) {
 						return RE::BSContainer::ForEachResult::kContinue;
 					}

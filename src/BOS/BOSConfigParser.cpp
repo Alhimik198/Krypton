@@ -1,4 +1,5 @@
 #include "BOS/BOSConfigParser.h"
+#include "Runtime/EffectCommon.h"
 #include "Utils/FormUtils.h"
 
 namespace Krypton::BOS
@@ -63,6 +64,13 @@ namespace Krypton::BOS
 			}
 		} catch (const std::exception& e) {
 			logger::error("[BOSConfigParser] LoadAll directory scan exception: {}", e.what());
+		}
+
+		// Krypton's own file is read where it is written: Data may still show an older copy (Core/DataPlace.h).
+		const auto own = Runtime::GetBosFilePath();
+		std::erase_if(iniPaths, [&](const auto& p) { return FormUtils::IEquals(FormUtils::PathToUtf8(p.filename()), FormUtils::PathToUtf8(own.filename())); });
+		if (std::error_code ownEc; std::filesystem::exists(own, ownEc)) {
+			iniPaths.push_back(own);
 		}
 
 		std::sort(iniPaths.begin(), iniPaths.end(), [](const auto& a, const auto& b) {

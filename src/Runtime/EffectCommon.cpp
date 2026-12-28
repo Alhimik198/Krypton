@@ -1,4 +1,5 @@
 #include "Runtime/EffectCommon.h"
+#include "Core/DataPlace.h"
 
 #include "Utils/FormUtils.h"
 
@@ -199,10 +200,11 @@ namespace Krypton::Runtime
 
 	std::filesystem::path GetKryptonDataDir()
 	{
-		return std::filesystem::path{ "Data" } / "SKSE" / "Plugins" / "Krypton";
+		return Core::DataPlace::WorkDir();
 	}
 
-	std::filesystem::path GetBosFilePath() { return std::filesystem::path{ "Data" } / "zz_Krypton_SWAP.ini"; }
+	std::filesystem::path GetBosFilePath() { return Core::DataPlace::BosFile(); }
+	std::filesystem::path GetKryptonSettingsDir() { return Core::DataPlace::SettingsDir(); }
 
 	std::filesystem::path GetKryptonBackupDir()
 	{
@@ -304,7 +306,7 @@ namespace Krypton::Runtime
 		for (const auto& s : kBackupSpecs) {
 			if (FormUtils::IEquals(a_prefix, s.prefix)) {
 				return s.inDataRoot ?
-						   (std::filesystem::path{ "Data" } / s.targetDisplay) :
+						   GetBosFilePath() :
 						   (GetKryptonDataDir() / s.targetDisplay);
 			}
 		}
@@ -539,6 +541,10 @@ namespace Krypton::Runtime
 		std::string_view             a_content,
 		std::string&                 a_outError)
 	{
+		if (!Core::DataPlace::CanWrite()) {
+			a_outError = Core::DataPlace::kOffText;
+			return false;
+		}
 		std::error_code ec;
 		const bool      existed = std::filesystem::exists(a_path, ec);
 		if (!WriteTextAtomicImpl(a_path, a_backupDir, a_backupPrefix, a_content, a_outError)) {
@@ -547,6 +553,9 @@ namespace Krypton::Runtime
 		}
 		logger::info("[Save] Wrote '{}' ({} bytes{}).", FormUtils::PathToUtf8(a_path), a_content.size(),
 			existed ? (a_backupDir.empty() ? ", replaced" : ", previous version backed up") : ", new file");
+		if (a_path == GetBosFilePath()) {
+			Core::DataPlace::AfterBosWrite();
+		}
 		return true;
 	}
 

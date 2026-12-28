@@ -1,12 +1,14 @@
 #include "PCH.h"
 #include "Core/MainTask.h"
 #include "API/SpfBridge.h"
+#include "Core/DataPlace.h"
 #include "Core/SaveGuard.h"
 
 #include "KryptonVersion.h"
 
 #include "Assets/BsaIndex.h"
 #include "Building/BuildMode.h"
+#include "Building/BuildOutput.h"
 #include "Building/Favorites.h"
 #include "Building/PlacementStore.h"
 #include "Assets/EffectLibrary.h"
@@ -248,6 +250,11 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	});
 
 	SKSE::Init(a_skse, { .log = false });  // Krypton.log is opened above by InitializeLog()
+	{
+		auto [mods, overwrite] = Krypton::MO2::ModIndex::PeekFolders();
+		Krypton::Core::DataPlace::Init({ std::move(mods), std::move(overwrite), "Data",
+			[](const std::filesystem::path& a_rel) { return Krypton::Building::Output::RealPath(std::filesystem::path{ "Data" } / a_rel); } });
+	}
 	Krypton::Building::ApplyPendingPlugins();  // plugins rewritten while the game had them loaded
 	SKSE::AllocTrampoline(256);  // ProcessInputQueue + Renderer::End call hooks
 	// Overlay hook now (not at kDataLoaded): hooks on the same call chain run in reverse install

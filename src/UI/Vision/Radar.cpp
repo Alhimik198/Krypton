@@ -88,8 +88,8 @@ namespace Krypton::UI
 		const auto& ui = Settings::GetSingleton()->Get();
 		const float dock = !ui.leftDockOpen ? 0.0f : ui.leftDockW > 0.0f ? ui.leftDockW : std::clamp(vp->WorkSize.x * 0.16f, 240.0f, 340.0f);
 		ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + dock + 18.0f, vp->WorkPos.y + ImGui::GetFrameHeight() * 2.0f + 40.0f), ImGuiCond_FirstUseEver);
-		ImGui::SetNextWindowSize(ImVec2(390.0f, 520.0f), ImGuiCond_FirstUseEver);
-		ImGui::SetNextWindowSizeConstraints(ImVec2(290.0f, 290.0f), ImVec2(900.0f, 950.0f));
+		ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 27.0f, 540.0f), ImGuiCond_FirstUseEver);
+		ImGui::SetNextWindowSizeConstraints(ImVec2(290.0f, 290.0f), ImVec2(1100.0f, 1000.0f));
 
 		const ImGuiWindowFlags wflags = a_panelOpen ?
 		                                    ImGuiWindowFlags_NoCollapse :

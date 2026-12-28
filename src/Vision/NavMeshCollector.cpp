@@ -173,26 +173,29 @@ namespace Krypton::Vision
 					allTris.push_back(nt);
 				}
 
-				if (a_wantCover && !nm->coverArray.empty()) {
-					for (const auto& ce : nm->coverArray) {
-						if (ce.data == 0) continue;
-						if (ce.vertices[0] >= verts.size() || ce.vertices[1] >= verts.size()) continue;
-						const auto& va = verts[ce.vertices[0]].location;
-						const auto& vb = verts[ce.vertices[1]].location;
-						const float mx = (va.x + vb.x) * 0.5f - a_playerPos.x;
-						const float my = (va.y + vb.y) * 0.5f - a_playerPos.y;
-						const float mz = (va.z + vb.z) * 0.5f - a_playerPos.z;
-						if (mx * mx + my * my + mz * mz > maxDistSq) continue;
+				// Cover lies on two of a triangle's edges, 6 bits each: height, then left and right side. (The mesh's
+				// coverArray does not hold the two ends of an edge.)
+				if (a_wantCover) {
+					for (const auto& t : tris) {
+						const auto bits = static_cast<std::uint16_t>(t.traversalFlags.underlying());
+						for (int e = 0; e < 2 && a_out.coverEdges.size() < 400; ++e) {
+							const auto cover = static_cast<std::uint32_t>(bits >> (e * 6)) & 0x3Fu;
+							if ((cover & 0xFu) == 0 || t.vertices[e] >= verts.size() || t.vertices[e + 1] >= verts.size()) continue;
+							const auto& va = verts[t.vertices[e]].location;
+							const auto& vb = verts[t.vertices[e + 1]].location;
+							const float mx = (va.x + vb.x) * 0.5f - a_playerPos.x;
+							const float my = (va.y + vb.y) * 0.5f - a_playerPos.y;
+							const float mz = (va.z + vb.z) * 0.5f - a_playerPos.z;
+							if (mx * mx + my * my + mz * mz > maxDistSq) continue;
 
-						VisionNavCoverEdge outCe{};
-						outCe.a[0] = va.x; outCe.a[1] = va.y; outCe.a[2] = va.z + 2.5f;
-						outCe.b[0] = vb.x; outCe.b[1] = vb.y; outCe.b[2] = vb.z + 2.5f;
-						const std::uint32_t coverVal = (ce.data & 0xFu);
-						outCe.height = std::clamp(20.0f + static_cast<float>(coverVal) * 4.0f, 20.0f, 72.0f);
-						outCe.left = (ce.data & (1u << 4)) != 0;
-						outCe.right = (ce.data & (1u << 5)) != 0;
-						a_out.coverEdges.push_back(outCe);
-						if (a_out.coverEdges.size() >= 400) break;
+							VisionNavCoverEdge outCe{};
+							outCe.a[0] = va.x; outCe.a[1] = va.y; outCe.a[2] = va.z + 2.5f;
+							outCe.b[0] = vb.x; outCe.b[1] = vb.y; outCe.b[2] = vb.z + 2.5f;
+							outCe.height = std::clamp(static_cast<float>(cover & 0xFu) * 16.0f, 16.0f, 240.0f);
+							outCe.left = (cover & 0x10u) != 0;
+							outCe.right = (cover & 0x20u) != 0;
+							a_out.coverEdges.push_back(outCe);
+						}
 					}
 				}
 			}

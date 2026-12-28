@@ -1,6 +1,7 @@
 #include "UI/InspectorUI.h"
 #include "Building/PlacementStore.h"
 #include "Building/BuildMode.h"
+#include "UI/DataPlaceUI.h"
 #include "UI/DiagnosticsUI.h"
 #include "UI/BuildUI.h"
 #include "UI/ViewModesUI.h"
@@ -1577,6 +1578,7 @@ namespace Krypton::UI
 
 		if (ui.leftDockOpen) {
 			if (BeginDock("##KryptonLeft", true, ui.leftDockW, top, bottom)) {
+				DataPlaceUI::DrawNotice();
 				DrawFindBlock(snap);
 				reg->DrawNavigator(ctx);
 				ImGui::Spacing();
@@ -1611,5 +1613,6 @@ namespace Krypton::UI
 		}
 		Widgets::DrawDialogs();
 		ImGui::End();
+		DataPlaceUI::DrawWindow();
 	}
 }

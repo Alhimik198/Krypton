@@ -1,4 +1,5 @@
 ﻿#include "Building/PlacementStore.h"
+#include "Core/DataPlace.h"
 #include "History/EditHistory.h"
 #include "Runtime/EffectCommon.h"
 #include "UI/Localization.h"
@@ -395,6 +396,9 @@ namespace Krypton::Building
 
 	std::string PlacementStore::ValidateSetName(const SaveRequest& a_req) const
 	{
+		if (!Core::DataPlace::CanWrite()) {
+			return Core::DataPlace::kOffText;
+		}
 		const auto& n = a_req.name;
 		if (n.empty()) {
 			return UI::TrN("Enter a name.");

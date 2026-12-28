@@ -1,4 +1,5 @@
 #include "Items/ItemForge.h"
+#include "UI/DataPlaceUI.h"
 #include "UI/ItemPanel.h"
 #include "Building/BuildCatalog.h"
 #include "Building/BuildMode.h"
@@ -790,7 +791,7 @@ namespace Krypton::UI
 				return;
 			}
 			constexpr auto kFlags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV;
-			if (!ImGui::BeginTable("##buildPlacedT", 4, kFlags, ImVec2(0.0f, std::min(220.0f, 26.0f * (rows.size() + 1.5f))))) {
+			if (!ImGui::BeginTable("##buildPlacedT", 4, kFlags, ImVec2(0.0f, std::clamp(ImGui::GetContentRegionAvail().y - 4.0f, 160.0f, ImGui::GetFrameHeightWithSpacing() * (rows.size() + 1.5f) + 160.0f)))) {
 				return;
 			}
 			ImGui::TableSetupScrollFreeze(0, 1);
@@ -828,7 +829,10 @@ namespace Krypton::UI
 				}
 				ImGui::EndDisabled();
 				ImGui::SameLine();
-				if (Widgets::DangerButton(Tr("Remove##pl"), ImVec2(0, 0), true)) {
+				// The next row moves under the mouse: the second click of a double click must not take it too.
+				static double s_removedAt = -1.0;
+				if (Widgets::DangerButton(Tr("Remove##pl"), ImVec2(0, 0), true) && ImGui::GetTime() - s_removedAt > 0.6) {
+					s_removedAt = ImGui::GetTime();
 					Core::QueueMainTask([id = row.data.id]() { B::PlacementStore::GetSingleton()->Remove(id); });
 				}
 				ImGui::PopID();
@@ -892,30 +896,8 @@ namespace Krypton::UI
 			Widgets::Tooltip(Tr("Before uninstalling Krypton: turn this on, then save the game. The save then holds none of the placed objects. "
 			                    "They come back after a restart or when you place something."));
 
-			// Where new files go.
-			namespace O = B::Output;
 			ImGui::Separator();
-			ImGui::TextUnformatted(Tr("New build files (sets, plugins, favorites) are written to:"));
-			if (O::HasMO2()) {
-				const auto place = O::GetPlace();
-				const auto modDir = O::KryptonModDir();
-				if (ImGui::RadioButton(Tr("MO2 Overwrite folder"), place == O::Place::Overwrite)) {
-					Core::QueueMainTask([]() { B::PlacementStore::GetSingleton()->SetOutputPlace(static_cast<int>(O::Place::Overwrite)); });
-				}
-				Widgets::Tooltip(FormUtils::PathToUtf8(O::RootFor(O::Place::Overwrite)).c_str());
-				ImGui::BeginDisabled(modDir.empty());
-				if (ImGui::RadioButton(Tr("Krypton's mod folder"), place == O::Place::KryptonMod)) {
-					Core::QueueMainTask([]() { B::PlacementStore::GetSingleton()->SetOutputPlace(static_cast<int>(O::Place::KryptonMod)); });
-				}
-				ImGui::EndDisabled();
-				Widgets::Tooltip(modDir.empty() ? Tr("Krypton's mod folder was not found.") : FormUtils::PathToUtf8(modDir).c_str());
-				ImGui::PushTextWrapPos(0.0f);
-				ImGui::TextColored(Theme::kMuted, "%s",
-					Tr("A file that already exists is always updated where it is. Files written into a mod folder show up in MO2 after a refresh."));
-				ImGui::PopTextWrapPos();
-			} else {
-				ImGui::TextColored(Theme::kMuted, "%s", Tr("Data (no Mod Organizer found)"));
-			}
+			DataPlaceUI::DrawLine();
 
 			ImGui::Separator();
 			if (ImGui::Button(Tr("Delete saved thumbnails"))) {

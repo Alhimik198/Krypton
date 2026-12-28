@@ -218,6 +218,23 @@ namespace Krypton::MO2
 		}
 	}
 
+	std::pair<std::filesystem::path, std::filesystem::path> ModIndex::PeekFolders()
+	{
+		ModIndex look;
+		try {
+			if (!look.LoadFromConfigIni() && !look.AutoDetect()) {
+				return {};
+			}
+		} catch (const std::exception& e) {
+			logger::error("[ModIndex] Looking for Mod Organizer failed: {}", e.what());
+			return {};
+		}
+		if (look.overwriteDir_.empty() && !look.modsDir_.empty() && DirExists(look.modsDir_.parent_path() / "overwrite")) {
+			look.overwriteDir_ = look.modsDir_.parent_path() / "overwrite";
+		}
+		return { look.modsDir_, look.overwriteDir_ };
+	}
+
 	bool ModIndex::LoadFromConfigIni()
 	{
 		const std::filesystem::path cfg{ "Data\\SKSE\\Plugins\\Krypton.ini" };

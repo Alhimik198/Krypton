@@ -3,6 +3,7 @@
 #include "Building/BuildCatalog.h"
 #include "Building/BuildMode.h"
 #include "Building/PlacementStore.h"
+#include "Core/DataPlace.h"
 #include "Core/MainTask.h"
 #include "History/EditHistory.h"
 #include "Preview/PreviewSession.h"
@@ -652,7 +653,39 @@ namespace Krypton::API::SpfBridge
 			Fail("bad_args", "'do' must be one of: state, start, stop, base, place, place_ghost, pose, pin, undo, redo, list, remove, sets, use_set, new_set, delete_set, check, save");
 		}
 
+		// ------------------------------------------------------------------ data
+
+		json Data(const json& a_args, std::size_t)
+		{
+			namespace P = Core::DataPlace;
+			const auto what = Text(a_args, "do").value_or("state");
+			if (what == "move") {
+				const auto to = Text(a_args, "to").value_or("");
+				if (to != "overwrite" && to != "mod") {
+					Fail("bad_args", "'to' is overwrite or mod");
+				}
+				const auto err = OnMain([to, name = Text(a_args, "name").value_or("Krypton Data")]() {
+					return json(P::Move(to == "mod" ? P::Kind::Mod : P::Kind::Overwrite, name));
+				}).get<std::string>();
+				if (!err.empty()) {
+					Fail("failed", err);
+				}
+			} else if (what != "state") {
+				Fail("bad_args", "'do' is state or move");
+			}
+			const auto i = P::Get();
+			json       others = json::array();
+			for (const auto& o : i.others) {
+				others.push_back(FormUtils::PathToUtf8(o));
+			}
+			constexpr const char* kStates[] = { "old", "ready", "waiting", "off", "conflict" };
+			constexpr const char* kKinds[] = { "data", "overwrite", "mod" };
+			return { { "state", kStates[static_cast<int>(i.state)] }, { "kind", kKinds[static_cast<int>(i.kind)] }, { "mod", i.mod }, { "root", FormUtils::PathToUtf8(i.root) },
+				{ "folder", FormUtils::PathToUtf8(P::SettingsDir()) }, { "bos_file", FormUtils::PathToUtf8(P::BosFile()) }, { "can_write", P::CanWrite() }, { "can_choose", i.canChoose }, { "others", others } };
+		}
+
 		constexpr Command kCommands[] = {
+			{ "data", "Where Krypton keeps the player's work, and moving it to Overwrite or a mod of its own.", R"({"do":"str?","to":"str?","name":"str?"})", &Data },
 			{ "view", "The view modes and the radar: what is on and what the last scan found, or switch them for a test.",
 				R"({"do":"str?","mode":"str?","on":"bool?","distance":"float?","settings":"dict?","details":"bool?"})", &View },
 			{ "build", "Build mode: take an object, place and pose it, undo, and save to a set of the tester's own.",

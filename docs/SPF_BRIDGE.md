@@ -28,6 +28,7 @@
 | `build` | `do?` и его аргументы, см. ниже | |
 | `edit` | `do?`, `form_id` и поза, см. ниже | положение, `unsaved`, `saved`, `deleted`, `placed`, `made_here` |
 | `rule` | `kind`, `do?`, `form_id?`, `scope?`, `key?`, `params?` | `rule`, `saved`, `unsaved`, `made_here`, `status` |
+| `data` | `do?` (`state`, `move`), `to?` (`overwrite`, `mod`), `name?` | `state` (`old`, `ready`, `waiting`, `off`, `conflict`), `kind`, `mod`, `folder`, `bos_file`, `can_write`, `others` |
 | `log` | `lines?` (1-500, по умолчанию 30), `all?`, `filter?` | `matching`, `lines`: предупреждения и ошибки из `Krypton.log`; `all: true` — любые строки |
 
 ### state, panel, select

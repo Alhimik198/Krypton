@@ -2,6 +2,7 @@
 
 #include "API/SpfPluginApi.h"
 #include "Building/BuildMode.h"
+#include "Core/DataPlace.h"
 #include "Core/MainTask.h"
 #include "KryptonVersion.h"
 #include "Preview/PreviewSession.h"
@@ -484,6 +485,9 @@ namespace Krypton::API::SpfBridge
 
 		void WriteMadeLocked()
 		{
+			if (!Core::DataPlace::CanWrite()) {
+				return;
+			}
 			json j;
 			for (std::size_t i = 0; i < kMadeNames.size(); ++i) {
 				j[kMadeNames[i]] = g_made.lists[i];

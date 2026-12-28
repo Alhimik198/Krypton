@@ -11,7 +11,7 @@ namespace Krypton::UI
 	{
 		std::filesystem::path SettingsPath()
 		{
-			return Runtime::GetKryptonDataDir() / "Krypton_Settings.json";
+			return Runtime::GetKryptonSettingsDir() / "Krypton_Settings.json";
 		}
 	}
 

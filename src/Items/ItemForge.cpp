@@ -38,7 +38,7 @@ namespace Krypton::Items
 		};
 
 		std::filesystem::path ReadPath() { return Runtime::GetKryptonDataDir() / "Krypton_Items.json"; }
-		std::filesystem::path WritePath() { return Building::Output::PathFor(std::filesystem::path{ "SKSE" } / "Plugins" / "Krypton" / "Krypton_Items.json"); }
+		std::filesystem::path WritePath() { return ReadPath(); }
 
 		std::optional<Field> FieldByKey(std::string_view a_key)
 		{

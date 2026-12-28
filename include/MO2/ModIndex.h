@@ -53,6 +53,8 @@ namespace Krypton::MO2
 
 		Source                       GetSource() const { return source_; }
 		const std::filesystem::path& GetModsDir() const { return modsDir_; }
+		// The mods and Overwrite folders alone, without reading any mod: for the plugin load, before Initialize().
+		static std::pair<std::filesystem::path, std::filesystem::path> PeekFolders();
 		const std::filesystem::path& GetProfileDir() const { return profileDir_; }
 		const std::filesystem::path& GetOverwriteDir() const { return overwriteDir_; }
 		const std::filesystem::path& GetGameDir() const { return gameDir_; }

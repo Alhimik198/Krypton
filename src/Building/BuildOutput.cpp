@@ -1,4 +1,5 @@
 #include "Building/BuildOutput.h"
+#include "Core/DataPlace.h"
 #include "MO2/ModIndex.h"
 #include "Utils/FormUtils.h"
 
@@ -93,6 +94,9 @@ namespace Krypton::Building::Output
 
 	std::filesystem::path RootFor(Place a_place)
 	{
+		if (Core::DataPlace::Get().canChoose && Core::DataPlace::Get().state != Core::DataPlace::State::Old) {
+			return Core::DataPlace::Root();  // the place the player chose
+		}
 		if (HasMO2()) {
 			if (a_place == Place::KryptonMod && !KryptonModDir().empty()) {
 				return KryptonModDir();

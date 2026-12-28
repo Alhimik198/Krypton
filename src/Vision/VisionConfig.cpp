@@ -10,7 +10,7 @@ namespace Krypton::Vision
 	{
 		std::filesystem::path ConfigPath()
 		{
-			return Runtime::GetKryptonDataDir() / "Krypton_ViewModes.json";
+			return Runtime::GetKryptonSettingsDir() / "Krypton_ViewModes.json";
 		}
 
 		std::int64_t NowMs()

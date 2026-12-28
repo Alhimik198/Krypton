@@ -15,7 +15,7 @@ namespace Krypton::Diagnostics
 			return false;
 		}
 		try {
-			const auto      dir = Runtime::GetKryptonDataDir() / "Audits";
+			const auto      dir = Runtime::GetKryptonSettingsDir() / "Audits";
 			std::error_code ec;
 			std::filesystem::create_directories(dir, ec);
 			const auto stamp = FormUtils::FormatFilenameTimestampNow();

@@ -1,5 +1,6 @@
 #include "Building/BuildOutput.h"
 #include "Building/PlacementStore.h"
+#include "Core/DataPlace.h"
 #include "Runtime/EffectCommon.h"
 #include "UI/Localization.h"
 #include "Utils/FormUtils.h"
@@ -86,6 +87,9 @@ namespace Krypton::Building
 
 		bool WriteJson(const std::filesystem::path& a_path, const nlohmann::json& a_j)
 		{
+			if (!Core::DataPlace::CanWrite()) {
+				return false;
+			}
 			try {
 				std::filesystem::create_directories(a_path.parent_path());
 				auto tmp = a_path;
@@ -132,7 +136,7 @@ namespace Krypton::Building
 		// Where a file of the Placements folder is written (see BuildOutput.h).
 		std::filesystem::path WritePath(const std::string& a_file)
 		{
-			return Output::PathFor(std::filesystem::path{ "SKSE" } / "Plugins" / "Krypton" / "Placements" / a_file);
+			return PlacementStore::Folder() / a_file;
 		}
 	}
 
@@ -144,6 +148,9 @@ namespace Krypton::Building
 
 	std::string PlacementStore::DeleteSet(const std::string& a_name, std::string& a_note)
 	{
+		if (!Core::DataPlace::CanWrite()) {
+			return Core::DataPlace::kOffText;
+		}
 		std::vector<std::string> ids;
 		SetKind                  kind{};
 		{

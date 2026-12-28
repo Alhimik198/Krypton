@@ -178,6 +178,12 @@ namespace Krypton::UI::Widgets
 	{
 		// Messages the engines build in English: the same sentence with its parts filled in.
 		constexpr const char* kStatusTemplates[] = {
+			TrN("The mod with Krypton's data is switched off in Mod Organizer: nothing can be saved."),
+			TrN("This cannot be the name of a folder."),
+			TrN("A mod of this name exists already."),
+			TrN("Mod Organizer was not found."),
+			TrN("Krypton's folder could not be read."),
+			TrN("The files could not be copied; nothing was changed. ({})"),
 			TrN("3D rebuild queued."),
 			TrN("Cannot save transform: dynamic or invalid reference FormSpec."),
 			TrN("No asset variant selected."),
