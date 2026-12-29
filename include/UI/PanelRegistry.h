@@ -2,13 +2,16 @@
 
 #include "Preview/PreviewSession.h"
 
-// Layout: top bar (menus + toolbar), left dock (find an object + the section navigator), right dock
-// (only the section picked on the left), bottom bar (Save / Discard / status). The middle of the screen stays free for the
-// game, so objects can be clicked and the gizmo dragged.
+// Layout: top bar (menus + toolbar), left dock (find an object, recent ones), right dock, bottom bar
+// (Save / Discard / status). The middle of the screen stays free for the game, so objects can be
+// clicked and the gizmo dragged.
 //
-// Every section is registered here, so a new feature is one Add() call: an id, a group (heading in
-// the navigator), an order, when it is offered and a draw function. It then shows up in the
-// navigator (with its count and unsaved mark) and in the right dock.
+// The right dock is in one of two modes. Properties: the sections of the selected object, all of them
+// as buttons above the open one. Building: the catalog and everything for placing objects. The panel
+// always opens in Properties. View modes have a window of their own and work in both.
+//
+// Every section is registered here, so a new feature is one Add() call: an id, a group, an order, a
+// place, when it is offered and a draw function.
 //
 //   PanelRegistry::GetSingleton()->Add({ .id = "MyTool", .group = TrN(<group>), .title = TrN(<title>),
 //       .order = 650, .needs = PanelNeeds::Target, .draw = [](const PanelContext& c) { ... } });
@@ -26,6 +29,15 @@ namespace Krypton::UI
 		NoTarget  // only while nothing is selected
 	};
 
+	// Where a section is shown.
+	enum class PanelPlace : std::uint8_t
+	{
+		Main,   // a button of its own above the section
+		More,   // in the list under "More" (rarely needed)
+		Build,  // the building mode: fills the right dock
+		Window  // a window over the scene, in either mode
+	};
+
 	struct PanelContext
 	{
 		const Preview::SessionSnapshot& snap;
@@ -35,11 +47,12 @@ namespace Krypton::UI
 	struct PanelDesc
 	{
 		std::string id;                  // stable; ImGui id and remembered selection
-		const char* group{ "" };         // navigator heading (sections of one group sit together)
+		const char* group{ "" };         // what the section belongs to ("Object": the selected object)
 		const char* title{ "" };
 		const char* tooltip{ nullptr };
-		int         order{ 0 };          // ascending, top to bottom
+		int         order{ 0 };          // ascending
 		PanelNeeds  needs{ PanelNeeds::Always };
+		PanelPlace  place{ PanelPlace::Main };
 
 		std::function<int(const PanelContext&)>  badge;  // > 0: count shown next to the title
 		std::function<bool(const PanelContext&)> dirty;  // true: marked "*" (unsaved changes)
@@ -71,29 +84,40 @@ namespace Krypton::UI
 		void Add(PanelDesc a_panel);
 		void AddToolbar(ToolbarItem a_item);
 
-		// Sections available now, sorted by order.
+		// Sections of the properties mode available now, sorted by order.
 		std::vector<const PanelDesc*>   Visible(const PanelContext& a_ctx) const;
 		const std::vector<PanelDesc>&   All() const { return panels_; }
 		std::vector<const ToolbarItem*> Toolbar(ToolbarAlign a_align) const;
 
-		// The open section. Kept valid: falls back to the first available one.
-		const std::string& Selected() const { return selected_; }
-		void               Select(std::string_view a_id) { selected_ = a_id; }
+		// The open section; "BuildTab" in the building mode.
+		const std::string& Selected() const;
+		// Shows a section wherever it lives: switches the mode, or opens its window.
+		void Select(std::string_view a_id);
 		// The section to show for the object being picked (or the one already picked).
-		void SelectForTarget(std::string_view a_id)
-		{
-			lastTargetSection_ = a_id;
-			if (lastHadTarget_) {
-				selected_ = a_id;
-			}
-		}
-		void               Validate(const PanelContext& a_ctx);
+		void SelectForTarget(std::string_view a_id);
 
-		// Left dock: grouped list of sections with counts and unsaved marks.
-		void DrawNavigator(const PanelContext& a_ctx);
-		// Right dock: the selected section only, filling the free height. Its title line is a picker
-		// of the sections when the navigator (left dock) is hidden.
-		void DrawSection(const PanelContext& a_ctx, bool a_navigatorShown);
+		// The two modes.
+		bool Building() const { return building_; }
+		bool CanGoBack() const { return !building_ && back_; }  // the properties were opened from building
+		void ToBuild();
+		void ToProperties(bool a_back);  // a_back: offer the way back; the object in hand is put away
+
+		bool WindowOpen(std::string_view a_id) const { return windows_.contains(a_id); }
+		void CloseWindow(std::string_view a_id);
+
+		// Any thread.
+		void OnPanelOpened() { opened_.store(true); }  // the next frame starts in Properties
+		void OnSceneClick() { clicked_.store(true); }  // an object was clicked in the world: show its properties
+
+		// Every frame before drawing. True: the panel has just been opened.
+		bool Validate(const PanelContext& a_ctx);
+
+		// Right dock, properties mode: the buttons of the sections, then the open one.
+		void DrawTabs(const PanelContext& a_ctx);
+		void DrawSection(const PanelContext& a_ctx);
+		void DrawBuild(const PanelContext& a_ctx);
+		// Sections with a window of their own. a_free: the part of the screen between the docks.
+		void DrawWindows(const PanelContext& a_ctx, const ImVec4& a_free);
 
 		// Tab with a count badge, "*" for unsaved changes and a tooltip (for tab bars inside sections).
 		static bool BeginStyledTab(const char* a_label, const char* a_id, int a_count, bool a_dirty, const char* a_tooltip = nullptr);
@@ -101,10 +125,20 @@ namespace Krypton::UI
 	private:
 		PanelRegistry() = default;
 
+		const PanelDesc* Find(std::string_view a_id) const;
+		bool             AboutObject(std::string_view a_id) const;  // a section of the selected object
+
 		std::vector<PanelDesc>   panels_;
 		std::vector<ToolbarItem> toolbar_;
 		std::string              selected_;
 		std::string              lastTargetSection_{ "ObjectFxTab" };  // reopened when an object is picked
 		bool                     lastHadTarget_{ false };
+		bool                     building_{ false };
+		bool                     back_{ false };
+		bool                     handWasOn_{ false };
+		std::set<std::string, std::less<>> windows_;  // open ones
+		std::string              focusWindow_;
+		std::atomic<bool>        opened_{ false };
+		std::atomic<bool>        clicked_{ false };
 	};
 }

@@ -1,4 +1,6 @@
 #include "UI/Widgets.h"
+#include "Building/PlacementStore.h"
+#include "UI/InspectorUI.h"
 #include "Runtime/TextureSlots.h"
 #include "UI/Settings.h"
 #include "UI/OverlayRenderer.h"
@@ -338,7 +340,31 @@ namespace Krypton::UI::Widgets
 												 a_word;
 	}
 
-	std::string TranslateStatus(std::string_view a_status)
+	// "placed:<id>", the key of an object placed with Krypton, says nothing to a player: its name instead.
+	static std::string NamePlaced(std::string a_text)
+	{
+		constexpr std::string_view kKey = "placed:";
+		for (std::size_t at = 0; (at = a_text.find(kKey, at)) != std::string::npos;) {
+			auto end = at + kKey.size();
+			while (end < a_text.size() && std::isalnum(static_cast<unsigned char>(a_text[end]))) {
+				++end;
+			}
+			std::string name;
+			if (const auto pl = Building::PlacementStore::GetSingleton()->Get(a_text.substr(at + kKey.size(), end - at - kKey.size())); pl) {
+				const auto* form = RE::TESForm::LookupByID(pl->baseID);
+				const char* full = form ? form->GetName() : nullptr;
+				name = full && *full ? full : pl->label;
+			}
+			if (name.empty()) {
+				name = Tr("placed object");
+			}
+			a_text.replace(at, end - at, name);
+			at += name.size();
+		}
+		return a_text;
+	}
+
+	static std::string Translated(std::string_view a_status)
 	{
 		if (a_status.empty()) {
 			return {};
@@ -371,11 +397,13 @@ namespace Krypton::UI::Widgets
 			const std::string head = s.substr(0, colon);
 			const char*       tr = Tr(head.c_str());
 			if (std::string_view(tr) != head) {
-				return std::string(tr) + ": " + TranslateStatus(std::string_view(s).substr(colon + 2));
+				return std::string(tr) + ": " + Translated(std::string_view(s).substr(colon + 2));
 			}
 		}
 		return s;
 	}
+
+	std::string TranslateStatus(std::string_view a_status) { return NamePlaced(Translated(a_status)); }
 
 	void TrackStatus(const std::string& a_status)
 	{
@@ -418,7 +446,7 @@ namespace Krypton::UI::Widgets
 			s_toasts.pop_front();
 		}
 		const ImGuiViewport* vp = ImGui::GetMainViewport();
-		float                y = vp->WorkPos.y + vp->WorkSize.y - 24.0f;
+		float                y = InspectorUI::FreeArea().w - 8.0f;  // above Save and Delete
 		auto*                dl = ImGui::GetForegroundDrawList();
 		const float          maxW = 420.0f;
 		for (auto it = s_toasts.rbegin(); it != s_toasts.rend(); ++it) {

@@ -1035,14 +1035,18 @@ namespace Krypton::UI::ItemPanel
 	void Open(RE::FormID a_item)
 	{
 		Select(a_item);
-		PanelRegistry::GetSingleton()->Select("ItemTab");
+		auto* reg = PanelRegistry::GetSingleton();
+		if (reg->Building()) {
+			reg->ToProperties(true);
+		}
+		reg->Select("ItemTab");
 	}
 
 	void Register()
 	{
 		PanelRegistry::GetSingleton()->Add({ .id = "ItemTab", .group = TrN("Object"), .title = TrN("Item"),
 			.tooltip = TrN("Stats of weapons, armor and other items; new items cloned from them; loot lists and recipes."),
-			.order = 350, .needs = PanelNeeds::Always,
+			.order = 350, .needs = PanelNeeds::Always, .place = PanelPlace::More,
 			.badge = [](const PanelContext&) { return static_cast<int>(I::ItemForge::GetSingleton()->EditCount(g.current)); },
 			.dirty = [](const PanelContext&) { return I::ItemForge::GetSingleton()->Dirty(); },
 			.draw = [](const PanelContext& c) { Draw(c); } });

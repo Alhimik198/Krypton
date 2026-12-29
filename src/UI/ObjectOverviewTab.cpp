@@ -114,7 +114,7 @@ namespace Krypton::UI::ObjectOverview
 		if (total == 0) {
 			ImGui::Separator();
 			ImGui::TextColored(Theme::kMuted, "%s", Tr("Nothing is changed on this object yet."));
-			ImGui::TextColored(Theme::kMuted, "%s", Tr("Use the Model, Position and Effects tabs to change it."));
+			ImGui::TextColored(Theme::kMuted, "%s", Tr("Use the buttons above to change it: Model, Position, Light, Sound..."));
 			return;
 		}
 		ImGui::TextColored(Theme::kMuted, "%s", Tr("Switch entries on / off here, or remove them. Unsaved ones are kept only until you save or discard."));

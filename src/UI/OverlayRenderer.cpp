@@ -10,6 +10,7 @@
 #include "Runtime/SoundAttachEngine.h"
 #include "Runtime/VfxAttachEngine.h"
 #include "UI/InspectorUI.h"
+#include "UI/PanelRegistry.h"
 #include "UI/Settings.h"
 #include "UI/Widgets.h"
 #include "UI/Theme.h"
@@ -158,6 +159,7 @@ namespace Krypton::UI
 		pendingWheel_.store(0.0f);
 		if (a_visible && !was) {
 			diagRequested_.store(true);
+			PanelRegistry::GetSingleton()->OnPanelOpened();
 		} else if (!a_visible) {
 			TransformGizmo::GetSingleton()->ResetDrag();
 			Building::BuildMode::GetSingleton()->SetActive(false);  // hides the preview model
@@ -527,10 +529,12 @@ namespace Krypton::UI
 						InspectorUI::GuardedSwitch(snap, [mx, my, vw, vh, marker]() {
 							if (marker != 0) {
 								Preview::PreviewSession::GetSingleton()->InspectByRefSpec(FormUtils::FormatHexFormID(marker));
+								PanelRegistry::GetSingleton()->OnSceneClick();
 								return;
 							}
 							Core::QueueMainTask([mx, my, vw, vh]() {
 								Preview::PreviewSession::GetSingleton()->InspectAtScreenPoint(mx, my, vw, vh);
+								PanelRegistry::GetSingleton()->OnSceneClick();
 							});
 						});
 					}

@@ -308,10 +308,11 @@ namespace Krypton::API::SpfBridge
 				for (const auto& [time, text] : UI::Widgets::RecentMessages(5)) {
 					messages.push_back({ { "time", time }, { "text", text } });
 				}
-				return json{ { "section", PanelRegistry::GetSingleton()->Selected() }, { "messages", std::move(messages) }, { "dialog", UI::Widgets::IsDialogOpen() },
+				return json{ { "section", PanelRegistry::GetSingleton()->Selected() }, { "view_window", PanelRegistry::GetSingleton()->WindowOpen("ViewTab") }, { "messages", std::move(messages) }, { "dialog", UI::Widgets::IsDialogOpen() },
 					{ "save_window", UI::BuildSave::IsOpen() }, { "pointer_held", UI::ScriptPointer::GetSingleton()->Held() } };
 			});
 			game["section"] = game["panel"].get<bool>() ? ui["section"] : json(nullptr);
+			game["view_window"] = game["panel"].get<bool>() && ui["view_window"].get<bool>();
 			game["message"] = ui["messages"].empty() ? json(nullptr) : ui["messages"][0]["text"];
 			game["messages"] = std::move(ui["messages"]);
 			game["pointer_held"] = ui["pointer_held"];
@@ -428,6 +429,16 @@ namespace Krypton::API::SpfBridge
 					return {};
 				});
 				OnRender([]() { return json(); });
+				// a section with a window of its own stands beside the open one
+				if (OnRender([id = *section]() {
+						const auto& all = PanelRegistry::GetSingleton()->All();
+						const auto  it = std::ranges::find_if(all, [&](const auto& p) { return FormUtils::IEquals(p.id, id); });
+						return json(it != all.end() && it->place == UI::PanelPlace::Window);
+					}).get<bool>()) {
+					auto out = PanelNow();
+					out["beside"] = std::exchange(out["section"], json(*section));
+					return out;
+				}
 			}
 			return PanelNow();
 		}

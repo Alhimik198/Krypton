@@ -89,7 +89,7 @@ namespace Krypton::UI::Diagnostics
 	{
 		PanelRegistry::GetSingleton()->Add({ .id = "CellCheckTab", .group = TrN("Location"), .title = TrN("Cell check"),
 			.tooltip = TrN("Find missing files, flickering lights, NavMesh and door problems in the cell you are in."),
-			.order = 850,
+			.order = 850, .place = PanelPlace::More,
 			.badge = [](const PanelContext&) {
 				const auto rep = D::CellAudit::GetSingleton()->Latest();
 				return rep ? static_cast<int>(rep->issues.size()) : 0;

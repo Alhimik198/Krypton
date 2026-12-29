@@ -115,7 +115,7 @@ namespace Krypton::UI::Diagnostics
 	{
 		PanelRegistry::GetSingleton()->Add({ .id = "FilesTab", .group = TrN("Object"), .title = TrN("Files"),
 			.tooltip = TrN("The object's model and textures: missing files and which mod provides each one."),
-			.order = 250, .needs = PanelNeeds::Target,
+			.order = 250, .needs = PanelNeeds::Target, .place = PanelPlace::More,
 			.badge = &ProblemCount,
 			.draw = &Draw });
 	}

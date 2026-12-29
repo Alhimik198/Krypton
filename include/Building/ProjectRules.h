@@ -42,5 +42,16 @@ namespace Krypton::Building::ProjectRules
 	void        LoadMods();                              // kDataLoaded, after the engines
 	bool        Present(const std::string& a_project);   // its file was among them
 	std::string FromMod(const std::string& a_id);        // the project whose file has this rule, or empty
+
+	// Two mods change the same thing in one way: the first is used. Any thread.
+	struct Conflict
+	{
+		std::string kind;  // "light", "vfx"...
+		std::string name;
+		std::string used;  // projects
+		std::string ignored;
+	};
+	std::vector<Conflict> Conflicts();
+
 	std::size_t ModCount(std::string_view a_kind);                              // rules of the second layer
 }

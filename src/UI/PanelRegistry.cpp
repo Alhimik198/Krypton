@@ -1,4 +1,5 @@
 #include "UI/PanelRegistry.h"
+#include "Building/BuildMode.h"
 #include "UI/Localization.h"
 #include "UI/Theme.h"
 
@@ -6,13 +7,7 @@ namespace Krypton::UI
 {
 	namespace
 	{
-		std::string SectionLabel(const PanelDesc& a_p, int a_count, bool a_dirty)
-		{
-			std::string s = Tr(a_p.title);
-			if (a_count > 0) s += std::format("  ({})", a_count);
-			if (a_dirty) s += "  *";
-			return s;
-		}
+		const std::string kBuildId{ "BuildTab" };
 
 		void SectionTooltip(const PanelDesc& a_p, int a_count, bool a_dirty)
 		{
@@ -50,6 +45,9 @@ namespace Krypton::UI
 	{
 		std::vector<const PanelDesc*> out;
 		for (const auto& p : panels_) {
+			if (p.place == PanelPlace::Build || p.place == PanelPlace::Window) {
+				continue;
+			}
 			if ((p.needs == PanelNeeds::Target && !a_ctx.snap.active) || (p.needs == PanelNeeds::NoTarget && a_ctx.snap.active)) {
 				continue;
 			}
@@ -69,14 +67,95 @@ namespace Krypton::UI
 		return out;
 	}
 
-	void PanelRegistry::Validate(const PanelContext& a_ctx)
+	const PanelDesc* PanelRegistry::Find(std::string_view a_id) const
+	{
+		const auto it = std::ranges::find_if(panels_, [&](const PanelDesc& p) { return p.id == a_id; });
+		return it != panels_.end() ? &*it : nullptr;
+	}
+
+	bool PanelRegistry::AboutObject(std::string_view a_id) const
+	{
+		const auto* p = Find(a_id);
+		return p && (p->needs == PanelNeeds::Target || std::string_view(p->group) == "Object");
+	}
+
+	const std::string& PanelRegistry::Selected() const { return building_ ? kBuildId : selected_; }
+
+	void PanelRegistry::Select(std::string_view a_id)
+	{
+		const auto* p = Find(a_id);
+		if (p && p->place == PanelPlace::Build) {
+			ToBuild();
+		} else if (p && p->place == PanelPlace::Window) {
+			windows_.emplace(a_id);
+			focusWindow_ = a_id;
+		} else {
+			if (building_) {
+				building_ = false;
+				back_ = true;
+			}
+			selected_ = a_id;
+		}
+	}
+
+	void PanelRegistry::SelectForTarget(std::string_view a_id)
+	{
+		lastTargetSection_ = a_id;
+		if (building_) {
+			ToProperties(true);
+		}
+		if (lastHadTarget_) {
+			selected_ = a_id;
+		}
+	}
+
+	void PanelRegistry::ToBuild()
+	{
+		building_ = true;
+		back_ = false;
+	}
+
+	void PanelRegistry::ToProperties(bool a_back)
+	{
+		Building::BuildMode::GetSingleton()->SetActive(false);  // nothing stays in the hand
+		building_ = false;
+		back_ = a_back;
+		if (lastHadTarget_ && !AboutObject(selected_)) {
+			selected_ = lastTargetSection_;
+		}
+	}
+
+	void PanelRegistry::CloseWindow(std::string_view a_id)
+	{
+		if (const auto it = windows_.find(a_id); it != windows_.end()) {
+			windows_.erase(it);
+		}
+	}
+
+	bool PanelRegistry::Validate(const PanelContext& a_ctx)
 	{
 		const bool hasTarget = a_ctx.snap.active;
+		const bool opened = opened_.exchange(false);
+		if (opened) {
+			building_ = back_ = false;
+			selected_ = hasTarget ? lastTargetSection_ : std::string{};
+			windows_.clear();
+		}
+		// Taking an object into the hand (also by a script) means building.
+		const bool hand = Building::BuildMode::GetSingleton()->IsActive();
+		if (hand && !handWasOn_) {
+			ToBuild();
+		}
+		handWasOn_ = hand;
+
 		if (hasTarget != lastHadTarget_) {
 			lastHadTarget_ = hasTarget;
 			if (hasTarget) {
 				selected_ = lastTargetSection_;  // picking an object reopens the section used last time
 			}
+		}
+		if (clicked_.exchange(false) && hasTarget && !AboutObject(selected_)) {
+			selected_ = lastTargetSection_;
 		}
 		const auto vis = Visible(a_ctx);
 		const auto it = std::ranges::find_if(vis, [&](const PanelDesc* p) { return p->id == selected_; });
@@ -85,82 +164,105 @@ namespace Krypton::UI
 		} else if (hasTarget && (*it)->needs == PanelNeeds::Target) {
 			lastTargetSection_ = selected_;
 		}
+		return opened;
 	}
 
-	void PanelRegistry::DrawNavigator(const PanelContext& a_ctx)
+	void PanelRegistry::DrawTabs(const PanelContext& a_ctx)
 	{
-		const auto  vis = Visible(a_ctx);
-		const char* group = nullptr;
-		for (const auto* p : vis) {
-			if (!group || std::string_view(group) != p->group) {
-				group = p->group;
-				if (group && group[0] != '\0') {
-					ImGui::Spacing();
-					ImGui::SeparatorText(Tr(group));
-				}
-			}
-			const int  count = p->badge ? p->badge(a_ctx) : -1;
-			const bool dirty = p->dirty ? p->dirty(a_ctx) : false;
-			const bool sel = p->id == selected_;
+		std::vector<const PanelDesc*> tabs, more;
+		for (const auto* p : Visible(a_ctx)) {
+			// Without an object there are only a few sections: no list needed.
+			(a_ctx.snap.active && p->place == PanelPlace::More ? more : tabs).push_back(p);
+		}
+		const auto  isDirty = [&](const PanelDesc* a_p) { return a_p->dirty && a_p->dirty(a_ctx); };
+		const auto& style = ImGui::GetStyle();
+		const float gap = 4.0f;
+		const float avail = ImGui::GetContentRegionAvail().x;
+		float       cell = more.empty() ? 0.0f : ImGui::CalcTextSize(Tr("More")).x;
+		for (const auto* p : tabs) {
+			cell = std::max(cell, ImGui::CalcTextSize(Tr(p->title)).x);
+		}
+		cell += ImGui::CalcTextSize(" *").x + style.FramePadding.x * 2.0f;
+		const int   total = static_cast<int>(tabs.size()) + (more.empty() ? 0 : 1);
+		const int   cols = std::clamp(static_cast<int>((avail + gap) / (cell + gap)), 1, std::max(1, total));
+		const float width = std::floor((avail - gap * static_cast<float>(cols - 1)) / static_cast<float>(cols));
 
-			ImGui::PushID(p->id.c_str());
-			ImGui::PushStyleColor(ImGuiCol_Text, dirty ? Theme::kWarn : (sel ? Theme::kTabTextActive : Theme::kTabTextIdle));
-			if (ImGui::Selectable(std::format("{}{}##nav", Tr(p->title), dirty ? "  *" : "").c_str(), sel,
-					ImGuiSelectableFlags_AllowOverlap, ImVec2(0.0f, ImGui::GetFrameHeight()))) {
-				Select(p->id);
+		int        at = 0;
+		const auto button = [&](const std::string& a_label, bool a_open, bool a_unsaved, int a_count) {
+			if (at++ % cols != 0) {
+				ImGui::SameLine(0.0f, gap);
+			}
+			ImGui::PushStyleColor(ImGuiCol_Text, a_unsaved && !a_open ? Theme::kWarn : (a_open || a_count > 0 ? Theme::kTabTextActive : Theme::kTabTextIdle));
+			if (a_open) {
+				Theme::PushActiveButtonStyle();
+			} else if (a_count > 0) {
+				ImGui::PushStyleColor(ImGuiCol_Button, Theme::kTabCountedBg);
+			}
+			const bool hit = ImGui::Button(a_label.c_str(), ImVec2(width, 0.0f));
+			if (a_open) {
+				Theme::PopActiveButtonStyle();
+			} else if (a_count > 0) {
+				ImGui::PopStyleColor();
 			}
 			ImGui::PopStyleColor();
-			SectionTooltip(*p, count, dirty);
-			if (count > 0) {
-				const std::string num = std::to_string(count);
-				const float       w = ImGui::CalcTextSize(num.c_str()).x;
-				ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - w - 6.0f);
-				ImGui::TextColored(Theme::kAccent, "%s", num.c_str());
+			if (a_count > 0) {
+				const auto   num = std::to_string(a_count);
+				const float  size = ImGui::GetFontSize() * 0.72f;
+				const ImVec2 max = ImGui::GetItemRectMax();
+				const ImVec2 min = ImGui::GetItemRectMin();
+				const float  w = ImGui::CalcTextSize(num.c_str()).x * 0.72f;
+				ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), size, ImVec2(max.x - w - 4.0f, min.y), ImGui::GetColorU32(a_open ? Theme::kTabTextActive : Theme::kAccent), num.c_str());
 			}
-			ImGui::PopID();
+			return hit;
+		};
+
+		ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
+		for (const auto* p : tabs) {
+			const int  count = p->badge ? p->badge(a_ctx) : 0;
+			const bool dirty = isDirty(p);
+			if (button(std::format("{}{}###tab_{}", Tr(p->title), dirty ? " *" : "", p->id), p->id == selected_, dirty, count)) {
+				selected_ = p->id;
+			}
+			SectionTooltip(*p, count, dirty);
+		}
+		const PanelDesc* fromMore = nullptr;
+		if (!more.empty()) {
+			bool dirty = false;
+			for (const auto* p : more) {
+				dirty |= isDirty(p);
+				if (p->id == selected_) {
+					fromMore = p;
+				}
+			}
+			if (button(std::format("{}{}###tab_More", Tr("More"), dirty ? " *" : ""), fromMore != nullptr, dirty, 0)) {
+				ImGui::OpenPopup("##moreSections");
+			}
+		}
+		ImGui::PopStyleVar();
+		if (!more.empty() && ImGui::BeginPopup("##moreSections")) {
+			for (const auto* p : more) {
+				const int  count = p->badge ? p->badge(a_ctx) : 0;
+				const bool dirty = isDirty(p);
+				auto       label = std::string(Tr(p->title));
+				if (count > 0) label += std::format("  ({})", count);
+				if (dirty) label += "  *";
+				if (ImGui::Selectable(std::format("{}###more_{}", label, p->id).c_str(), p == fromMore)) {
+					selected_ = p->id;
+				}
+				SectionTooltip(*p, count, dirty);
+			}
+			ImGui::EndPopup();
+		}
+		if (fromMore) {
+			ImGui::TextColored(Theme::kAccent, "%s", Tr(fromMore->title));
 		}
 	}
 
-	void PanelRegistry::DrawSection(const PanelContext& a_ctx, bool a_navigatorShown)
+	void PanelRegistry::DrawSection(const PanelContext& a_ctx)
 	{
-		const auto vis = Visible(a_ctx);
-		const auto selIt = std::ranges::find_if(vis, [&](const PanelDesc* p) { return p->id == selected_; });
-		if (selIt == vis.end()) {
+		const auto* p = Find(selected_);
+		if (!p) {
 			return;
-		}
-		const auto* p = *selIt;
-		const int   count = p->badge ? p->badge(a_ctx) : -1;
-		const bool  dirty = p->dirty ? p->dirty(a_ctx) : false;
-
-		// Title line: just the name while the navigator lists the sections on the left; a picker
-		// when the left panel is hidden.
-		ImGui::PushStyleColor(ImGuiCol_Text, dirty ? Theme::kWarn : Theme::kTabTextActive);
-		if (a_navigatorShown) {
-			ImGui::AlignTextToFramePadding();
-			ImGui::TextUnformatted(SectionLabel(*p, count, dirty).c_str());
-			ImGui::PopStyleColor();
-			SectionTooltip(*p, count, dirty);
-		} else {
-			ImGui::SetNextItemWidth(-1.0f);
-			const bool open = ImGui::BeginCombo("##sectionPick", SectionLabel(*p, count, dirty).c_str(), ImGuiComboFlags_HeightLarge);
-			ImGui::PopStyleColor();
-			if (open) {
-				const char* group = nullptr;
-				for (const auto* q : vis) {
-					if (!group || std::string_view(group) != q->group) {
-						group = q->group;
-						if (group && group[0] != '\0') {
-							ImGui::SeparatorText(Tr(group));
-						}
-					}
-					const int  n = q->badge ? q->badge(a_ctx) : -1;
-					const bool d = q->dirty ? q->dirty(a_ctx) : false;
-					if (ImGui::Selectable((SectionLabel(*q, n, d) + "##pick_" + q->id).c_str(), q == p)) {
-						Select(q->id);
-					}
-				}
-				ImGui::EndCombo();
-			}
 		}
 		ImGui::Separator();
 		ImGui::BeginChild(("##section_" + p->id).c_str(), ImVec2(0.0f, std::max(160.0f, ImGui::GetContentRegionAvail().y)));
@@ -168,6 +270,40 @@ namespace Krypton::UI
 			p->draw(a_ctx);
 		}
 		ImGui::EndChild();
+	}
+
+	void PanelRegistry::DrawBuild(const PanelContext& a_ctx)
+	{
+		if (const auto* p = Find(kBuildId); p && p->draw) {
+			p->draw(a_ctx);
+		}
+	}
+
+	void PanelRegistry::DrawWindows(const PanelContext& a_ctx, const ImVec4& a_free)
+	{
+		for (const auto& p : panels_) {
+			if (p.place != PanelPlace::Window || !WindowOpen(p.id)) {
+				continue;
+			}
+			const float w = std::clamp((a_free.z - a_free.x) - 24.0f, 340.0f, 480.0f);
+			const float h = std::max(260.0f, (a_free.w - a_free.y) * 0.7f);
+			ImGui::SetNextWindowPos(ImVec2(a_free.x + 12.0f, a_free.y + 12.0f), ImGuiCond_FirstUseEver);
+			ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_FirstUseEver);
+			ImGui::SetNextWindowSizeConstraints(ImVec2(320.0f, 200.0f), ImVec2(FLT_MAX, std::max(200.0f, a_free.w - a_free.y)));
+			if (focusWindow_ == p.id) {
+				ImGui::SetNextWindowFocus();
+				ImGui::SetNextWindowCollapsed(false);
+				focusWindow_.clear();
+			}
+			bool open = true;
+			if (ImGui::Begin(std::format("{}###Krypton_{}", Tr(p.title), p.id).c_str(), &open) && p.draw) {
+				p.draw(a_ctx);
+			}
+			ImGui::End();
+			if (!open) {
+				CloseWindow(p.id);
+			}
+		}
 	}
 
 	bool PanelRegistry::BeginStyledTab(const char* a_label, const char* a_id, int a_count, bool a_dirty, const char* a_tooltip)

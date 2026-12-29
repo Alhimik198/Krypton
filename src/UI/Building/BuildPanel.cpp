@@ -25,7 +25,7 @@
 
 // "Build" section, in tabs: Objects (one browser over the catalog, favorites, objects used around
 // here and recent ones, with the object in hand beside it), Placed, World view, Places, Options.
-// The toolbar gets a Build switch. The section's state is kept in the UI settings.
+// It is the building mode of the right dock (PanelRegistry). The section's state is kept in the UI settings.
 
 namespace Krypton::UI
 {
@@ -232,6 +232,9 @@ namespace Krypton::UI
 			a_v.allRows.clear();
 			const auto  needle = FormUtils::ToLower(FormUtils::Trim(a_v.query));
 			for (const auto& e : B::BuildCatalog::GetSingleton()->Entries()) {
+				if (a_v.type < 0 && e.type == RE::FormType::Sound) {
+					continue;  // nothing to see or to hold: listed when their type is chosen
+				}
 				if (Passes(a_v, e, needle)) {
 					a_v.allRows.push_back({ &e, 0 });
 				}
@@ -293,7 +296,7 @@ namespace Krypton::UI
 				if (a_v.plugin >= 0 && e.pluginIndex != a_v.plugin) {
 					continue;
 				}
-				++a_v.typeCounts.back();
+				a_v.typeCounts.back() += e.type == RE::FormType::Sound ? 0 : 1;
 				for (std::size_t i = 0; i < types.size(); ++i) {
 					if (types[i] == e.type) {
 						++a_v.typeCounts[i];
@@ -395,7 +398,7 @@ namespace Krypton::UI
 				}
 				ImGui::EndCombo();
 			}
-			Widgets::Tooltip(Tr("Type of object"));
+			Widgets::Tooltip(Tr("Type of object. Sounds are only listed when chosen here: they have no model."));
 		}
 
 		void DrawSortCombo(View& a_v, float a_width)
@@ -643,13 +646,15 @@ namespace Krypton::UI
 				a_v.pluginToRestore.clear();
 			}
 
+			static const auto allCount = std::ranges::count_if(cat->Entries(), [](const B::CatalogEntry& e) { return e.type != RE::FormType::Sound; });
+
 			// Where the objects come from.
 			const struct
 			{
 				Source      source;
 				std::string label;
 			} sources[] = {
-				{ Source::All, TrF("All ({})##src", cat->Entries().size()) },
+				{ Source::All, TrF("All ({})##src", allCount) },
 				{ Source::Favorites, TrF("Favorites ({})##src", B::Favorites::GetSingleton()->Count()) },
 				{ Source::Around, Tr("Around here##src") },
 				{ Source::Recent, Tr("Recent##src") },
@@ -733,7 +738,7 @@ namespace Krypton::UI
 				Take(*rows[std::max(0, a_v.cursor)].e);
 			}
 
-			const auto total = a_v.source == Source::All ? cat->Entries().size() : rows.size();
+			const auto total = a_v.source == Source::All ? static_cast<std::size_t>(TypeCounts(a_v)[a_v.type < 0 ? TypeCounts(a_v).size() - 1 : a_v.type]) : rows.size();
 			ImGui::TextColored(Theme::kMuted, "%s",
 				TrF("{} of {} objects. Click one to take it into the hand; Ctrl+wheel: tile size.", rows.size(), total).c_str());
 			if (rows.empty()) {
@@ -742,7 +747,7 @@ namespace Krypton::UI
 					a_v.source == Source::Recent    ? Tr("Nothing placed yet.") :
 					a_v.source == Source::Favorites ? Tr("No favorites match.") :
 					                                  Tr("Nothing matches."));
-				if (a_v.source != Source::All && ImGui::Button(TrF("Search all ({})##bpAll", cat->Entries().size()).c_str())) {
+				if (a_v.source != Source::All && ImGui::Button(TrF("Search all ({})##bpAll", allCount).c_str())) {
 					a_v.source = Source::All;
 					a_v.cursor = -1;
 				}
@@ -759,7 +764,7 @@ namespace Krypton::UI
 		void DrawObjectsTab(View& a_v, const PanelContext& a_ctx)
 		{
 			const float w = ImGui::GetContentRegionAvail().x;
-			const float h = std::max(460.0f, ImGui::GetContentRegionAvail().y);
+			const float h = std::max(300.0f, ImGui::GetContentRegionAvail().y);
 			if (w >= 720.0f) {
 				// Two columns: the browser, and the object in hand beside it.
 				const float right = std::clamp(w * 0.32f, 260.0f, 360.0f);
@@ -919,7 +924,7 @@ namespace Krypton::UI
 		{
 			ImGui::PushTextWrapPos(0.0f);
 			ImGui::TextColored(Theme::kMuted, "%s",
-				Tr("The ways to look at the world have their own section, View modes. They work while building too."));
+				Tr("The ways to look at the world have their own window, View modes. They work while building too."));
 			ImGui::PopTextWrapPos();
 			auto* mgr = Vision::VisionConfig::GetSingleton();
 			for (const auto mode : { Vision::VisionMode::PluginColors, Vision::VisionMode::NavMesh, Vision::VisionMode::Audio, Vision::VisionMode::Lights }) {
@@ -1001,8 +1006,18 @@ namespace Krypton::UI
 				}
 				Widgets::Tooltip(Tr("Click an object placed with Krypton to pick it up, then click where it should stand. Esc leaves it where it was."));
 				ImGui::PushTextWrapPos(0.0f);
-				ImGui::TextColored(Theme::kMuted, "%s", Tr("Pick an object, then click in the world to place it."));
+				ImGui::TextColored(Theme::kMuted, "%s", a_ctx.snap.active ? Tr("Pick an object, then click in the world to place it.") :
+				                                                           Tr("Pick an object, then click in the world to place it. With an empty hand a click selects what is there."));
 				ImGui::PopTextWrapPos();
+			}
+			if (a_ctx.snap.active) {
+				if (Widgets::PrimaryButton(Tr("Properties##bpSel"))) {
+					PanelRegistry::GetSingleton()->ToProperties(true);
+				}
+				Widgets::Tooltip(Tr("Light, sound, material and everything else of the selected object. From there you come back to this place in the catalog."));
+				ImGui::SameLine();
+				const auto& name = a_ctx.snap.report.objectDisplayName;
+				ImGui::TextUnformatted(TrF("Selected: {}", name.empty() ? std::string(Tr("(unnamed object)")) : name).c_str());
 			}
 
 			const auto placed = B::PlacementStore::GetSingleton()->Count();
@@ -1017,6 +1032,8 @@ namespace Krypton::UI
 					if (!v.tabPending) {
 						v.tab = i;
 					}
+					// Only what is under the tabs scrolls: the tabs themselves stay in sight.
+					ImGui::BeginChild("##bpBody", ImVec2(0.0f, std::max(120.0f, ImGui::GetContentRegionAvail().y)));
 					switch (i) {
 					case 0: DrawObjectsTab(v, a_ctx); break;
 					case 1: DrawPlaced(a_ctx); break;
@@ -1024,6 +1041,7 @@ namespace Krypton::UI
 					case 3: BuildTiles::DrawPlaces(); break;
 					default: DrawOptions(); break;
 					}
+					ImGui::EndChild();
 					ImGui::EndTabItem();
 				}
 				ImGui::EndTabBar();
@@ -1083,25 +1101,11 @@ namespace Krypton::UI
 	void RegisterBuildPanels()
 	{
 		auto* reg = PanelRegistry::GetSingleton();
-		reg->Add({ .id = "BuildTab", .group = TrN("Location"), .title = TrN("Build"),
+		reg->Add({ .id = "BuildTab", .group = TrN("Location"), .title = TrN("Building"),
 			.tooltip = TrN("Place new objects in the world: statics, furniture, clutter, lights..."),
-			.order = 820,
+			.order = 820, .place = PanelPlace::Build,
 			.badge = [](const PanelContext&) { return static_cast<int>(B::PlacementStore::GetSingleton()->Count()); },
 			.draw = &Draw });
 		reg->AddToolbar({ .id = "project", .align = ToolbarAlign::Left, .order = 240, .draw = [](const PanelContext&) { ProjectUI::DrawPicker(); } });
-		reg->AddToolbar({ .id = "build", .align = ToolbarAlign::Left, .order = 250,
-			.draw = [](const PanelContext&) {
-				auto*      bm = B::BuildMode::GetSingleton();
-				const bool on = bm->IsActive();
-				if (on ? Widgets::PrimaryButton(Tr("Building##tb")) : ImGui::Button(Tr("Build##tb"))) {
-					if (on) {
-						bm->SetActive(false);
-					} else {
-						PanelRegistry::GetSingleton()->Select("BuildTab");
-					}
-				}
-				Widgets::Tooltip(on ? Tr("An object is in hand: click in the world to place it. Esc or this button puts it away.") :
-				                      Tr("Build: pick an object in the catalog and place it in the world."));
-			} });
 	}
 }

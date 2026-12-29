@@ -80,6 +80,9 @@ namespace Krypton::UI::BuildQuick
 			}
 			std::vector<const B::CatalogEntry*> starts, contains;
 			for (const auto& e : cat->Entries()) {
+				if (e.type == RE::FormType::Sound) {
+					continue;  // no model; the catalog lists them under their type
+				}
 				if (!std::ranges::all_of(words, [&](const std::string& w) { return e.haystack.find(w) != std::string::npos; })) {
 					continue;
 				}

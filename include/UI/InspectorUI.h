@@ -19,5 +19,8 @@ namespace Krypton::UI
 		static void GuardedSwitch(const Preview::SessionSnapshot& a_snap, std::function<void()> a_switch);
 
 		static bool HasUnsaved(const Preview::SessionSnapshot& a_snap);
+
+		// The part of the screen between the bars and docks: left, top, right, bottom. Render thread.
+		static ImVec4 FreeArea();
 	};
 }

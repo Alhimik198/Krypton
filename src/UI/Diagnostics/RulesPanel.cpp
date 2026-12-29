@@ -98,7 +98,7 @@ namespace Krypton::UI::Diagnostics
 	{
 		PanelRegistry::GetSingleton()->Add({ .id = "RulesTab", .group = TrN("Object"), .title = TrN("Mod rules"),
 			.tooltip = TrN("SPID, KID, SkyPatcher, LightPlacer... rules that change this object while the game runs."),
-			.order = 350, .needs = PanelNeeds::Target,
+			.order = 350, .needs = PanelNeeds::Target, .place = PanelPlace::More,
 			.badge = [](const PanelContext& c) {
 				const auto hits = Current(c);
 				return hits ? static_cast<int>(hits->size()) : 0;

@@ -1,5 +1,6 @@
 #include "UI/InspectorUI.h"
 #include "Building/PlacementStore.h"
+#include "Building/ProjectRules.h"
 #include "Building/BuildMode.h"
 #include "UI/DataPlaceUI.h"
 #include "UI/ProjectUI.h"
@@ -258,23 +259,15 @@ namespace Krypton::UI
 			}
 		}
 
-		// How to start (right dock while nothing is selected).
-		void DrawHelpCard(const std::string& a_toggleKey)
+		// Right dock while nothing is selected.
+		void DrawStart(const Preview::SessionSnapshot& a_snap)
 		{
 			ImGui::Spacing();
-			ImGui::PushStyleColor(ImGuiCol_ChildBg, Theme::kCardBg);
-			ImGui::BeginChild("##idleCard", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
-			ImGui::SetWindowFontScale(1.15f);
-			ImGui::TextColored(kAccent, "%s", Tr("Click any object in the world to edit it"));
-			ImGui::SetWindowFontScale(1.0f);
-			ImGui::Spacing();
 			ImGui::PushTextWrapPos(0.0f);
-			Widgets::BulletWrapped(Tr("Left click: select. Mouse wheel: switch between overlapping objects."));
-			Widgets::BulletWrapped(Tr("Hold the right mouse button to walk and look around without closing the panel."));
-			Widgets::BulletWrapped(TrF("{}: close the panel.", a_toggleKey));
+			ImGui::TextColored(kAccent, "%s", Tr("Click any object in the world to edit it"));
 			ImGui::PopTextWrapPos();
-			ImGui::EndChild();
-			ImGui::PopStyleColor();
+			ImGui::Spacing();
+			DrawRecent(a_snap);
 		}
 
 		// Left dock, top: find an object by id, recently inspected objects.
@@ -403,7 +396,7 @@ namespace Krypton::UI
 				Queue([]() { Session()->SaveAllDirty(); });
 			}
 			Widgets::Tooltip(anyDirty ? TrF("Write all unsaved changes ({}) to Krypton's rule files. Ctrl+S", DirtyList(a_snap)).c_str() :
-			                            Tr("Nothing to save: change something in the tabs below first."));
+			                            Tr("Nothing to save: change something on the object first."));
 			ImGui::SameLine();
 			if (ImGui::Button(Tr("Discard##globalRev"))) {
 				Queue([]() { Session()->RevertAllDirty(); });
@@ -1193,10 +1186,32 @@ namespace Krypton::UI
 			}
 		}
 
+		// Changes of mods that do not show because another mod changes the same thing.
+		void DrawModConflicts()
+		{
+			const auto list = Building::ProjectRules::Conflicts();
+			if (list.empty()) {
+				return;
+			}
+			ImGui::PushStyleColor(ImGuiCol_Text, kWarn);
+			const bool open = ImGui::CollapsingHeader(TrF("Overridden by another mod: {}###chgConflicts", list.size()).c_str());
+			ImGui::PopStyleColor();
+			if (!open) {
+				return;
+			}
+			ImGui::PushTextWrapPos(0.0f);
+			for (const auto& c : list) {
+				const auto kind = c.kind == "vfx" ? "VFX" : c.kind;
+				Widgets::BulletWrapped(TrF("{} ({}): \"{}\" is used, \"{}\" is not.", c.name, Tr(kind.c_str()), c.used, c.ignored));
+			}
+			ImGui::PopTextWrapPos();
+		}
+
 		void DrawChangesTab(const Preview::SessionSnapshot& a_snap)
 		{
 			auto& cache = GetSavedChangesCache();
 			cache.RefreshIfDue();
+			DrawModConflicts();
 			if (ImGui::BeginTabBar("##changesSubTabs")) {
 				if (ImGui::BeginTabItem(TrF("Saved changes ({})###chgRulesSub", cache.TotalCount()).c_str())) {
 					DrawSavedRulesSubTab(a_snap, cache);
@@ -1219,12 +1234,16 @@ namespace Krypton::UI
 			if (io.WantTextInput || Widgets::IsDialogOpen() || OverlayRenderer::GetSingleton()->IsFreeLook()) {
 				return;
 			}
-			// Esc: an open list or menu first, then the panel (which asks when something is unsaved). Build mode
-			// and the save window have an Esc of their own.
+			// Esc: an open list or menu first, then out of building, then the panel (which asks when something is
+			// unsaved). The object in hand and the save window have an Esc of their own.
 			if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !Building::BuildMode::GetSingleton()->IsActive() && !BuildSave::IsOpen() &&
 				!DataPlaceUI::IsOpen() && !ProjectUI::IsOpen() && !ImGui::IsAnyMouseDown()) {
 				if (ImGui::GetCurrentContext()->OpenPopupStack.Size > 0) {
 					ImGui::ClosePopupToLevel(ImGui::GetCurrentContext()->OpenPopupStack.Size - 1, true);
+				} else if (auto* reg = PanelRegistry::GetSingleton(); reg->Building()) {
+					reg->ToProperties(false);
+				} else if (reg->CanGoBack()) {
+					reg->ToBuild();
 				} else {
 					InspectorUI::RequestClose();
 				}
@@ -1348,9 +1367,9 @@ namespace Krypton::UI
 			s_done = true;
 			auto* reg = PanelRegistry::GetSingleton();
 
-			// ---- Sections: navigator on the left, accordion on the right ----
+			// ---- Sections of the properties mode ----
 			reg->Add({ .id = "StartTab", .group = TrN("Krypton"), .title = TrN("Start"), .order = 10, .needs = PanelNeeds::NoTarget,
-				.draw = [](const PanelContext& c) { DrawHelpCard(c.toggleKey); } });
+				.draw = [](const PanelContext& c) { DrawStart(c.snap); } });
 
 			reg->Add({ .id = "ObjectFxTab", .group = TrN("Object"), .title = TrN("Overview"), .tooltip = TrN("Everything Krypton changes on this object, in one list."),
 				.order = 100, .needs = PanelNeeds::Target,
@@ -1405,19 +1424,36 @@ namespace Krypton::UI
 				.draw = [](const PanelContext& c) { EffectsTabs::DrawSoundsTab(c.snap); } });
 
 			reg->Add({ .id = "DetailsTab", .group = TrN("Krypton"), .title = TrN("Details"), .tooltip = TrN("Technical information: rule files, BOS, MO2 sources, log."),
-				.order = 900, .needs = PanelNeeds::Target,
+				.order = 900, .needs = PanelNeeds::Target, .place = PanelPlace::More,
 				.draw = [](const PanelContext& c) { DrawDetailsTab(c.snap, s_condBuf); } });
 			reg->Add({ .id = "ChangesTab", .group = TrN("Krypton"), .title = TrN("Changes"), .tooltip = TrN("Everything Krypton has saved in this load order."),
-				.order = 950,
+				.order = 950, .place = PanelPlace::More,
 				.badge = [](const PanelContext&) { return s_frame.totalSaved; },
 				.draw = [](const PanelContext& c) { DrawChangesTab(c.snap); } });
 
 			ItemPanel::Register();                    // Item: stats, clones, loot lists, recipes
 			Diagnostics::RegisterDiagnosticsPanels();  // Files, Mod rules, Cell check
-			RegisterViewModePanels();                 // View modes + toolbar switch
-			RegisterBuildPanels();                    // Build (place new objects) + toolbar switch
+			RegisterViewModePanels();                 // View modes (a window) + toolbar button
+			RegisterBuildPanels();                    // Building mode + the project in the toolbar
 
 			// ---- Toolbar ----
+			reg->AddToolbar({ .id = "mode", .align = ToolbarAlign::Left, .order = 10,
+				.draw = [](const PanelContext&) {
+					auto*      r = PanelRegistry::GetSingleton();
+					const bool building = r->Building();
+					const auto show = []() { Settings::GetSingleton()->Edit().rightDockOpen = true; };
+					if (building ? ImGui::Button(Tr("Properties##mode")) : Widgets::PrimaryButton(Tr("Properties##mode"))) {
+						r->ToProperties(false);
+						show();
+					}
+					Widgets::Tooltip(Tr("Click an object in the world and change it: light, sound, material, position..."));
+					ImGui::SameLine(0.0f, 2.0f);
+					if (building ? Widgets::PrimaryButton(Tr("Building##mode")) : ImGui::Button(Tr("Building##mode"))) {
+						r->ToBuild();
+						show();
+					}
+					Widgets::Tooltip(Tr("Build: pick an object in the catalog and place it in the world."));
+				} });
 			reg->AddToolbar({ .id = "pick", .align = ToolbarAlign::Left, .order = 100,
 				.draw = [](const PanelContext& c) {
 					if (ImGui::Button(Tr("Pick under crosshair##tb"))) {
@@ -1483,7 +1519,7 @@ namespace Krypton::UI
 				},
 				.draw = [dockToggle](const PanelContext&) {
 					auto& s = Settings::GetSingleton()->Edit();
-					dockToggle(Tr("Lists##dockL"), s.leftDockOpen, Tr("Show or hide the left panel (search, recent objects, saved changes)."));
+					dockToggle(Tr("Lists##dockL"), s.leftDockOpen, Tr("Show or hide the left panel (search, recent objects)."));
 					ImGui::SameLine();
 					dockToggle(Tr("Inspector##dockR"), s.rightDockOpen, Tr("Show or hide the right panel (the selected object)."));
 				} });
@@ -1510,9 +1546,12 @@ namespace Krypton::UI
 			}
 		}
 
+		int s_toolbarRows{ 1 };  // of the last frame: a narrow screen needs more than one
+
 		float TopBarHeight()
 		{
-			return ImGui::GetFrameHeight() * 2.0f + ImGui::GetStyle().WindowPadding.y * 2.0f;
+			const auto& st = ImGui::GetStyle();
+			return ImGui::GetFrameHeight() * 2.0f + st.WindowPadding.y * 2.0f + ImGui::GetFrameHeightWithSpacing() * static_cast<float>(s_toolbarRows - 1);
 		}
 
 		float BottomBarHeight()
@@ -1526,34 +1565,61 @@ namespace Krypton::UI
 			PrepareWindow(vp->WorkPos, ImVec2(vp->WorkSize.x, TopBarHeight()));
 			if (ImGui::Begin("##KryptonTop", nullptr, kBarFlags | ImGuiWindowFlags_MenuBar)) {
 				DrawMenuBar(a_ctx.toggleKey);
-				auto* reg = PanelRegistry::GetSingleton();
-				bool  first = true;
+				auto*        reg = PanelRegistry::GetSingleton();
+				const ImVec2 start = ImGui::GetCursorPos();
+				const auto   right = reg->Toolbar(ToolbarAlign::Right);
+				float      rightW = 0.0f;
+				for (const auto* t : right) {
+					rightW += (t->width ? t->width(a_ctx) : 80.0f) + 14.0f;
+				}
+				const float rightEdge = ImGui::GetWindowContentRegionMax().x;
+				const float x = std::max(start.x, rightEdge - rightW + 14.0f);
+				ImGui::SetCursorPos(ImVec2(x, start.y));
+				for (const auto* t : right) {
+					if (t != right.front()) ImGui::SameLine(0.0f, 14.0f);
+					ImGui::PushID(t->id.c_str());
+					ImGui::BeginGroup();
+					t->draw(a_ctx);
+					ImGui::EndGroup();
+					ImGui::PopID();
+				}
+
+				// The left items flow around them; what does not fit goes to the next row.
+				static std::unordered_map<std::string, float> s_width;  // measured in the last frame
+				ImGui::SetCursorPos(start);
+				int  rows = 1;
+				bool first = true;
 				for (const auto* t : reg->Toolbar(ToolbarAlign::Left)) {
-					if (!first) ImGui::SameLine(0.0f, 14.0f);
+					if (!first) {
+						ImGui::SameLine(0.0f, 14.0f);
+						if (ImGui::GetCursorPosX() + s_width[t->id] > (rows == 1 ? x - 14.0f : rightEdge)) {
+							++rows;
+							ImGui::SetCursorPos(ImVec2(start.x, start.y + ImGui::GetFrameHeightWithSpacing() * static_cast<float>(rows - 1)));
+						}
+					}
 					first = false;
 					ImGui::PushID(t->id.c_str());
 					ImGui::BeginGroup();
 					t->draw(a_ctx);
 					ImGui::EndGroup();
+					s_width[t->id] = ImGui::GetItemRectSize().x;
 					ImGui::PopID();
 				}
-				const auto right = reg->Toolbar(ToolbarAlign::Right);
-				float      rightW = 0.0f;
-				for (const auto* t : right) {
-					rightW += (t->width ? t->width(a_ctx) : 80.0f) + 14.0f;
-				}
-				const float x = ImGui::GetWindowContentRegionMax().x - rightW + 14.0f;
-				for (const auto* t : right) {
-					ImGui::SameLine(t == right.front() ? std::max(x, ImGui::GetCursorPosX()) : 0.0f, 14.0f);
-					ImGui::PushID(t->id.c_str());
-					ImGui::BeginGroup();
-					t->draw(a_ctx);
-					ImGui::EndGroup();
-					ImGui::PopID();
-				}
+				s_toolbarRows = rows;
 			}
 			ImGui::End();
 		}
+
+		float DockMinWidth(bool a_left) { return a_left ? 220.0f : 400.0f; }
+		float DockMaxWidth(bool a_left) { return std::max(DockMinWidth(a_left), ImGui::GetMainViewport()->WorkSize.x * (a_left ? 0.4f : 0.55f)); }
+		float DockWidth(bool a_left, float a_width)
+		{
+			const float vw = ImGui::GetMainViewport()->WorkSize.x;
+			const float automatic = a_left ? std::clamp(vw * 0.16f, 240.0f, 340.0f) : std::clamp(vw * 0.36f, 480.0f, 720.0f);
+			return std::clamp(a_width > 0.0f ? a_width : automatic, DockMinWidth(a_left), DockMaxWidth(a_left));
+		}
+
+		ImVec4 s_free{};
 
 		// A dock window glued to one screen edge; its inner edge can be dragged to resize.
 		bool BeginDock(const char* a_id, bool a_left, float& a_width, float a_top, float a_bottom)
@@ -1562,10 +1628,9 @@ namespace Krypton::UI
 			const float          vw = vp->WorkSize.x;
 			const float          h = std::max(120.0f, vp->WorkSize.y - a_top - a_bottom);
 			const bool           left = a_left;
-			const float          minW = left ? 220.0f : 400.0f;
-			const float          maxW = std::max(minW, vw * (left ? 0.4f : 0.55f));
-			const float          defW = left ? std::clamp(vw * 0.16f, 240.0f, 340.0f) : std::clamp(vw * 0.36f, 480.0f, 720.0f);
-			const float          w = std::clamp(a_width > 0.0f ? a_width : defW, minW, maxW);
+			const float          minW = DockMinWidth(left);
+			const float          maxW = DockMaxWidth(left);
+			const float          w = DockWidth(left, a_width);
 
 			ImGui::SetNextWindowSizeConstraints(ImVec2(minW, h), ImVec2(maxW, h));
 			PrepareWindow(ImVec2(left ? vp->WorkPos.x : vp->WorkPos.x + vw - w, vp->WorkPos.y + a_top), ImVec2(w, h));
@@ -1582,6 +1647,12 @@ namespace Krypton::UI
 	}
 
 	void InspectorUI::RegisterSections() { RegisterBuiltins(); }
+
+	ImVec4 InspectorUI::FreeArea()
+	{
+		const ImGuiViewport* vp = ImGui::GetMainViewport();
+		return s_free.z > s_free.x ? s_free : ImVec4(vp->WorkPos.x, vp->WorkPos.y, vp->WorkPos.x + vp->WorkSize.x, vp->WorkPos.y + vp->WorkSize.y);
+	}
 
 	void InspectorUI::Render()
 	{
@@ -1606,10 +1677,15 @@ namespace Krypton::UI
 
 		const PanelContext ctx{ snap, toggleKey };
 		auto*              reg = PanelRegistry::GetSingleton();
-		reg->Validate(ctx);
 		auto&              ui = Settings::GetSingleton()->Edit();
-		const float        top = TopBarHeight();
-		const float        bottom = BottomBarHeight();
+		if (reg->Validate(ctx)) {
+			ui.rightDockOpen = true;  // the properties must be there when an object is clicked
+		}
+		const float          top = TopBarHeight();
+		const float          bottom = BottomBarHeight();
+		const ImGuiViewport* vp = ImGui::GetMainViewport();
+		s_free = ImVec4(vp->WorkPos.x + (ui.leftDockOpen ? DockWidth(true, ui.leftDockW) : 0.0f), vp->WorkPos.y + top,
+			vp->WorkPos.x + vp->WorkSize.x - (ui.rightDockOpen ? DockWidth(false, ui.rightDockW) : 0.0f), vp->WorkPos.y + vp->WorkSize.y - bottom);
 
 		DrawTopBar(ctx);
 
@@ -1617,7 +1693,6 @@ namespace Krypton::UI
 			if (BeginDock("##KryptonLeft", true, ui.leftDockW, top, bottom)) {
 				DataPlaceUI::DrawNotice();
 				DrawFindBlock(snap);
-				reg->DrawNavigator(ctx);
 				ImGui::Spacing();
 				DrawAboutLoadOrder(s_frame.backupCount);
 			}
@@ -1626,11 +1701,23 @@ namespace Krypton::UI
 
 		if (ui.rightDockOpen) {
 			if (BeginDock("##KryptonRight", false, ui.rightDockW, top, bottom)) {
-				if (snap.active) {
-					DrawTargetHeader(snap);
-					ImGui::Separator();
+				if (reg->Building()) {
+					reg->DrawBuild(ctx);
+				} else {
+					if (reg->CanGoBack()) {
+						if (Widgets::PrimaryButton(Tr("< Back to building"))) {
+							reg->ToBuild();
+						}
+						Widgets::Tooltip(Tr("The catalog is where you left it. (Esc)"));
+						ImGui::Separator();
+					}
+					if (snap.active) {
+						DrawTargetHeader(snap);
+						ImGui::Separator();
+					}
+					reg->DrawTabs(ctx);
+					reg->DrawSection(ctx);
 				}
-				reg->DrawSection(ctx, ui.leftDockOpen);
 			}
 			ImGui::End();
 		}
@@ -1641,7 +1728,6 @@ namespace Krypton::UI
 		}
 
 		// Save / Discard / Delete and the status line, full width at the bottom.
-		const ImGuiViewport* vp = ImGui::GetMainViewport();
 		PrepareWindow(ImVec2(vp->WorkPos.x, vp->WorkPos.y + vp->WorkSize.y - bottom), ImVec2(vp->WorkSize.x, bottom));
 		if (ImGui::Begin("##KryptonBottom", nullptr, kBarFlags)) {
 			DrawActionBar(snap);
@@ -1650,6 +1736,7 @@ namespace Krypton::UI
 		}
 		Widgets::DrawDialogs();
 		ImGui::End();
+		reg->DrawWindows(ctx, s_free);
 		DataPlaceUI::DrawWindow();
 		ProjectUI::DrawWindows();
 	}

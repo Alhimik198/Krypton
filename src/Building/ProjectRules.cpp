@@ -24,6 +24,7 @@ namespace Krypton::Building::ProjectRules
 		std::mutex                         g_lock;
 		std::map<std::string, std::string> g_fromMod;   // rule id -> project
 		std::set<std::string>              g_projects;  // whose file was read
+		std::vector<Conflict>              g_conflicts;
 
 		// What differs between the five engines with scoped rules.
 		struct Light
@@ -400,10 +401,17 @@ namespace Krypton::Building::ProjectRules
 		return {};
 	}
 
+	std::vector<Conflict> Conflicts()
+	{
+		std::scoped_lock lk(g_lock);
+		return g_conflicts;
+	}
+
 	void LoadMods()
 	{
 		std::map<std::string, std::pair<std::string, json>> rules;  // id -> project, rule
 		std::set<std::string>                               projects;
+		std::vector<Conflict>                               conflicts;
 		std::vector<fs::path>                               files;
 		std::error_code                                     ec;
 		for (const auto& e : fs::directory_iterator(fs::path{ "Data" } / "SKSE" / "Plugins" / "Krypton" / "Projects", ec)) {
@@ -424,6 +432,7 @@ namespace Krypton::Building::ProjectRules
 					}
 					if (const auto [it, added] = rules.try_emplace(id, project, r); !added) {
 						logger::warn("[Projects] {} is in the mods of '{}' and '{}': the first one is used.", id, it->second.first, project);
+						conflicts.push_back({ r.value("kind", std::string{}), r.value("name", r.value("key", std::string{})), it->second.first, project });
 					}
 				}
 				projects.insert(project);
@@ -469,6 +478,7 @@ namespace Krypton::Building::ProjectRules
 		Runtime::ModelSwapEngine::GetSingleton()->SetModRules(std::move(models));
 
 		std::scoped_lock lk(g_lock);
+		g_conflicts = std::move(conflicts);
 		g_fromMod.clear();
 		for (const auto& [id, r] : rules) {
 			g_fromMod[id] = r.first;

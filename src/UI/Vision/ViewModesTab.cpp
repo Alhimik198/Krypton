@@ -445,7 +445,7 @@ namespace Krypton::UI
 		auto* reg = PanelRegistry::GetSingleton();
 		reg->Add({ .id = "ViewTab", .group = TrN("Location"), .title = TrN("View modes"),
 			.tooltip = TrN("Ways to look at the world: which plugin an object comes from, where NPCs walk, what makes sounds..."),
-			.order = 810,
+			.order = 810, .place = PanelPlace::Window,
 			.badge = [](const PanelContext&) {
 				const auto cfg = Vision::VisionConfig::GetSingleton()->GetVision();
 				return cfg.masterEnabled ? static_cast<int>(std::ranges::count(cfg.modes, true)) : 0;
@@ -453,18 +453,17 @@ namespace Krypton::UI
 			.draw = &Draw });
 		reg->AddToolbar({ .id = "view", .align = ToolbarAlign::Left, .order = 260,
 			.draw = [](const PanelContext&) {
-				auto* mgr = Vision::VisionConfig::GetSingleton();
-				auto  cfg = mgr->GetVision();
-				if (cfg.masterEnabled ? Widgets::PrimaryButton(Tr("View modes##tb")) : ImGui::Button(Tr("View modes##tb"))) {
-					if (cfg.masterEnabled) {
-						cfg.masterEnabled = false;
-						mgr->SetVision(cfg);
+				auto*      reg = PanelRegistry::GetSingleton();
+				const bool on = Vision::VisionConfig::GetSingleton()->GetVision().masterEnabled;
+				if (on ? Widgets::PrimaryButton(Tr("View modes##tb")) : ImGui::Button(Tr("View modes##tb"))) {
+					if (reg->WindowOpen("ViewTab")) {
+						reg->CloseWindow("ViewTab");
 					} else {
-						PanelRegistry::GetSingleton()->Select("ViewTab");
+						reg->Select("ViewTab");
 					}
 				}
-				Widgets::Tooltip(cfg.masterEnabled ? Tr("View modes are on. Click to turn them all off.") :
-				                                     Tr("Ways to look at the world: which plugin an object comes from, where NPCs walk, what makes sounds..."));
+				Widgets::Tooltip(on ? Tr("View modes are on. Click to open or close their window; its first button turns them off.") :
+				                      Tr("Ways to look at the world: which plugin an object comes from, where NPCs walk, what makes sounds..."));
 			} });
 	}
 }

@@ -2,6 +2,8 @@
 #include "Building/BuildMode.h"
 #include "Building/PlacementStore.h"
 #include "UI/BuildUI.h"
+#include "UI/InspectorUI.h"
+#include "UI/OverlayRenderer.h"
 #include "UI/Localization.h"
 #include "UI/ModelPreview.h"
 #include "UI/Theme.h"
@@ -24,8 +26,19 @@ namespace Krypton::UI
 	{
 		namespace
 		{
+			float g_lineEnd{ 0.0f };  // where a line of the hint bar has to end
+
+			// Starts a new line when the next words do not fit.
+			void Fit(float a_width)
+			{
+				if (ImGui::GetCursorPosX() > ImGui::GetStyle().WindowPadding.x + 1.0f && ImGui::GetCursorPosX() + a_width > g_lineEnd) {
+					ImGui::NewLine();
+				}
+			}
+
 			void Key(const char* a_key, const char* a_what)
 			{
+				Fit(ImGui::CalcTextSize(a_key).x + ImGui::CalcTextSize(a_what).x + 4.0f);
 				ImGui::TextColored(Theme::kAccent, "%s", a_key);
 				ImGui::SameLine(0.0f, 4.0f);
 				ImGui::TextColored(Theme::kMuted, "%s", a_what);
@@ -78,12 +91,11 @@ namespace Krypton::UI
 			}
 			auto         p = bm->GetParams();
 			const auto   r = bm->GetResult();
-			const ImGuiViewport* vp = ImGui::GetMainViewport();
-			ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - 24.0f, vp->WorkPos.y + vp->WorkSize.y - 180.0f),
-				ImGuiCond_FirstUseEver, ImVec2(1.0f, 1.0f));
+			const ImVec4 area = InspectorUI::FreeArea();
+			ImGui::SetNextWindowPos(ImVec2(area.z - 12.0f, area.y + 12.0f), ImGuiCond_FirstUseEver, ImVec2(1.0f, 0.0f));
 			ImGui::SetNextWindowBgAlpha(0.9f);
 			constexpr auto kFlags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoFocusOnAppearing;
-			if (!ImGui::Begin(std::format("{}###KryptonBuildAdjust", Tr("Object in hand")).c_str(), nullptr, kFlags)) {
+			if (!ImGui::Begin(std::format("{}###KryptonBuildInHand", Tr("Object in hand")).c_str(), nullptr, kFlags)) {
 				ImGui::End();
 				return;
 			}
@@ -186,9 +198,20 @@ namespace Krypton::UI
 			const auto r = bm->GetResult();
 			const auto base = bm->Base();
 
-			const ImGuiViewport* vp = ImGui::GetMainViewport();
-			ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y - 64.0f), ImGuiCond_Always,
-				ImVec2(0.5f, 1.0f));
+			// Between the docks and above the bottom bar, so nothing there is covered.
+			const ImVec4 area = InspectorUI::FreeArea();
+			const float  width = area.z - area.x;
+			ImGui::SetNextWindowPos(ImVec2((area.x + area.z) * 0.5f, area.w - 8.0f), ImGuiCond_Always, ImVec2(0.5f, 1.0f));
+			g_lineEnd = std::max(260.0f, width - 16.0f - ImGui::GetStyle().WindowPadding.x);
+			static bool s_all = true;
+			static bool s_chosen = false;
+			if (!s_chosen) {
+				s_all = width >= 1000.0f;  // a narrow screen begins with the short list
+			}
+			if (ImGui::IsKeyPressed(ImGuiKey_H, false) && !ImGui::GetIO().WantTextInput && !OverlayRenderer::GetSingleton()->IsFreeLook()) {
+				s_all = !s_all;
+				s_chosen = true;
+			}
 			ImGui::SetNextWindowBgAlpha(0.78f);
 			constexpr auto kFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_AlwaysAutoResize |
 			                        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav;
@@ -199,7 +222,9 @@ namespace Krypton::UI
 
 			// Line 1: what is in hand and where it goes.
 			if (base == 0) {
+				ImGui::PushTextWrapPos(g_lineEnd);
 				ImGui::TextColored(Theme::kWarn, "%s", Tr("Empty hand: click a placed object to pick it up, C takes a copy of any object, Space finds a new one."));
+				ImGui::PopTextWrapPos();
 			} else {
 				if (bm->IsMoving()) {
 					ImGui::TextColored(Theme::kGood, "%s", Tr("Moving:"));
@@ -254,21 +279,29 @@ namespace Krypton::UI
 					if (label.size() > 22) {
 						label = label.substr(0, 20) + "..";
 					}
+					Fit(ImGui::CalcTextSize(label.c_str()).x + 24.0f);
 					ImGui::TextColored(cur ? Theme::kAccent : Theme::kMuted, "%zu %s", i + 1, label.c_str());
 				}
 			}
 
-			// Lines 3-4: controls.
+			// Controls.
 			Key(Tr("LMB / Enter"), base == 0 ? Tr("pick up") : Tr("place"));
 			Key(Tr("LMB + drag"), Tr("turn, then place"));
 			Key(Tr("Wheel"), Tr("turn"));
+			if (!s_all) {
+				Key(Tr("Shift+Wheel"), Tr("up / down"));
+				Key("E", Tr("move a placed object"));
+				Key(Tr("Space"), Tr("find an object"));
+				Key("Ctrl+Z / Y", Tr("undo / redo"));
+				Key("Esc", bm->IsMoving() ? Tr("leave it where it was") : (p.pinned ? Tr("release") : Tr("put away")));
+				Key("H", Tr("all keys"));
+			} else {
 			Key(Tr("Shift+Wheel"), Tr("up / down"));
 			Key(Tr("Alt+Wheel"), Tr("farther / closer"));
 			Key(Tr("F / MMB"), p.pinned ? Tr("release") : Tr("pin in place"));
 			Key(Tr("Arrows, PgUp/PgDn"), Tr("move"));
 			Key("+ / -", Tr("size"));
 			Key("Ctrl", Tr("fine steps"));
-			ImGui::NewLine();
 			Key("E", Tr("move a placed object"));
 			Key("V", Tr("grid"));
 			Key("N", Tr("follow slope"));
@@ -283,6 +316,8 @@ namespace Krypton::UI
 			Key("Ctrl+Z / Y", Tr("undo / redo"));
 			Key(Tr("Hold RMB"), Tr("walk; LMB still places"));
 			Key("Esc", bm->IsMoving() ? Tr("leave it where it was") : (p.pinned ? Tr("release") : Tr("put away")));
+			Key("H", Tr("fewer keys"));
+			}
 			ImGui::NewLine();
 			if (const auto ruler = bm->GetRuler(); ruler.on) {
 				ImGui::TextColored(Theme::kAccent, "%s", Tr("Ruler: click two points (M or Esc to stop)."));
