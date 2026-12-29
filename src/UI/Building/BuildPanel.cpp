@@ -671,8 +671,13 @@ namespace Krypton::UI
 			if (a_v.source == Source::Around) {
 				Widgets::Tooltip(Tr("Base objects already standing in this cell (indoors) or within the distance (outdoors), most used first."));
 			}
+			const auto  chipW = [](const char* a_text) { return ImGui::CalcTextSize(a_text, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f; };
+			const float viewW = chipW(Tr("Tiles##bv")) + chipW(Tr("List##bv")) + 8.0f;
 			ImGui::SameLine();
-			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - 130.0f));
+			if (ImGui::GetContentRegionAvail().x < viewW) {
+				ImGui::NewLine();
+			}
+			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - viewW));
 			if (Widgets::Chip(Tr("Tiles##bv"), a_v.tiles)) {
 				a_v.tiles = true;
 			}
@@ -739,8 +744,10 @@ namespace Krypton::UI
 			}
 
 			const auto total = a_v.source == Source::All ? static_cast<std::size_t>(TypeCounts(a_v)[a_v.type < 0 ? TypeCounts(a_v).size() - 1 : a_v.type]) : rows.size();
+			ImGui::PushTextWrapPos(0.0f);
 			ImGui::TextColored(Theme::kMuted, "%s",
 				TrF("{} of {} objects. Click one to take it into the hand; Ctrl+wheel: tile size.", rows.size(), total).c_str());
+			ImGui::PopTextWrapPos();
 			if (rows.empty()) {
 				ImGui::TextColored(Theme::kMuted, "%s",
 					a_v.source == Source::Around    ? Tr("Nothing placeable around here.") :
@@ -999,7 +1006,9 @@ namespace Krypton::UI
 					bm->SetActive(false);
 				}
 				ImGui::SameLine();
+				ImGui::PushTextWrapPos(0.0f);
 				ImGui::TextColored(Theme::kMuted, "%s", Tr("Click in the world to place the object in hand. Space: find an object."));
+				ImGui::PopTextWrapPos();
 			} else {
 				if (ImGui::Button(Tr("Move placed objects##bp"))) {
 					bm->StartMoving();

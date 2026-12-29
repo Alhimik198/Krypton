@@ -222,6 +222,8 @@ namespace Krypton::Building
 		std::string Export(const ExportRequest& a_req, std::string& a_note);
 		// Before a game is loaded or started: exported projects whose plugin is loaded now live in their mod.
 		void SettleExports();
+		// After it: what must stay hidden or moved whatever the save says about it.
+		void KeepEdits();
 		// A project that lives in its mod is shown by Krypton again.
 		std::string TakeBack(const std::string& a_name);
 		// Deleted projects are kept in Placements\_deleted.
@@ -243,6 +245,8 @@ namespace Krypton::Building
 		// A change of an existing object was saved (or taken back): it belongs to the project that has it, else to the
 		// one in use. a_spec as the rule files have it.
 		void ClaimEdit(std::string_view a_spec, bool a_gone);
+		// The next change of this object is for that project, not for the one in use; an empty name takes it back.
+		void ClaimFor(std::string_view a_spec, const std::string& a_project);
 		// Name of the place an object stands in. Any thread; the first answer may be the bare id.
 		static std::string PlaceName(const Placement& a_p);
 
@@ -353,6 +357,7 @@ namespace Krypton::Building
 		std::map<std::string, std::string>          ruleOwner_;  // rule id -> project
 		std::set<std::string>                       exportedNow_;  // in this session: the game still has the older version
 		std::map<std::string, std::string>          claims_;   // normalized spec of a changed existing object -> project, until saved
+		std::map<std::string, std::string>          claimFor_;  // the same, asked for before the change is made
 		mutable std::map<std::string, std::string>  stamps_;  // of the set files as last read or written
 		std::unordered_map<std::string, RE::FormID> refOf_;   // id -> reference (created or the plugin's)
 		struct Spot  // where a reference of ours stands: created ids are reused, so it must be recognised

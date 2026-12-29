@@ -309,10 +309,10 @@ namespace Krypton::Runtime
 
 	void TransformOverrideEngine::RecomputeFastPathLocked()
 	{
-		hasAny_.store(!previewByRef_.empty() || !byRefKey_.empty(), std::memory_order_relaxed);
+		hasAny_.store(!previewByRef_.empty() || !byRefKey_.empty() || !modByRefKey_.empty(), std::memory_order_relaxed);
 	}
 
-	std::optional<TransformRule> TransformOverrideEngine::ResolveEffectiveLocked(const RE::TESObjectREFR* a_ref) const
+	std::optional<TransformRule> TransformOverrideEngine::ResolveEffectiveLocked(const RE::TESObjectREFR* a_ref, bool a_withMods) const
 	{
 		if (!a_ref || a_ref->IsPlayerRef() || a_ref->Is(RE::FormType::ActorCharacter)) {
 			return std::nullopt;
@@ -323,6 +323,16 @@ namespace Krypton::Runtime
 		const auto spec = NormalizeSpecKey(FormUtils::FormatBosFormSpec(a_ref));
 		if (!spec.empty()) {
 			if (const auto it = byRefKey_.find(spec); it != byRefKey_.end()) {
+				// One that only freezes the object or its collision stays with Krypton; the position is the mod's.
+				if (const auto mod = a_withMods && !it->second.hasTransform ? modByRefKey_.find(spec) : modByRefKey_.end(); mod != modByRefKey_.end()) {
+					auto both = mod->second;
+					both.staticLock = it->second.staticLock;
+					both.disableCollision = it->second.disableCollision;
+					return both;
+				}
+				return it->second;
+			}
+			if (const auto it = modByRefKey_.find(spec); a_withMods && it != modByRefKey_.end()) {
 				return it->second;
 			}
 		}
@@ -1140,6 +1150,19 @@ namespace Krypton::Runtime
 		return true;
 	}
 
+	void TransformOverrideEngine::SetModRules(std::vector<TransformRule> a_rules)
+	{
+		std::unique_lock lock(mutex_);
+		modByRefKey_.clear();
+		for (auto& r : a_rules) {
+			if (auto key = NormalizeSpecKey(r.refSpec); !key.empty()) {
+				r.refSpec = key;
+				modByRefKey_[std::move(key)] = std::move(r);
+			}
+		}
+		RecomputeFastPathLocked();
+	}
+
 	bool TransformOverrideEngine::RemoveRecord(std::string_view a_refSpec, std::string& a_outMessage)
 	{
 		const std::string normSpec = NormalizeSpecKey(a_refSpec);
@@ -1190,7 +1213,7 @@ namespace Krypton::Runtime
 	std::optional<TransformRule> TransformOverrideEngine::FindEffectiveRecord(const RE::TESObjectREFR* a_ref) const
 	{
 		std::shared_lock lock(mutex_);
-		return ResolveEffectiveLocked(a_ref);
+		return ResolveEffectiveLocked(a_ref, false);
 	}
 
 	std::optional<TransformRule> TransformOverrideEngine::FindPersistentRecord(std::string_view a_refSpec) const

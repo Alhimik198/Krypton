@@ -56,22 +56,28 @@ namespace Krypton::UI::EffectsTabs::Detail
 			bool       changed = false;
 			int        scopeInt = static_cast<int>(a_scope);
 			const auto counts = GetScopeCounts(a_refID);
+			const auto next = [](const std::string& a_label) {  // on the same line if it fits
+				ImGui::SameLine();
+				if (ImGui::GetContentRegionAvail().x < ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(a_label.c_str()).x) {
+					ImGui::NewLine();
+				}
+			};
 			ImGui::TextColored(kMuted, "%s", Tr("Applies to:"));
-			ImGui::SameLine();
+			next(Tr("only this object"));
 			if (ImGui::RadioButton(std::format("{}##{}", Tr("only this object"), a_id).c_str(), &scopeInt, 0)) {
 				a_scope = Runtime::EffectScope::Reference;
 				changed = true;
 			}
-			ImGui::SameLine();
 			const std::string baseLbl = counts.ready ? TrF("all copies (~{})", counts.sameBase) : std::string(Tr("all copies"));
+			next(baseLbl);
 			if (ImGui::RadioButton(std::format("{}##{}b", baseLbl, a_id).c_str(), &scopeInt, 1)) {
 				a_scope = Runtime::EffectScope::BaseForm;
 				changed = true;
 			}
 			Widgets::Tooltip(Tr("Every object in the world with the same base form. The number counts the ones loaded nearby."));
-			ImGui::SameLine();
-			ImGui::BeginDisabled(!a_hasModel);
 			const std::string mdlLbl = counts.ready ? TrF("same model (~{})", counts.sameModel) : std::string(Tr("same model"));
+			next(mdlLbl);
+			ImGui::BeginDisabled(!a_hasModel);
 			if (ImGui::RadioButton(std::format("{}##{}m", mdlLbl, a_id).c_str(), &scopeInt, 2)) {
 				a_scope = Runtime::EffectScope::ModelPath;
 				changed = true;

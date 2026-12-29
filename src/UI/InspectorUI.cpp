@@ -249,12 +249,13 @@ namespace Krypton::UI
 				std::string spec = e.substr(0, bar);
 				std::string name = bar == std::string::npos ? spec : e.substr(bar + 1);
 				ImGui::PushID(i++);
-				if (ImGui::Selectable(std::format("{}##rec", name.empty() ? spec : name).c_str(), false)) {
+				const float left = ImGui::GetContentRegionAvail().x * 0.62f;
+				if (ImGui::Selectable(std::format("{}##rec", Widgets::FitName(name.empty() ? spec : name, left - 8.0f)).c_str(), false)) {
 					InspectorUI::GuardedSwitch(a_snap, [spec]() { Session()->InspectByRefSpec(spec); });
 				}
-				Widgets::Tooltip(TrF("{}\nClick to select it again (it must be loaded nearby).", spec).c_str());
-				ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.62f);
-				ImGui::TextColored(kMuted, "%s", spec.c_str());
+				Widgets::Tooltip(TrF("{}\nClick to select it again (it must be loaded nearby).", name.empty() || name == spec ? spec : name + "\n" + spec).c_str());
+				ImGui::SameLine(left);
+				ImGui::TextColored(kMuted, "%s", Widgets::FitName(spec, ImGui::GetContentRegionAvail().x).c_str());
 				ImGui::PopID();
 			}
 		}

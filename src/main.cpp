@@ -202,6 +202,7 @@ namespace
 				Krypton::Building::PlacementStore::GetSingleton()->SetReady(a_msg->type == SKSE::MessagingInterface::kNewGame);
 				Krypton::Core::DataPlace::FinishLate();  // Base Object Swapper has read its files by now
 				Krypton::Building::PlacementStore::GetSingleton()->SettleExports();
+				Krypton::Building::PlacementStore::GetSingleton()->KeepEdits();
 				logger::info("[Lifecycle] Game load/new game started — clearing active preview session.");
 				Krypton::Preview::PreviewSession::GetSingleton()->OnGameRevertOrLoad();
 				Krypton::Building::BuildMode::GetSingleton()->OnGameLoad();

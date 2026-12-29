@@ -64,7 +64,11 @@ namespace Krypton::Runtime
 		// The position is in a loaded plugin now: the rule goes, the object stays where it is. Before a game is loaded.
 		// A rule that also freezes the object or its collision stays, a plugin cannot carry that.
 		bool HandOver(std::string_view a_refSpec);
+		// Positions that projects living in their mod give (the plugin has them too, but a save that has moved the
+		// reference wins over the plugin). Not listed and not written anywhere; a saved rule goes first.
+		void SetModRules(std::vector<TransformRule> a_rules);
 
+		// Preview or saved rule; those of mods are left out, for the panel the object simply stands there.
 		std::optional<TransformRule> FindEffectiveRecord(const RE::TESObjectREFR* a_ref) const;
 		std::optional<TransformRule> FindPersistentRecord(std::string_view a_refSpec) const;
 		std::vector<TransformRule>   GetAllRecords() const;
@@ -126,12 +130,13 @@ namespace Krypton::Runtime
 			bool                                a_ruleDisablesCollision);
 
 		void                         RecomputeFastPathLocked();
-		std::optional<TransformRule> ResolveEffectiveLocked(const RE::TESObjectREFR* a_ref) const;
+		std::optional<TransformRule> ResolveEffectiveLocked(const RE::TESObjectREFR* a_ref, bool a_withMods = true) const;
 
 		mutable std::shared_mutex                             mutex_;
 		std::atomic<bool>                                     hasAny_{ false };
 		std::unordered_map<RE::FormID, TransformRule>         previewByRef_;
 		std::unordered_map<std::string, TransformRule>        byRefKey_;
+		std::unordered_map<std::string, TransformRule>        modByRefKey_;
 		std::unordered_map<RE::FormID, VirginTransform>       virginTransformByRef_;
 		std::unordered_map<RE::FormID, OrigPhysicsSnapshot>   origPhysicsByRef_;
 		std::unordered_map<RE::FormID, std::uintptr_t>        motionFrozenRootByRef_;

@@ -1,4 +1,5 @@
 #include "Runtime/ModelSwapEngine.h"
+#include "Core/SaveGuard.h"
 #include "Building/ProjectRules.h"
 #include "Runtime/EffectCommon.h"
 #include "Core/MainTask.h"
@@ -197,6 +198,11 @@ namespace Krypton::Runtime
 
 		if (!a_ref) {
 			return callOrig();
+		}
+
+		// A deleted object that the save made visible again.
+		if (const auto id = a_ref->GetFormID(); Core::SaveGuard::MustBeHidden(id) && !a_ref->IsDisabled()) {
+			Core::QueueMainTask([id]() { Core::SaveGuard::Rehide(id); });
 		}
 
 		// Apply persistent/preview Pos/Rot/Scale BEFORE Load3D builds 3D & Havok bodies

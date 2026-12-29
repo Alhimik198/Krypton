@@ -28,6 +28,13 @@ namespace Krypton::Core
 		static bool IsDeletedThisSession(RE::FormID a_refID);  // any thread, lock-free when empty
 		static void ReapplyDeletes();                          // main thread
 
+		// References a saved rule or the mod of a project hides. The plugin's "initially disabled" (and
+		// BOS) does not count for a reference the loaded save has flags for, so they are hidden again
+		// after the save has been read. Replaces the whole list; before a game is loaded.
+		static void SetKeptHidden(std::vector<RE::FormID> a_refIDs);
+		static bool MustBeHidden(RE::FormID a_refID);  // any thread: kept hidden or deleted this session
+		static void Rehide(RE::FormID a_refID);        // main thread
+
 		// Change bits for a moved / rotated / scaled reference.
 		static constexpr std::uint32_t kTransformBits =
 			RE::TESObjectREFR::ChangeFlags::kMoved |

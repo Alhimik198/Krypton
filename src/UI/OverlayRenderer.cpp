@@ -436,8 +436,11 @@ namespace Krypton::UI
 			ImGuiIO&   io = ImGui::GetIO();
 			const bool visible = visible_.load();
 			const bool freeLook = freeLook_.load();
-			bool       hasFocus = (::GetForegroundWindow() == hwnd_) && !freeLook;
-			io.MouseDrawCursor = visible && !freeLook;
+			// Another overlay (The Elder Python Scrolls) draws above Krypton and says with this property of the
+			// game's window that the mouse is over a window of its own.
+			const bool covered = ::GetPropW(hwnd_, L"SPF_MouseOverWindow") != nullptr;
+			bool       hasFocus = (::GetForegroundWindow() == hwnd_) && !freeLook && !covered;
+			io.MouseDrawCursor = visible && !freeLook && !covered;
 			io.FontGlobalScale = Settings::GetSingleton()->Get().uiScale;
 
 			ImGui_ImplDX11_NewFrame();

@@ -50,8 +50,8 @@ namespace Krypton::BOS
 			timer.Exclude(Core::PerfMonitor::NowUs() - t0);
 		}
 
-		// Deleted with Krypton this session: BOS has not read the new ini yet, hide it the way BOS would.
-		if (a_ref && Core::SaveGuard::IsDeletedThisSession(a_ref->GetFormID())) {
+		// Deleted with Krypton: hide it the way BOS would (BOS has not read a new ini yet).
+		if (a_ref && Core::SaveGuard::MustBeHidden(a_ref->GetFormID())) {
 			a_ref->formFlags |= RE::TESForm::RecordFlags::kDisabled;
 		}
 

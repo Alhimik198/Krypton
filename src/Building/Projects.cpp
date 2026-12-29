@@ -611,6 +611,23 @@ namespace Krypton::Building
 		return static_cast<std::size_t>(std::ranges::count_if(all, [&](const std::string& id) { return !ruleOwner_.contains(id) && ProjectRules::PlacedOf(id).empty(); }));
 	}
 
+	static Runtime::TransformRule RuleOf(const WorldEdit& e)
+	{
+		Runtime::TransformRule r;
+		r.refSpec = Runtime::NormalizeSpecKey(e.refSpec);
+		r.refFormID = FormUtils::ResolveFormSpec(e.refSpec);
+		r.displayName = e.label;
+		r.hasTransform = true;
+		r.posX = e.pos.x;
+		r.posY = e.pos.y;
+		r.posZ = e.pos.z;
+		r.rotX = e.rotDeg.x;
+		r.rotY = e.rotDeg.y;
+		r.rotZ = e.rotDeg.z;
+		r.scale = e.scale;
+		return r;
+	}
+
 	void PlacementStore::SettleExports()
 	{
 		if (!Core::DataPlace::CanWrite()) {
@@ -687,6 +704,37 @@ namespace Krypton::Building
 		}
 	}
 
+	void PlacementStore::KeepEdits()
+	{
+		std::vector<RE::FormID>             hidden;
+		std::vector<Runtime::TransformRule> moved;
+		for (const auto& r : Override::OverrideGenerator::ListSavedRules()) {
+			if (r.isDeleteTransform) {
+				hidden.push_back(FormUtils::ResolveFormSpec(r.lhsSpec));
+			}
+		}
+		{
+			std::scoped_lock lk(mutex_);
+			for (const auto& [name, set] : sets_) {
+				if (!set.lives || !ModOnLocked(name)) {
+					continue;
+				}
+				for (const auto& e : set.edits) {
+					if (e.disable) {
+						hidden.push_back(FormUtils::ResolveFormSpec(e.refSpec));
+					} else if (e.moved) {
+						moved.push_back(RuleOf(e));
+					}
+				}
+			}
+		}
+		if (!hidden.empty() || !moved.empty()) {
+			logger::info("[Projects] After loading: {} deleted object(s) are kept hidden, {} moved by mods of projects kept in place.", hidden.size(), moved.size());
+		}
+		Core::SaveGuard::SetKeptHidden(std::move(hidden));
+		Runtime::TransformOverrideEngine::GetSingleton()->SetModRules(std::move(moved));
+	}
+
 	void PlacementStore::ShowRules(const std::map<std::string, std::string>& a_rules)
 	{
 		std::vector<std::string> ids;
@@ -704,19 +752,7 @@ namespace Krypton::Building
 		for (const auto& e : set.edits) {
 			std::string msg;
 			if (e.moved && !Runtime::TransformOverrideEngine::GetSingleton()->FindPersistentRecord(e.refSpec)) {  // one saved since is newer
-				Runtime::TransformRule r;
-				r.refSpec = Runtime::NormalizeSpecKey(e.refSpec);
-				r.refFormID = FormUtils::ResolveFormSpec(e.refSpec);
-				r.displayName = e.label;
-				r.hasTransform = true;
-				r.posX = e.pos.x;
-				r.posY = e.pos.y;
-				r.posZ = e.pos.z;
-				r.rotX = e.rotDeg.x;
-				r.rotY = e.rotDeg.y;
-				r.rotZ = e.rotDeg.z;
-				r.scale = e.scale;
-				if (!Runtime::TransformOverrideEngine::GetSingleton()->SaveRecord(r, msg)) {
+				if (!Runtime::TransformOverrideEngine::GetSingleton()->SaveRecord(RuleOf(e), msg)) {
 					return msg;
 				}
 			}
@@ -914,6 +950,17 @@ namespace Krypton::Building
 		return {};
 	}
 
+	void PlacementStore::ClaimFor(std::string_view a_spec, const std::string& a_project)
+	{
+		std::scoped_lock lk(mutex_);
+		const auto       key = Runtime::NormalizeSpecKey(a_spec);
+		if (a_project.empty()) {
+			claimFor_.erase(key);
+		} else if (!key.empty()) {
+			claimFor_[key] = a_project;
+		}
+	}
+
 	void PlacementStore::ClaimEdit(std::string_view a_spec, bool a_gone)
 	{
 		const auto key = Runtime::NormalizeSpecKey(a_spec);
@@ -937,6 +984,8 @@ namespace Krypton::Building
 					return;
 				}
 				claims_.erase(it);
+			} else if (const auto asked = claimFor_.find(key); asked != claimFor_.end() && sets_.contains(asked->second)) {
+				claims_[key] = asked->second;
 			} else if (!current_.empty()) {
 				claims_[key] = current_;
 			} else {

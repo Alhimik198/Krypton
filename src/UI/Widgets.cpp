@@ -535,6 +535,25 @@ namespace Krypton::UI::Widgets
 		}
 	}
 
+	std::string FitName(const std::string& a_name, float a_width)
+	{
+		if (ImGui::CalcTextSize(a_name.c_str()).x <= a_width) {
+			return a_name;
+		}
+		const auto inside = [&](std::size_t a_i) { return a_i < a_name.size() && (static_cast<unsigned char>(a_name[a_i]) & 0xC0) == 0x80; };
+		for (std::size_t keep = a_name.size() - 1; keep > 2; --keep) {
+			std::size_t head = keep / 2;
+			std::size_t tail = a_name.size() - (keep - head);
+			while (head > 0 && inside(head)) --head;  // whole UTF-8 characters
+			while (inside(tail)) ++tail;
+			auto text = a_name.substr(0, head) + ".." + a_name.substr(tail);
+			if (ImGui::CalcTextSize(text.c_str()).x <= a_width) {
+				return text;
+			}
+		}
+		return a_name;
+	}
+
 	bool Chip(const char* a_label, bool a_active, const char* a_tooltip)
 	{
 		if (a_active) {

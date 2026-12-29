@@ -11,7 +11,26 @@ namespace Krypton::Core
 
 		std::shared_mutex              g_delMutex;
 		std::unordered_set<RE::FormID> g_deleted;
+		std::unordered_set<RE::FormID> g_kept;
 		std::atomic<bool>              g_anyDeleted{ false };
+		std::atomic<bool>              g_anyHidden{ false };
+
+		void CountLocked()
+		{
+			g_anyDeleted.store(!g_deleted.empty(), std::memory_order_release);
+			g_anyHidden.store(!g_deleted.empty() || !g_kept.empty(), std::memory_order_release);
+		}
+
+		bool HideNow(RE::FormID a_refID)
+		{
+			auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_refID);
+			if (!ref || ref->IsDeleted() || ref->IsDisabled()) {
+				return false;
+			}
+			ref->Disable();
+			SaveGuard::Track(a_refID, SaveGuard::kFormFlagsBits);
+			return true;
+		}
 	}
 
 	void SaveGuard::MarkDeleted(RE::FormID a_refID)
@@ -21,14 +40,39 @@ namespace Krypton::Core
 		}
 		std::unique_lock lk(g_delMutex);
 		g_deleted.insert(a_refID);
-		g_anyDeleted.store(true, std::memory_order_release);
+		CountLocked();
 	}
 
 	void SaveGuard::UnmarkDeleted(RE::FormID a_refID)
 	{
 		std::unique_lock lk(g_delMutex);
 		g_deleted.erase(a_refID);
-		g_anyDeleted.store(!g_deleted.empty(), std::memory_order_release);
+		g_kept.erase(a_refID);
+		CountLocked();
+	}
+
+	void SaveGuard::SetKeptHidden(std::vector<RE::FormID> a_refIDs)
+	{
+		std::unique_lock lk(g_delMutex);
+		g_kept = { a_refIDs.begin(), a_refIDs.end() };
+		g_kept.erase(0);
+		CountLocked();
+	}
+
+	bool SaveGuard::MustBeHidden(RE::FormID a_refID)
+	{
+		if (!g_anyHidden.load(std::memory_order_acquire)) {
+			return false;
+		}
+		std::shared_lock lk(g_delMutex);
+		return g_deleted.contains(a_refID) || g_kept.contains(a_refID);
+	}
+
+	void SaveGuard::Rehide(RE::FormID a_refID)
+	{
+		if (MustBeHidden(a_refID) && HideNow(a_refID)) {
+			logger::info("[SaveGuard] {:08X} was visible though it is deleted: hidden.", a_refID);
+		}
 	}
 
 	bool SaveGuard::IsDeletedThisSession(RE::FormID a_refID)
@@ -42,21 +86,18 @@ namespace Krypton::Core
 
 	void SaveGuard::ReapplyDeletes()
 	{
-		std::vector<RE::FormID> ids;
+		std::unordered_set<RE::FormID> ids;
 		{
 			std::shared_lock lk(g_delMutex);
-			ids.assign(g_deleted.begin(), g_deleted.end());
+			ids = g_kept;
+			ids.insert(g_deleted.begin(), g_deleted.end());
 		}
 		std::size_t n = 0;
 		for (const auto id : ids) {
-			if (auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(id); ref && !ref->IsDeleted() && !ref->IsDisabled()) {
-				ref->Disable();
-				Track(id, kFormFlagsBits);
-				++n;
-			}
+			n += HideNow(id) ? 1 : 0;
 		}
 		if (n > 0) {
-			logger::info("[SaveGuard] Re-hid {} reference(s) deleted with Krypton this session.", n);
+			logger::info("[SaveGuard] {} of {} deleted reference(s) were visible in this save: hidden.", n, ids.size());
 		}
 	}
 

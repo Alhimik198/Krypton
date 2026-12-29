@@ -3,6 +3,7 @@
 #include "UI/Localization.h"
 #include "UI/ModelPreview.h"
 #include "UI/Theme.h"
+#include "UI/Widgets.h"
 #include "Utils/FormUtils.h"
 
 // Catalog pieces shared by the Build section's catalog and favourites.
@@ -29,26 +30,6 @@ namespace Krypton::UI::BuildTiles
 		ImGui::TextColored(Theme::kMuted, "%s", std::format("{}  {:08X}  {}", Tr(B::BuildCatalog::TypeLabel(a_e.type)), a_e.formID, a_e.plugin).c_str());
 		ImGui::TextColored(Theme::kMuted, "%s", a_e.model.c_str());
 		ImGui::EndTooltip();
-	}
-
-	// Cut in the middle: names of one family differ at the end (CommonChair01, CommonChair01Alt).
-	static std::string FitName(const std::string& a_name, float a_width)
-	{
-		if (ImGui::CalcTextSize(a_name.c_str()).x <= a_width) {
-			return a_name;
-		}
-		const auto inside = [&](std::size_t a_i) { return a_i < a_name.size() && (static_cast<unsigned char>(a_name[a_i]) & 0xC0) == 0x80; };
-		for (std::size_t keep = a_name.size() - 1; keep > 2; --keep) {
-			std::size_t head = keep / 2;
-			std::size_t tail = a_name.size() - (keep - head);
-			while (head > 0 && inside(head)) --head;  // whole UTF-8 characters
-			while (inside(tail)) ++tail;
-			auto text = a_name.substr(0, head) + ".." + a_name.substr(tail);
-			if (ImGui::CalcTextSize(text.c_str()).x <= a_width) {
-				return text;
-			}
-		}
-		return a_name;
 	}
 
 	// One catalog tile: the model's picture with the object's name under it.
@@ -83,7 +64,7 @@ namespace Krypton::UI::BuildTiles
 			const auto  ts = ImGui::CalcTextSize(text);
 			dl->AddText(ImVec2((i0.x + i1.x - ts.x) * 0.5f, (i0.y + i1.y - ts.y) * 0.5f), ImGui::GetColorU32(Theme::kMuted), text);
 		}
-		const auto label = FitName(EntryLabel(a_e), a_side - 8.0f);
+		const auto label = Widgets::FitName(EntryLabel(a_e), a_side - 8.0f);
 		dl->PushClipRect(ImVec2(p0.x + 4.0f, p0.y), ImVec2(p1.x - 4.0f, p1.y), true);
 		dl->AddText(ImVec2(p0.x + 4.0f, p0.y + a_side), ImGui::GetColorU32(a_current ? Theme::kAccent : ImVec4(0.85f, 0.86f, 0.88f, 1.0f)),
 			label.c_str());

@@ -35,6 +35,8 @@ namespace Krypton::UI::Widgets
 	// ---- Small controls --------------------------------------------------------------------------
 	void HelpMarker(const char* a_text);  // "(?)" with a tooltip
 	void Tooltip(const char* a_text);     // tooltip for the last item (also when disabled)
+	// Cut in the middle to a width: names of one family differ at the end.
+	std::string FitName(const std::string& a_name, float a_width);
 	bool Chip(const char* a_label, bool a_active, const char* a_tooltip = nullptr);
 	bool DangerButton(const char* a_label, const ImVec2& a_size = ImVec2(0, 0), bool a_small = false);
 	bool PrimaryButton(const char* a_label, const ImVec2& a_size = ImVec2(0, 0), bool a_small = false);

@@ -104,6 +104,42 @@ namespace Krypton::API::SpfBridge
 			});
 		}
 
+		// `project`: the change made while this lives belongs to that project, not to the player's one in use.
+		struct ForProject
+		{
+			ForProject(const json& a_args, RE::FormID a_id)
+			{
+				const auto wanted = Text(a_args, "project");
+				if (!wanted) {
+					return;
+				}
+				spec = OnMain([a_id, name = *wanted]() {
+					auto* store = PlacementStore::GetSingleton();
+					for (const auto& s : store->Sets()) {
+						if (FormUtils::IEquals(s.name, name)) {
+							if (s.off || s.modOff) {
+								Fail("not_available", std::format("the project '{}' is switched off", s.name));
+							}
+							const auto of = SpecOf(a_id);
+							store->ClaimFor(of, s.name);
+							return json(of);
+						}
+					}
+					Fail("no_such", std::format("there is no project '{}'; project new makes one", name));
+				}).get<std::string>();
+			}
+			~ForProject()
+			{
+				if (!spec.empty()) {
+					PlacementStore::GetSingleton()->ClaimFor(spec, {});
+				}
+			}
+			ForProject(const ForProject&) = delete;
+			ForProject& operator=(const ForProject&) = delete;
+
+			std::string spec;
+		};
+
 		json Edit(const json& a_args, std::size_t)
 		{
 			const auto what = Text(a_args, "do").value_or("state");
@@ -163,6 +199,7 @@ namespace Krypton::API::SpfBridge
 			}
 			if (what == "save") {
 				NeedOurs(id);
+				const ForProject to(a_args, id);
 				const auto spec = OnMain([id]() {
 					const auto s = Session()->GetSnapshot();
 					if (!s.active || s.report.refFormID != id || !s.transDirty) {
@@ -197,6 +234,7 @@ namespace Krypton::API::SpfBridge
 			if (what == "delete") {
 				NeedOurs(id);
 				SelectObject(id, a_args);
+				const ForProject to(a_args, id);
 				const auto spec = OnMain([id]() { return json(SpecOf(id)); }).get<std::string>();
 				const auto placed = OnMain([id]() {
 					const auto p = PlacementStore::GetSingleton()->FindByRef(id);
@@ -647,7 +685,7 @@ namespace Krypton::API::SpfBridge
 
 		constexpr Command kCommands[] = {
 			{ "edit", "Change existing objects as the gizmo and Delete object do; the player's own changes are never touched.",
-				R"({"do":"str?","form_id":"int|str?","x":"float?","y":"float?","z":"float?","pitch":"float?","roll":"float?","yaw":"float?","scale":"float?","static_lock":"bool?","no_collision":"bool?","save":"bool?","discard":"bool?"})", &Edit },
+				R"({"do":"str?","form_id":"int|str?","x":"float?","y":"float?","z":"float?","pitch":"float?","roll":"float?","yaw":"float?","scale":"float?","static_lock":"bool?","no_collision":"bool?","project":"str?","save":"bool?","discard":"bool?"})", &Edit },
 			{ "rule", "Light, VFX, material, shader, sound and model rules: preview, save, remove what was saved from here.",
 				R"({"kind":"str","do":"str?","form_id":"int|str?","scope":"str?","key":"str?","params":"dict?","save":"bool?","discard":"bool?"})", &Rule },
 			{ "log", "The last warnings and errors of Krypton's log.", R"({"lines":"int?","all":"bool?","filter":"str?"})", &Log },
