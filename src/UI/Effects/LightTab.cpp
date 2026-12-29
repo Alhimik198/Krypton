@@ -21,7 +21,7 @@ namespace Krypton::UI::EffectsTabs
 		static char                    s_presetName[64]{};
 		static char                    s_presetFilter[64]{};
 
-		SyncEditedState(r.refFormID, a_snap.lightDirty, a_snap.activeLight, s_lastRefID, s_lastDirty, s_edited, s_suppress);
+		SyncEditedState(r.refFormID, a_snap.outerEdits, a_snap.lightDirty, a_snap.activeLight, s_lastRefID, s_lastDirty, s_edited, s_suppress);
 
 		if (!engine->IsReady()) {
 			ImGui::TextColored(kBad, "%s", Tr("Light templates were not loaded. See Krypton.log."));

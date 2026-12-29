@@ -2621,6 +2621,7 @@ namespace Krypton::Preview
 			std::scoped_lock lock(mutex_);
 			snap.active = active_;
 			snap.isDirty = isDirty_;
+			snap.outerEdits = outerEdits_.load();
 			snap.report = report_;
 			snap.sessionStartBaseID = sessionStartBaseID_;
 			snap.activeBaseID = activeBaseID_;

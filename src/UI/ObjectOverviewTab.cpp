@@ -211,7 +211,7 @@ namespace Krypton::UI::ObjectOverview
 				StateText(tCopy.enabled, a_snap.transDirty, a_snap.hasSavedTransForTarget));
 			ImGui::TableNextColumn();
 			if (ImGui::Checkbox("##ovTrEn", &tCopy.enabled)) {
-				Queue([tCopy]() { Preview::PreviewSession::GetSingleton()->PreviewTransform(tCopy); });
+				Queue([tCopy]() { Preview::PreviewSession::GetSingleton()->PreviewTransform(tCopy); Preview::PreviewSession::GetSingleton()->NoteOuterEdit(); });
 			}
 			ImGui::SameLine(0.0f, 6.0f);
 			RemoveButton(a_snap.hasSavedTransForTarget, []() {
@@ -241,7 +241,7 @@ namespace Krypton::UI::ObjectOverview
 				auto copy = a_snap.activeLight;
 				copy.enabled = true;
 				copy.emitters[i].enabled = en;
-				Queue([copy]() { Preview::PreviewSession::GetSingleton()->PreviewLight(copy); });
+				Queue([copy]() { Preview::PreviewSession::GetSingleton()->PreviewLight(copy); Preview::PreviewSession::GetSingleton()->NoteOuterEdit(); });
 			}
 			ImGui::SameLine(0.0f, 6.0f);
 			RemoveButton(a_snap.activeLight.emitters.size() <= 1 && a_snap.hasSavedLightForTarget, [rule = a_snap.activeLight, i]() {
@@ -250,7 +250,7 @@ namespace Krypton::UI::ObjectOverview
 				} else {
 					auto copy = rule;
 					copy.emitters.erase(copy.emitters.begin() + static_cast<std::ptrdiff_t>(i));
-					Queue([copy]() { Preview::PreviewSession::GetSingleton()->PreviewLight(copy); });
+					Queue([copy]() { Preview::PreviewSession::GetSingleton()->PreviewLight(copy); Preview::PreviewSession::GetSingleton()->NoteOuterEdit(); });
 				}
 			});
 			ImGui::PopID();
@@ -275,7 +275,7 @@ namespace Krypton::UI::ObjectOverview
 				auto copy = a_snap.activeVfx;
 				copy.enabled = true;
 				copy.attachments[i].enabled = en;
-				Queue([copy]() { Preview::PreviewSession::GetSingleton()->PreviewVfx(copy); });
+				Queue([copy]() { Preview::PreviewSession::GetSingleton()->PreviewVfx(copy); Preview::PreviewSession::GetSingleton()->NoteOuterEdit(); });
 			}
 			ImGui::SameLine(0.0f, 6.0f);
 			RemoveButton(a_snap.activeVfx.attachments.size() <= 1 && a_snap.hasSavedVfxForTarget, [rule = a_snap.activeVfx, i]() {
@@ -284,7 +284,7 @@ namespace Krypton::UI::ObjectOverview
 				} else {
 					auto copy = rule;
 					copy.attachments.erase(copy.attachments.begin() + static_cast<std::ptrdiff_t>(i));
-					Queue([copy]() { Preview::PreviewSession::GetSingleton()->PreviewVfx(copy); });
+					Queue([copy]() { Preview::PreviewSession::GetSingleton()->PreviewVfx(copy); Preview::PreviewSession::GetSingleton()->NoteOuterEdit(); });
 				}
 			});
 			ImGui::PopID();
@@ -309,7 +309,7 @@ namespace Krypton::UI::ObjectOverview
 				auto copy = a_snap.activeMaterial;
 				copy.enabled = true;
 				copy.parts[i].enabled = en;
-				Queue([copy]() { Preview::PreviewSession::GetSingleton()->PreviewMaterial(copy); });
+				Queue([copy]() { Preview::PreviewSession::GetSingleton()->PreviewMaterial(copy); Preview::PreviewSession::GetSingleton()->NoteOuterEdit(); });
 			}
 			ImGui::SameLine(0.0f, 6.0f);
 			RemoveButton(a_snap.activeMaterial.parts.size() <= 1 && a_snap.hasSavedMatForTarget, [rule = a_snap.activeMaterial, i]() {
@@ -318,7 +318,7 @@ namespace Krypton::UI::ObjectOverview
 				} else {
 					auto copy = rule;
 					copy.parts.erase(copy.parts.begin() + static_cast<std::ptrdiff_t>(i));
-					Queue([copy]() { Preview::PreviewSession::GetSingleton()->PreviewMaterial(copy); });
+					Queue([copy]() { Preview::PreviewSession::GetSingleton()->PreviewMaterial(copy); Preview::PreviewSession::GetSingleton()->NoteOuterEdit(); });
 				}
 			});
 			ImGui::PopID();
@@ -343,7 +343,7 @@ namespace Krypton::UI::ObjectOverview
 				auto copy = a_snap.activeShaders;
 				copy.enabled = true;
 				copy.shaders[i].enabled = en;
-				Queue([copy]() { Preview::PreviewSession::GetSingleton()->PreviewShaders(copy); });
+				Queue([copy]() { Preview::PreviewSession::GetSingleton()->PreviewShaders(copy); Preview::PreviewSession::GetSingleton()->NoteOuterEdit(); });
 			}
 			ImGui::SameLine(0.0f, 6.0f);
 			RemoveButton(a_snap.activeShaders.shaders.size() <= 1 && a_snap.hasSavedShaderForTarget, [rule = a_snap.activeShaders, i]() {
@@ -352,7 +352,7 @@ namespace Krypton::UI::ObjectOverview
 				} else {
 					auto copy = rule;
 					copy.shaders.erase(copy.shaders.begin() + static_cast<std::ptrdiff_t>(i));
-					Queue([copy]() { Preview::PreviewSession::GetSingleton()->PreviewShaders(copy); });
+					Queue([copy]() { Preview::PreviewSession::GetSingleton()->PreviewShaders(copy); Preview::PreviewSession::GetSingleton()->NoteOuterEdit(); });
 				}
 			});
 			ImGui::PopID();
@@ -377,7 +377,7 @@ namespace Krypton::UI::ObjectOverview
 				auto copy = a_snap.activeSounds;
 				copy.enabled = true;
 				copy.sounds[i].enabled = en;
-				Queue([copy]() { Preview::PreviewSession::GetSingleton()->PreviewSounds(copy); });
+				Queue([copy]() { Preview::PreviewSession::GetSingleton()->PreviewSounds(copy); Preview::PreviewSession::GetSingleton()->NoteOuterEdit(); });
 			}
 			ImGui::SameLine(0.0f, 6.0f);
 			RemoveButton(a_snap.activeSounds.sounds.size() <= 1 && a_snap.hasSavedSoundForTarget, [rule = a_snap.activeSounds, i]() {
@@ -386,7 +386,7 @@ namespace Krypton::UI::ObjectOverview
 				} else {
 					auto copy = rule;
 					copy.sounds.erase(copy.sounds.begin() + static_cast<std::ptrdiff_t>(i));
-					Queue([copy]() { Preview::PreviewSession::GetSingleton()->PreviewSounds(copy); });
+					Queue([copy]() { Preview::PreviewSession::GetSingleton()->PreviewSounds(copy); Preview::PreviewSession::GetSingleton()->NoteOuterEdit(); });
 				}
 			});
 			ImGui::PopID();

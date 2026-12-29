@@ -359,6 +359,23 @@ namespace Krypton::Runtime
 		return true;
 	}
 
+	std::size_t BookmarkManager::DropPlacedExcept(const std::set<std::string>& a_have)
+	{
+		std::size_t dropped = 0;
+		{
+			std::unique_lock lock(mutex_);
+			dropped = std::erase_if(byKey_, [&](const auto& kv) { return IsPlacedKey(kv.first) && !a_have.contains(kv.first.substr(7)); });
+		}
+		if (dropped > 0) {
+			std::string msg;
+			if (!SaveConfig(msg)) {
+				logger::warn("[BookmarkManager] Bookmarks of removed objects stay in the file: {}", msg);
+			}
+			logger::info("[BookmarkManager] {} bookmark(s) went with their placed objects.", dropped);
+		}
+		return dropped;
+	}
+
 	bool BookmarkManager::TeleportPlayerToKey(std::string_view a_key, bool& a_outCrossCell, std::string& a_outMessage)
 	{
 		const auto bmOpt = FindBookmark(a_key);

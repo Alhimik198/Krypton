@@ -1,5 +1,6 @@
 #include "UI/AssetBrowser.h"
 #include "Assets/BsaIndex.h"
+#include "MO2/LooseIndex.h"
 #include "MO2/ModIndex.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
@@ -45,6 +46,8 @@ namespace Krypton::UI::AssetBrowser
 			std::shared_ptr<const Index> index;
 			std::atomic<bool>            building{ false };
 			std::atomic<std::size_t>     progress{ 0 };
+			std::atomic<std::uint32_t>   generation{ 0 };  // Invalidate: a build still running is out of date
+			std::atomic<bool>            rescan{ false };  // asked for by the player: read the folders themselves
 		};
 
 		Catalog& CatalogOf(Kind a_kind)
@@ -54,24 +57,37 @@ namespace Krypton::UI::AssetBrowser
 			return a_kind == Kind::Textures ? s_textures : s_meshes;
 		}
 
-		void AddLoose(Catalog& a_cat, std::unordered_map<std::string, FileEntry>& a_map, const std::filesystem::path& a_root, const std::string& a_source)
+		using FileMap = std::unordered_map<std::string, FileEntry>;
+
+		// a_keepLoose: a loose file that is known already stays as it is.
+		std::size_t AddLoose(Catalog& a_cat, FileMap& a_map, const std::filesystem::path& a_root, const std::string& a_source, bool a_keepLoose = false)
 		{
+			std::size_t added = 0;
 			Utils::WalkFilesWin32(a_root / a_cat.root, "", [&](const std::string& a_rel, std::uint32_t) {
 				if (!a_rel.ends_with(a_cat.ext)) {
 					return;
 				}
 				auto& e = a_map[a_rel];
+				if (a_keepLoose && e.loose) {
+					return;
+				}
+				++added;
 				e.rel = a_rel;
 				e.source = a_source;
 				e.loose = true;
 				a_cat.progress.fetch_add(1, std::memory_order_relaxed);
 			});
+			return added;
 		}
 
-		std::shared_ptr<const Index> BuildIndex(Catalog& a_cat, std::vector<MO2::ModEntry> a_mods, std::filesystem::path a_overwrite, std::filesystem::path a_game)
+		std::shared_ptr<const Index> Assemble(const Catalog& a_cat, FileMap a_map, std::chrono::steady_clock::time_point a_t0);
+
+		// a_publish may be called twice: with what is known at once, then with the loose files of the game folder.
+		void BuildIndex(Catalog& a_cat, std::vector<MO2::ModEntry> a_mods, std::filesystem::path a_overwrite, std::filesystem::path a_game, bool a_rescan,
+			const std::function<void(std::shared_ptr<const Index>)>& a_publish)
 		{
 			const auto t0 = std::chrono::steady_clock::now();
-			std::unordered_map<std::string, FileEntry> map;
+			FileMap    map;
 			map.reserve(120000);
 
 			const bool meshes = std::string_view(a_cat.root) == "meshes";
@@ -83,9 +99,27 @@ namespace Krypton::UI::AssetBrowser
 				e.loose = false;
 			}
 
-			if (!a_game.empty()) {
-				std::error_code ec;
-				const auto      data = std::filesystem::is_directory(a_game / "Data", ec) ? a_game / "Data" : a_game;
+			std::error_code ec;
+			const auto      data = a_game.empty() ? a_game : std::filesystem::is_directory(a_game / "Data", ec) ? a_game / "Data" : a_game;
+
+			// The files of the mods were read at the game start already. The game folder was not, and under MO2 it
+			// shows every mod's files once more, which takes seconds: the list is usable before that.
+			if (const auto* loose = MO2::LooseIndex::GetSingleton(); !a_rescan && !a_mods.empty() && loose->IsReady()) {
+				for (auto& [rel, mod] : loose->List(a_cat.root, a_cat.ext)) {
+					auto& e = map[rel];
+					e.rel = rel;
+					e.source = mod == "<Overwrite>" ? "Overwrite" : std::move(mod);
+					e.loose = true;
+				}
+				a_cat.progress.store(map.size());
+				a_publish(Assemble(a_cat, map, t0));
+				if (!data.empty() && AddLoose(a_cat, map, data, "Data", true) > 0) {
+					a_publish(Assemble(a_cat, std::move(map), t0));
+				}
+				return;
+			}
+
+			if (!data.empty()) {
 				AddLoose(a_cat, map, data, "Data");
 			}
 			std::ranges::sort(a_mods, {}, &MO2::ModEntry::priority);
@@ -100,10 +134,14 @@ namespace Krypton::UI::AssetBrowser
 			if (a_mods.empty() && a_overwrite.empty()) {
 				AddLoose(a_cat, map, std::filesystem::path("Data"), "Data");  // no MO2 layout: walk the (virtual) Data folder
 			}
+			a_publish(Assemble(a_cat, std::move(map), t0));
+		}
 
+		std::shared_ptr<const Index> Assemble(const Catalog& a_cat, FileMap a_map, std::chrono::steady_clock::time_point a_t0)
+		{
 			auto idx = std::make_shared<Index>();
-			idx->files.reserve(map.size());
-			for (auto& [_, e] : map) {
+			idx->files.reserve(a_map.size());
+			for (auto& [_, e] : a_map) {
 				const auto slash = e.rel.find_last_of('\\');
 				e.name = slash == std::string::npos ? e.rel : e.rel.substr(slash + 1);
 				(e.loose ? idx->looseCount : idx->bsaCount)++;
@@ -144,10 +182,16 @@ namespace Krypton::UI::AssetBrowser
 			for (auto& f : idx->folders) {
 				std::ranges::sort(f.children, [&](int a, int b) { return idx->folders[a].name < idx->folders[b].name; });
 			}
-			idx->buildSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+			idx->buildSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - a_t0).count();
 			logger::info("[AssetBrowser] Indexed {} {} files ({} loose, {} in BSAs) in {:.1f} s.",
 				idx->files.size(), a_cat.ext, idx->looseCount, idx->bsaCount, idx->buildSeconds);
 			return idx;
+		}
+
+		std::shared_ptr<const Index> Current(Catalog& a_cat)
+		{
+			std::scoped_lock lk(a_cat.mutex);
+			return a_cat.index;
 		}
 
 		void StartBuild(Catalog& a_cat)
@@ -158,31 +202,33 @@ namespace Krypton::UI::AssetBrowser
 			a_cat.progress.store(0);
 			const auto* mo2 = MO2::ModIndex::GetSingleton();
 			std::vector<MO2::ModEntry> mods = mo2->GetMods();  // copied here: the worker never touches ModIndex
-			std::thread([&a_cat, mods = std::move(mods), ow = mo2->GetOverwriteDir(), game = mo2->GetGameDir()]() mutable {
-				std::shared_ptr<const Index> idx;
+			std::thread([&a_cat, mods = std::move(mods), ow = mo2->GetOverwriteDir(), game = mo2->GetGameDir(),
+							rescan = a_cat.rescan.load(), gen = a_cat.generation.load()]() mutable {
+				const auto publish = [&](std::shared_ptr<const Index> a_idx) {
+					std::scoped_lock lk(a_cat.mutex);
+					if (a_cat.generation.load() == gen) {
+						a_cat.index = std::move(a_idx);
+					}
+				};
 				try {
-					idx = BuildIndex(a_cat, std::move(mods), std::move(ow), std::move(game));
+					BuildIndex(a_cat, std::move(mods), std::move(ow), std::move(game), rescan, publish);
 				} catch (const std::exception& e) {
 					logger::error("[AssetBrowser] Index build failed: {}", e.what());
-					idx = std::make_shared<Index>();
-				}
-				{
-					std::scoped_lock lk(a_cat.mutex);
-					a_cat.index = std::move(idx);
+					if (!Current(a_cat)) {
+						auto empty = std::make_shared<Index>();
+						empty->folders.push_back(Folder{ a_cat.root, "", {}, {}, 0 });
+						publish(std::move(empty));
+					}
 				}
 				a_cat.building.store(false);
 			}).detach();
 		}
 
-		std::shared_ptr<const Index> Current(Catalog& a_cat)
-		{
-			std::scoped_lock lk(a_cat.mutex);
-			return a_cat.index;
-		}
-
 		struct BrowserState
 		{
 			int              folder{ -1 };
+			std::string      folderPath;  // the same folder in a newer index
+			const Index*     folderFor{ nullptr };
 			char             search[128]{};
 			std::string      lastQuery;
 			std::vector<int> results;
@@ -203,10 +249,12 @@ namespace Krypton::UI::AssetBrowser
 			if (f.children.empty()) flags |= ImGuiTreeNodeFlags_Leaf;
 			if (a_st.folder == a_id) flags |= ImGuiTreeNodeFlags_Selected;
 			if (a_id == 0) flags |= ImGuiTreeNodeFlags_DefaultOpen;
-			const bool open = ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<std::intptr_t>(a_id + 1)), flags,
+			const bool open = ImGui::TreeNodeEx(a_id == 0 ? "<root>" : f.path.c_str(), flags,  // by path: the numbers change with the index
+				
 				"%s  (%d)", f.name.c_str(), f.total);
 			if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
 				a_st.folder = a_id;
+				a_st.folderPath = f.path;
 				a_st.search[0] = '\0';
 			}
 			if (open) {
@@ -223,6 +271,8 @@ namespace Krypton::UI::AssetBrowser
 		for (const auto k : { Kind::Meshes, Kind::Textures }) {
 			auto&            cat = CatalogOf(k);
 			std::scoped_lock lk(cat.mutex);
+			cat.generation.fetch_add(1);
+			cat.rescan.store(true);
 			cat.index.reset();
 		}
 	}
@@ -265,6 +315,10 @@ namespace Krypton::UI::AssetBrowser
 			return;
 		}
 
+		if (std::exchange(st.folderFor, idx.get()) != idx.get() && st.folder >= 0) {
+			const auto it = std::ranges::find(idx->folders, st.folderPath, &Folder::path);
+			st.folder = it != idx->folders.end() ? static_cast<int>(it - idx->folders.begin()) : -1;
+		}
 		if (st.folder < 0 || st.folder >= static_cast<int>(idx->folders.size())) {
 			st.folder = 0;
 			for (const int c : idx->folders[0].children) {
@@ -272,6 +326,7 @@ namespace Krypton::UI::AssetBrowser
 					st.folder = c;
 				}
 			}
+			st.folderPath = idx->folders[st.folder].path;
 		}
 
 		// Toolbar

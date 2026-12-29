@@ -237,10 +237,11 @@ namespace Krypton::UI::EffectsTabs::Detail
 		}
 
 		template <typename RuleT>
-		inline void SyncEditedState(RE::FormID a_refID, bool a_dirty, const RuleT& a_snapRule, RE::FormID& a_lastRefID, bool& a_lastDirty,
+		inline void SyncEditedState(RE::FormID a_refID, std::uint32_t a_outer, bool a_dirty, const RuleT& a_snapRule, RE::FormID& a_lastRefID, bool& a_lastDirty,
 			RuleT& a_edited, int& a_suppress)
 		{
-			if (a_lastRefID != a_refID) {
+			static std::uint32_t s_outer = 0;  // one per rule type, so one per tab
+			if (std::exchange(s_outer, a_outer) != a_outer || a_lastRefID != a_refID) {
 				a_lastRefID = a_refID;
 				a_edited = a_snapRule;
 				a_lastDirty = a_dirty;

@@ -16,7 +16,7 @@ namespace Krypton::UI::EffectsTabs
 		static Runtime::EffectShaderRule s_edited{};
 		static int                       s_suppress = 0;
 
-		SyncEditedState(r.refFormID, a_snap.shaderDirty, a_snap.activeShaders, s_lastRefID, s_lastDirty, s_edited, s_suppress);
+		SyncEditedState(r.refFormID, a_snap.outerEdits, a_snap.shaderDirty, a_snap.activeShaders, s_lastRefID, s_lastDirty, s_edited, s_suppress);
 
 		bool changed = DrawTabTopBar("shd", s_edited.scope, !r.currentModelPath.empty(), r.refFormID, a_snap.shaderDirty,
 			a_snap.hasSavedShaderForTarget, a_snap.shaderActive, a_snap.activeShaders.scope, a_snap.activeShaders.key, "Krypton_Shaders.json",

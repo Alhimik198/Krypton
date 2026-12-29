@@ -62,6 +62,8 @@ namespace Krypton::Runtime
 
 		std::optional<PlayerBookmark>                FindBookmark(std::string_view a_key) const;
 		bool                                         RemoveBookmark(std::string_view a_key);
+		// Forgets the places of objects placed with Krypton that are gone; a_have: their ids, lower-case.
+		std::size_t                                  DropPlacedExcept(const std::set<std::string>& a_have);
 		std::unordered_map<std::string, PlayerBookmark> GetAllBookmarksMap() const;
 		std::size_t                                  GetBookmarkCount() const;
 

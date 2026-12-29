@@ -35,6 +35,7 @@ namespace Krypton::Preview
 	{
 		bool                               active{ false };
 		bool                               isDirty{ false };
+		std::uint32_t                      outerEdits{ 0 };  // see NoteOuterEdit
 		BOS::InspectionReport              report{};
 		RE::FormID                         sessionStartBaseID{ 0 };
 		RE::FormID                         activeBaseID{ 0 };
@@ -243,6 +244,10 @@ namespace Krypton::Preview
 		bool            IsActive() const;
 		SessionSnapshot GetSnapshot() const;
 
+		// A Preview... call that did not come from the tab of its kind (a command, the overview): the tab keeps
+		// a copy being edited and takes the new values over when this count changes. Call it after the preview.
+		void NoteOuterEdit() { outerEdits_.fetch_add(1); }
+
 	private:
 		PreviewSession() = default;
 
@@ -286,6 +291,7 @@ namespace Krypton::Preview
 		void RefreshUnifiedCursorLocked();
 		bool SaveMeshOverride(std::string& a_outMessage);
 
+		std::atomic<std::uint32_t> outerEdits_{ 0 };
 		mutable std::mutex         mutex_;
 		bool                       active_{ false };
 		bool                       isDirty_{ false };

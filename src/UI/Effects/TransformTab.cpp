@@ -19,7 +19,8 @@ namespace Krypton::UI::EffectsTabs
 		static Runtime::TransformRule s_edited{};
 		static int                    s_suppress = 0;
 
-		if (s_lastRefID != r.refFormID) {
+		static std::uint32_t s_outer = 0;
+		if (std::exchange(s_outer, a_snap.outerEdits) != a_snap.outerEdits || s_lastRefID != r.refFormID) {
 			s_lastRefID = r.refFormID;
 			s_edited = a_snap.activeTransform;
 			s_lastDirty = a_snap.transDirty;

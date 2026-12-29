@@ -54,7 +54,7 @@ namespace Krypton::UI::EffectsTabs
 		bool BeginMaterialEdit(const Preview::SessionSnapshot& a_snap)
 		{
 			const auto& r = a_snap.report;
-			SyncEditedState(r.refFormID, a_snap.matDirty, a_snap.activeMaterial, g_mat.lastRefID, g_mat.lastDirty, g_mat.edited, g_mat.suppress);
+			SyncEditedState(r.refFormID, a_snap.outerEdits, a_snap.matDirty, a_snap.activeMaterial, g_mat.lastRefID, g_mat.lastDirty, g_mat.edited, g_mat.suppress);
 			const bool changed = DrawTabTopBar("mat", g_mat.edited.scope, !r.currentModelPath.empty(), r.refFormID, a_snap.matDirty, a_snap.hasSavedMatForTarget,
 				a_snap.matActive, a_snap.activeMaterial.scope, a_snap.activeMaterial.key, "Krypton_Materials.json",
 				[]() { Queue([]() { Session()->RevertActiveMaterial(); }); });

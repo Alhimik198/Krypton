@@ -7,6 +7,7 @@
 #include "Core/SaveGuard.h"
 #include "Override/OverrideGenerator.h"
 #include "Preview/PreviewSession.h"
+#include "Runtime/BookmarkManager.h"
 #include "Runtime/EffectCommon.h"
 #include "Runtime/EffectShaderEngine.h"
 #include "Runtime/EnbLightEngine.h"
@@ -492,12 +493,12 @@ namespace Krypton::Building
 	void PlacementStore::DropOrphanRules()
 	{
 		std::vector<std::string> gone;
+		std::set<std::string>    have;
 		{
 			std::scoped_lock lk(mutex_);
 			if (loadFailed_ || !broken_.empty() || (sets_.empty() && items_.empty())) {  // nothing read at all: do not judge by that
 				return;
 			}
-			std::set<std::string> have;
 			for (const auto& p : items_) {
 				have.insert(FormUtils::ToLower(p.id));
 			}
@@ -520,6 +521,7 @@ namespace Krypton::Building
 			ProjectRules::Drop(id);
 			logger::info("[Projects] {} went with its object. It was: {}", id, rule ? rule->dump() : "-");
 		}
+		Runtime::BookmarkManager::GetSingleton()->DropPlacedExcept(have);
 	}
 
 	// Light, effects and so on for an object that was made or moved just now, also when its rule comes from a mod.

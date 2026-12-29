@@ -195,6 +195,7 @@ namespace Krypton::API::SpfBridge
 					r.hasTransform = true;
 					r.enabled = true;
 					Session()->PreviewTransform(r);
+					Session()->NoteOuterEdit();
 					return {};
 				});
 				Settle();
@@ -476,6 +477,7 @@ namespace Krypton::API::SpfBridge
 						r.muteOriginal = Flag(params, "mute_original").value_or(r.muteOriginal);
 					}
 					K::Preview(r);
+					Session()->NoteOuterEdit();
 					return {};
 				});
 				Settle();

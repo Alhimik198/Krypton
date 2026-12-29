@@ -37,6 +37,9 @@ namespace Krypton::MO2
 		bool                   Contains(std::string_view a_relativePath) const;
 		std::vector<LooseFile> Find(std::string_view a_relativePath) const;  // winner first
 
+		// Winning files below one root of kRoots with this extension: path inside the root, mod. Any thread.
+		std::vector<std::pair<std::string, std::string>> List(std::string_view a_root, std::string_view a_ext) const;
+
 		std::size_t FileCount() const;
 
 		// Lower-case, backslashes, no leading separator or "data\\" prefix.

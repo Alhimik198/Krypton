@@ -17,7 +17,7 @@ namespace Krypton::UI::EffectsTabs
 		static Runtime::SoundRule s_edited{};
 		static int                s_suppress = 0;
 
-		SyncEditedState(r.refFormID, a_snap.soundDirty, a_snap.activeSounds, s_lastRefID, s_lastDirty, s_edited, s_suppress);
+		SyncEditedState(r.refFormID, a_snap.outerEdits, a_snap.soundDirty, a_snap.activeSounds, s_lastRefID, s_lastDirty, s_edited, s_suppress);
 
 		bool changed = DrawTabTopBar("snd", s_edited.scope, !r.currentModelPath.empty(), r.refFormID, a_snap.soundDirty,
 			a_snap.hasSavedSoundForTarget, a_snap.soundActive, a_snap.activeSounds.scope, a_snap.activeSounds.key, "Krypton_Sounds.json",

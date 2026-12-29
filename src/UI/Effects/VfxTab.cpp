@@ -18,7 +18,7 @@ namespace Krypton::UI::EffectsTabs
 		static int              s_selIdx = 0;
 		static int              s_suppress = 0;
 
-		SyncEditedState(r.refFormID, a_snap.vfxDirty, a_snap.activeVfx, s_lastRefID, s_lastDirty, s_edited, s_suppress);
+		SyncEditedState(r.refFormID, a_snap.outerEdits, a_snap.vfxDirty, a_snap.activeVfx, s_lastRefID, s_lastDirty, s_edited, s_suppress);
 
 		bool changed = DrawTabTopBar("vfx", s_edited.scope, !r.currentModelPath.empty(), r.refFormID, a_snap.vfxDirty, a_snap.hasSavedVfxForTarget,
 			a_snap.vfxActive, a_snap.activeVfx.scope, a_snap.activeVfx.key, "Krypton_Vfx.json",

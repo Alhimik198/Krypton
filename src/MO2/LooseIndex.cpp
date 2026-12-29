@@ -113,6 +113,19 @@ namespace Krypton::MO2
 		return out;
 	}
 
+	std::vector<std::pair<std::string, std::string>> LooseIndex::List(std::string_view a_root, std::string_view a_ext) const
+	{
+		std::vector<std::pair<std::string, std::string>> out;
+		const auto                                       prefix = std::string(a_root) + '\\';
+		std::shared_lock                                 lock(mutex_);
+		for (const auto& [path, head] : headByPath_) {
+			if (path.starts_with(prefix) && path.ends_with(a_ext)) {
+				out.emplace_back(path.substr(prefix.size()), roots_[pool_[head].root].modName);
+			}
+		}
+		return out;
+	}
+
 	std::size_t LooseIndex::FileCount() const
 	{
 		std::shared_lock lock(mutex_);
