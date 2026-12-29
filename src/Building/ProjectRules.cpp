@@ -25,6 +25,7 @@ namespace Krypton::Building::ProjectRules
 		std::map<std::string, std::string> g_fromMod;   // rule id -> project
 		std::set<std::string>              g_projects;  // whose file was read
 		std::vector<Conflict>              g_conflicts;
+		std::vector<Conflict>              g_editConflicts;
 
 		// What differs between the five engines with scoped rules.
 		struct Light
@@ -404,7 +405,15 @@ namespace Krypton::Building::ProjectRules
 	std::vector<Conflict> Conflicts()
 	{
 		std::scoped_lock lk(g_lock);
-		return g_conflicts;
+		auto             out = g_conflicts;
+		out.insert(out.end(), g_editConflicts.begin(), g_editConflicts.end());
+		return out;
+	}
+
+	void SetEditConflicts(std::vector<Conflict> a_list)
+	{
+		std::scoped_lock lk(g_lock);
+		g_editConflicts = std::move(a_list);
 	}
 
 	void LoadMods()

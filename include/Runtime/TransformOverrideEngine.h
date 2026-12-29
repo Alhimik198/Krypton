@@ -66,8 +66,7 @@ namespace Krypton::Runtime
 
 		bool SaveRecord(const TransformRule& a_rule, std::string& a_outMessage);
 		bool RemoveRecord(std::string_view a_refSpec, std::string& a_outMessage);
-		// The position is in a loaded plugin now: the rule goes, the object stays where it is. Before a game is loaded.
-		// A rule that also freezes the object or its collision stays, a plugin cannot carry that.
+		// The project that lives in a mod has all of this rule: it goes, the object stays where it is. Before a game is loaded.
 		bool HandOver(std::string_view a_refSpec);
 		// Positions that projects living in their mod give (the plugin has them too, but a save that has moved the
 		// reference wins over the plugin). Not listed and not written anywhere; a saved rule goes first.

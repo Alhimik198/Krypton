@@ -9,6 +9,11 @@
 // (Core::QueueMainTask) and the thread that draws. A command is queued to the one that owns what it needs
 // and waited for with a time limit.
 
+namespace Krypton::Building
+{
+	struct ProjectContent;
+}
+
 namespace Krypton::API::SpfBridge
 {
 	using json = nlohmann::json;
@@ -66,6 +71,9 @@ namespace Krypton::API::SpfBridge
 		bool                  Has(Kind a_kind, const std::string& a_key);
 		std::set<std::string> All(Kind a_kind);
 	}
+
+	// What of a project the commands did not make.
+	Building::ProjectContent PlayersPart(const std::string& a_project);
 
 	// The set `build save` writes to, by name. `project` keeps it in step: a project made or taken into use there is it.
 	std::string TargetSet();

@@ -147,7 +147,7 @@ namespace Krypton::Building
 		WriteState();
 	}
 
-	std::string PlacementStore::DeleteSet(const std::string& a_name, std::string& a_note)
+	std::string PlacementStore::DeleteSet(const std::string& a_name, std::string& a_note, const ProjectContent& a_keep)
 	{
 		if (!Core::DataPlace::CanWrite()) {
 			return Core::DataPlace::kOffText;
@@ -162,7 +162,7 @@ namespace Krypton::Building
 			}
 			kind = it->second.kind;
 			for (const auto& p : items_) {
-				if (p.set == a_name) {
+				if (p.set == a_name && !a_keep.objects.contains(p.id)) {
 					ids.push_back(p.id);
 				}
 			}
@@ -211,7 +211,20 @@ namespace Krypton::Building
 						const auto c = claims.find(a_spec);
 						return mine.contains(a_spec) || (c != claims.end() && c->second == a_name);
 					});
+				} else if (gone.off) {
+					// Its own list stays as it is; what was made for it since and not saved goes along.
+					std::size_t skipped = 0;
+					for (auto& e : WorldEdits::Collect({}, skipped, [&](const std::string& a_spec) {
+							 const auto c = claims.find(a_spec);
+							 return c != claims.end() && c->second == a_name;
+						 })) {
+						std::erase_if(gone.edits, [&](const WorldEdit& o) { return Runtime::NormalizeSpecKey(o.refSpec) == Runtime::NormalizeSpecKey(e.refSpec); });
+						gone.edits.push_back(std::move(e));
+					}
 				}
+				std::erase_if(gone.items, [&](const Placement& p) { return a_keep.objects.contains(p.id); });
+				std::erase_if(gone.edits, [&](const WorldEdit& e) { return a_keep.edits.contains(Runtime::NormalizeSpecKey(e.refSpec)); });
+				std::erase_if(gone.rules, [&](const auto& kv) { return a_keep.rules.contains(kv.first); });
 				if (!WriteSetFile(a_name, gone)) {
 					return "Could not write the file. See Krypton.log.";
 				}
@@ -251,9 +264,28 @@ namespace Krypton::Building
 		for (const auto& id : ids) {
 			Remove(id, false);
 		}
-		if (!gone.off) {  // a copy that is off holds nothing in the world
-			TakeOut(a_name, gone);
+		{
+			std::scoped_lock lk(mutex_);
+			for (auto& p : items_) {
+				if (p.set == a_name) {  // kept: new and unsaved again
+					p.set.clear();
+					p.eslID = 0;
+				}
+			}
+			std::erase_if(ruleOwner_, [&](const auto& kv) { return a_keep.rules.contains(kv.first); });
+			// What another project holds too is that one's (this may be a copy, or the change went over to the other).
+			std::erase_if(gone.edits, [&](const WorldEdit& e) {
+				const auto key = Runtime::NormalizeSpecKey(e.refSpec);
+				if (const auto c = claims_.find(key); c != claims_.end()) {
+					return c->second != a_name;
+				}
+				return std::ranges::any_of(sets_, [&](const auto& kv) {
+					return kv.first != a_name && (gone.off || !kv.second.off) &&
+					       std::ranges::any_of(kv.second.edits, [&](const WorldEdit& o) { return Runtime::NormalizeSpecKey(o.refSpec) == key; });
+				});
+			});
 		}
+		TakeOut(a_name, gone);  // one that is off too: its changes of existing objects are still in the world
 		{
 			std::scoped_lock lk(mutex_);
 			sets_.erase(a_name);
@@ -261,7 +293,7 @@ namespace Krypton::Building
 			std::erase_if(claims_, [&](const auto& kv) { return kv.second == a_name; });
 			std::erase_if(ruleOwner_, [&](const auto& kv) { return kv.second == a_name; });
 			if (current_ == a_name) {
-				current_ = sets_.size() == 1 && !sets_.begin()->second.off ? sets_.begin()->first : std::string{};
+				current_.clear();  // the player chooses: what they make next must not go into a project by itself
 			}
 		}
 		++revertCount_;  // undo steps of its objects would bring them back
@@ -508,7 +540,8 @@ namespace Krypton::Building
 		std::erase_if(claims_, [&](const auto& kv) { return !sets_.contains(kv.second); });
 		ruleOwner_ = std::move(owners);
 		std::erase_if(ruleOwner_, [&](const auto& kv) { return !sets_.contains(kv.second) && !broken_.contains(kv.second); });
-		current_ = sets_.contains(current) ? current : sets_.size() == 1 ? sets_.begin()->first : std::string{};
+		// Chosen by itself only for the one set of an earlier version, which knew no project in use.
+		current_ = sets_.contains(current) ? current : !known && sets_.size() == 1 ? sets_.begin()->first : std::string{};
 		stamps_ = known.value_or(std::map<std::string, std::string>{});
 		std::erase_if(stamps_, [&](const auto& kv) { return !sets_.contains(kv.first) && !broken_.contains(kv.first); });
 		for (auto& [name, set] : sets_) {

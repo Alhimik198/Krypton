@@ -219,6 +219,13 @@ namespace Krypton::UI::ProjectUI
 				if (rules > 0 || w.unownedRules) {
 					DrawNeeds();
 				}
+				if (const auto frozen = B::PlacementStore::GetSingleton()->FrozenEdits(w.project); !frozen.empty()) {
+					std::string names;
+					for (std::size_t i = 0; i < std::min<std::size_t>(frozen.size(), 6); ++i) {
+						names += (i ? ", " : "") + frozen[i];
+					}
+					ImGui::TextColored(Theme::kWarn, "%s", TrF("{} of them are frozen in place or have no collision. A plugin cannot hold that: it works only with Krypton and its saved change, without them the object can fall: {}", frozen.size(), names).c_str());
+				}
 				if (info->kind == B::SetKind::Esl) {
 					ImGui::TextUnformatted(TrF("The present {} is put aside (*.moved) at the next game start, because it would hide the one in the mod.", B::PluginFileOf(w.project)).c_str());
 				}

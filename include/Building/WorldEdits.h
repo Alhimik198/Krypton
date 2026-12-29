@@ -22,6 +22,8 @@ namespace Krypton::Building
 		RE::NiPoint3 pos{};
 		RE::NiPoint3 rotDeg{};
 		float        scale{ 1.0f };
+		bool         staticLock{ false };  // no plugin holds these two: Krypton does it, as long as the project is there
+		bool         noCollision{ false };
 
 		std::string source;     // plugin whose version of the reference wins
 		std::string name;       // map marker name, if any

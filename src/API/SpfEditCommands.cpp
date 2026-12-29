@@ -66,7 +66,7 @@ namespace Krypton::API::SpfBridge
 			const auto placed = PlacementStore::GetSingleton()->FindByRef(a_id);
 			json       out{ { "form_id", a_id }, { "spec", spec }, { "position", Vec(ref->GetPosition()) }, { "angle", Vec({ RE::rad_to_deg(a.x), RE::rad_to_deg(a.y), RE::rad_to_deg(a.z) }) },
                 { "scale", Num(ref->GetScale()) }, { "disabled", ref->IsDisabled() }, { "deleted", Core::SaveGuard::IsDeletedThisSession(a_id) || DeletedByRule(spec) },
-                { "unsaved", s.active && s.report.refFormID == a_id && s.transDirty }, { "saved", nullptr }, { "placed", placed ? json(*placed) : json(nullptr) },
+                { "unsaved", s.active && s.report.refFormID == a_id && s.transDirty }, { "saved", nullptr }, { "project", PlacementStore::GetSingleton()->EditOwner(spec) }, { "placed", placed ? json(*placed) : json(nullptr) },
                 { "made_here", { { "moved", Made::Has(Made::Kind::Moved, spec) }, { "deleted", Made::Has(Made::Kind::Deleted, spec) },
                                    { "placed", placed && Made::Has(Made::Kind::Placed, *placed) } } } };
 			if (saved) {
@@ -121,6 +121,9 @@ namespace Krypton::API::SpfBridge
 								Fail("not_available", std::format("the project '{}' is switched off", s.name));
 							}
 							const auto of = SpecOf(a_id);
+							if (const auto owner = store->EditOwner(of); !owner.empty() && owner != s.name) {
+								Fail("other_project", std::format("the change of this object belongs to the project '{}': leave 'project' out to change it there, or restore it first", owner));
+							}
 							store->ClaimFor(of, s.name);
 							return json(of);
 						}

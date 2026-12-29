@@ -1232,7 +1232,7 @@ namespace Krypton::Runtime
 		{
 			std::unique_lock lock(mutex_);
 			const auto       it = byRefKey_.find(key);
-			if (it == byRefKey_.end() || it->second.staticLock || it->second.disableCollision) {
+			if (it == byRefKey_.end()) {
 				return false;
 			}
 			old = it->second;

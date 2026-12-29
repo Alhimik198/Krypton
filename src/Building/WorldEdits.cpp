@@ -145,6 +145,8 @@ namespace Krypton::Building
 				e.pos = { r.posX, r.posY, r.posZ };
 				e.rotDeg = { r.rotX, r.rotY, r.rotZ };
 				e.scale = r.scale;
+				e.staticLock = r.staticLock;
+				e.noCollision = r.disableCollision;
 			}
 			for (const auto& spec : DeletedSpecs()) {
 				auto& e = wanted[FormUtils::ToLower(spec)];
@@ -255,6 +257,12 @@ namespace Krypton::Building
 			if (a_e.disable) {
 				j["disable"] = true;
 			}
+			if (a_e.staticLock) {
+				j["staticLock"] = true;
+			}
+			if (a_e.noCollision) {
+				j["noCollision"] = true;
+			}
 			return j;
 		}
 
@@ -277,6 +285,8 @@ namespace Krypton::Building
 			e.label = a_j.value("label", std::string{});
 			e.name = a_j.value("name", std::string{});
 			e.disable = a_j.value("disable", false);
+			e.staticLock = a_j.value("staticLock", false);
+			e.noCollision = a_j.value("noCollision", false);
 			const auto vec = [&](const char* a_key, RE::NiPoint3& a_out) {
 				if (const auto it = a_j.find(a_key); it != a_j.end() && it->is_array() && it->size() == 3) {
 					a_out = { (*it)[0].get<float>(), (*it)[1].get<float>(), (*it)[2].get<float>() };

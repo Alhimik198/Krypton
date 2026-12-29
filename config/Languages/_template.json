@@ -176,6 +176,7 @@
   "{} Not written: {}. Already written: {}. The edits are still unsaved: save again to finish.": "",
   "Could not write the file. See Krypton.log.": "",
   "The set is saved, but the list of unsaved edits could not be written. The saved files win at the next start; edits not saved to a set may be lost.": "",
+  "position or deletion": "",
   "Restart the game to load the new version.": "",
   "In Mod Organizer: refresh the list (F5), switch the mod \"{}\" on and restart the game.": "",
   "Enable {} in your mod manager and put it at the end of the load order.": "",

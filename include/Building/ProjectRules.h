@@ -52,6 +52,7 @@ namespace Krypton::Building::ProjectRules
 		std::string ignored;
 	};
 	std::vector<Conflict> Conflicts();
+	void                  SetEditConflicts(std::vector<Conflict> a_list);  // the same for moved and deleted objects
 
 	std::size_t ModCount(std::string_view a_kind);                              // rules of the second layer
 }

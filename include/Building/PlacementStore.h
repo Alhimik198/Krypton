@@ -152,6 +152,16 @@ namespace Krypton::Building
 		bool        again{ false };    // the mod holds an earlier export: replace its plugin
 		bool        unowned{ false };  // first take the changes of existing objects that belong to no project
 		bool        unownedRules{ false };  // the same for rules
+		std::optional<std::set<std::string>> only;  // of the unsaved new objects take only these
+	};
+
+	// What a project holds, by name.
+	struct ProjectContent
+	{
+		std::map<std::string, std::string> objects;  // placement id -> label
+		std::map<std::string, std::string> edits;    // normalized spec -> label
+		std::set<std::string>              rules;    // ids
+		bool Empty() const { return objects.empty() && edits.empty() && rules.empty(); }
 	};
 
 	class PlacementStore
@@ -190,7 +200,10 @@ namespace Krypton::Building
 		// Deletes a saved set: its objects from the world, its .json and the plugin Krypton wrote for it. Error text or
 		// empty. The game holds every plugin in Data open, also a disabled one: such a plugin is deleted at the next
 		// game start (Placements\<name>.delete asks for it) and a_note says so (translated).
-		std::string DeleteSet(const std::string& a_name, std::string& a_note);
+		// a_keep: these stay in the world and belong to no project afterwards.
+		std::string DeleteSet(const std::string& a_name, std::string& a_note, const ProjectContent& a_keep = {});
+		ProjectContent ContentOf(const std::string& a_name) const;  // any thread
+		ProjectContent NotSaved() const;  // any thread; only the new objects that are in no project
 		static constexpr const char* kDeleteMark = ".delete";
 		std::vector<CheckLine> Check(const SaveRequest& a_req) const;  // main thread; what a save would write and what to watch for
 		void        Revert();
@@ -245,6 +258,10 @@ namespace Krypton::Building
 		// A change of an existing object was saved (or taken back): it belongs to the project that has it, else to the
 		// one in use. a_spec as the rule files have it.
 		void ClaimEdit(std::string_view a_spec, bool a_gone);
+		// The project a change of this object belongs to; empty: none. One that is off, or whose mod is off, holds nothing. Any thread.
+		std::string EditOwner(std::string_view a_spec) const;
+		// Changes of a project that also freeze the object or switch its collision off, by label. Any thread.
+		std::vector<std::string> FrozenEdits(const std::string& a_name) const;
 		// The next change of this object is for that project, not for the one in use; an empty name takes it back.
 		void ClaimFor(std::string_view a_spec, const std::string& a_project);
 		// Name of the place an object stands in. Any thread; the first answer may be the bare id.
@@ -304,6 +321,7 @@ namespace Krypton::Building
 
 		// The set files hold every change of an existing object once: which other plugin set has which (by
 		// normalized spec), as seen from the set a_target.
+		static bool IsDark(const std::string& a_name, const SetData& a_set);  // off, or it lives in a mod that is off
 		static std::map<std::string, std::string> EditOwners(const std::map<std::string, SetData>& a_sets, const std::string& a_target);
 		// Gathers the changes of existing objects for a save. Returns the other sets whose list changed.
 		static std::vector<std::string> GatherEdits(std::map<std::string, SetData>& a_sets, const std::string& a_target, const SaveRequest& a_req,

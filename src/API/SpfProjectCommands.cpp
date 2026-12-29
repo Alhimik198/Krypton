@@ -1,6 +1,7 @@
 #include "API/SpfBridge.h"
 
 #include "Building/PlacementStore.h"
+#include "Building/ProjectRules.h"
 #include "Core/DataPlace.h"
 #include "Utils/FormUtils.h"
 
@@ -56,11 +57,29 @@ namespace Krypton::API::SpfBridge
 			}
 		}
 
+		json Named(const std::map<std::string, std::string>& a_things)
+		{
+			json out = json::array();
+			for (const auto& [id, label] : a_things) {
+				out.push_back({ { "id", id }, { "name", label } });
+			}
+			return out;
+		}
+
+		// New objects in no project that the commands did not place.
+		Building::ProjectContent PlayersNew()
+		{
+			auto c = PlacementStore::GetSingleton()->NotSaved();
+			std::erase_if(c.objects, [](const auto& kv) { return Made::Has(Made::Kind::Placed, kv.first); });
+			return c;
+		}
+
 		json Project(const json& a_args, std::size_t)
 		{
 			const auto what = Text(a_args, "do").value_or("list");
 			auto*      store = PlacementStore::GetSingleton();
 			json       note = nullptr;
+			json       more = json::object();
 			if (what == "new") {
 				const auto n = Named(a_args, "name");
 				Run([store, n]() { return store->CreateProject(n); });
@@ -108,12 +127,23 @@ namespace Krypton::API::SpfBridge
 				Run([store, ids, n = Known(Named(a_args, "to"))]() { return store->MoveToProject(ids, n); });
 			} else if (what == "save") {
 				const auto n = Known(Named(a_args, "name"));
-				Run([store, n, others = Flag(a_args, "others").value_or(false)]() {
+				const bool all = Flag(a_args, "all").value_or(false);
+				const auto players = PlayersNew();
+				more[all ? "players_objects_taken" : "players_objects_left_unsaved"] = Named(players.objects);
+				if (!all && Flag(a_args, "others").value_or(false)) {
+					Fail("bad_args", "'others' saves everything unsaved, also the player's: it needs all: true");
+				}
+				Run([store, n, all, others = Flag(a_args, "others").value_or(false)]() {
 					auto kind = SetKind::Json;
 					for (const auto& s : store->Sets()) {
 						if (s.name == n) kind = s.kind;
 					}
-					return store->Save({ .name = n, .kind = kind, .isNew = false, .others = others });
+					Building::SaveRequest req{ .name = n, .kind = kind, .isNew = false, .others = others };
+					if (!all) {
+						req.only = Made::All(Made::Kind::Placed);
+						req.worldEdits = true;  // those made for this project
+					}
+					return store->Save(req);
 				});
 				note = store->LastSaveNote();
 			} else if (what == "delete") {
@@ -121,8 +151,23 @@ namespace Krypton::API::SpfBridge
 				if (!FormUtils::ToLower(n).starts_with("test_") && !Flag(a_args, "sure").value_or(false)) {
 					Fail("not_a_test", "this may be the player's work: only names beginning with \"test_\" go without sure: true");
 				}
+				const auto keep = PlayersPart(n);
+				if (!keep.Empty()) {
+					more["players_work"] = { { "objects", Named(keep.objects) }, { "changes", Named(keep.edits) }, { "rules", keep.rules } };
+					if (!Flag(a_args, "keep_players").value_or(false)) {
+						Fail("players", std::format("the project holds work of the player: {}. keep_players: true deletes the rest and leaves this in the world, in no project; the player can delete it all in the panel",
+							more["players_work"].dump()));
+					}
+					if (!keep.edits.empty() || !keep.rules.empty()) {
+						for (const auto& s : store->Sets()) {
+							if (s.name == n && s.lives) {
+								Fail("players", "the changes and rules of this project live in its mod; take_back first, with the mod off, then they can be kept");
+							}
+						}
+					}
+				}
 				auto text = std::make_shared<std::string>();
-				Run([store, n, text]() { return store->DeleteSet(n, *text); });
+				Run([store, n, text, keep]() { return store->DeleteSet(n, *text, keep); });
 				note = *text;
 				if (FormUtils::IEquals(TargetSet(), n)) {
 					UseSet({});
@@ -132,6 +177,7 @@ namespace Krypton::API::SpfBridge
 			}
 			auto out = List();
 			out["note"] = note;
+			out.update(more);
 			return out;
 		}
 
@@ -156,6 +202,20 @@ namespace Krypton::API::SpfBridge
 			auto        path = (mods.empty() ? std::filesystem::path{ "Data" } : mods / std::filesystem::path{ std::u8string(req.mod.begin(), req.mod.end()) }) / Building::PluginFileOf(req.project);
 			json        out{ { "project", req.project }, { "mod", req.mod }, { "plugin", FormUtils::PathToUtf8(path.make_preferred()) },
                 { "target", target == PlacementStore::ExportTarget::New ? "new" : target == PlacementStore::ExportTarget::Again ? "again" : "taken" }, { "problem", why.empty() ? json(nullptr) : json(why) } };
+			const bool all = Flag(a_args, "all").value_or(false);
+			if (req.project == store->Current()) {
+				out[all ? "players_objects_taken" : "players_objects_left_unsaved"] = Named(PlayersNew().objects);
+			}
+			if (!all) {
+				req.only = Made::All(Made::Kind::Placed);
+			}
+			json warnings = json::array();
+			if (const auto frozen = store->FrozenEdits(req.project); !frozen.empty()) {
+				std::string names;
+				for (const auto& f : frozen) names += (names.empty() ? "" : ", ") + f;
+				warnings.push_back(std::format("{} object(s) are frozen in place or have no collision; the plugin cannot hold that, it works only with Krypton and this project, without them the object can fall: {}", frozen.size(), names));
+			}
+			out["warnings"] = std::move(warnings);
 			if (what == "check") {
 				out["unowned_changes"] = OnMain([store]() { return json(store->UnownedEdits()); });
 				out["unowned_rules"] = OnMain([store]() { return json(store->UnownedRules()); });
@@ -176,10 +236,25 @@ namespace Krypton::API::SpfBridge
 
 		constexpr Command kCommands[] = {
 			{ "project", "Projects: which one is in use, new, rename, copy, on / off, move objects, save, delete.",
-				R"({"do":"str?","name":"str?","to":"str?","ids":"list?","others":"bool?","sure":"bool?"})", &Project },
+				R"({"do":"str?","name":"str?","to":"str?","ids":"list?","others":"bool?","all":"bool?","sure":"bool?","keep_players":"bool?"})", &Project },
 			{ "export", "A project as a mod of its own: check what would happen, or write it.",
-				R"({"do":"str?","project":"str?","mod":"str?","again":"bool?","unowned":"bool?","unowned_rules":"bool?"})", &Export },
+				R"({"do":"str?","project":"str?","mod":"str?","again":"bool?","all":"bool?","unowned":"bool?","unowned_rules":"bool?"})", &Export },
 		};
+	}
+
+	Building::ProjectContent PlayersPart(const std::string& a_project)
+	{
+		auto c = PlacementStore::GetSingleton()->ContentOf(a_project);
+		std::erase_if(c.rules, [](const std::string& r) { return Made::Has(Made::Kind::Rule, r); });
+		std::set<std::string> with;  // objects that carry a rule of the player's
+		for (const auto& r : c.rules) {
+			if (const auto placed = Building::ProjectRules::PlacedOf(r); !placed.empty()) {
+				with.insert(placed);
+			}
+		}
+		std::erase_if(c.objects, [&](const auto& kv) { return Made::Has(Made::Kind::Placed, kv.first) && !with.contains(FormUtils::ToLower(kv.first)); });
+		std::erase_if(c.edits, [](const auto& kv) { return Made::Has(Made::Kind::Moved, kv.first) || Made::Has(Made::Kind::Deleted, kv.first); });
+		return c;
 	}
 
 	std::span<const Command> ProjectCommands() { return kCommands; }

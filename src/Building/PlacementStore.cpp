@@ -753,8 +753,8 @@ namespace Krypton::Building
 		}
 		std::map<std::string, std::string> out;
 		for (const auto& [name, set] : a_sets) {
-			if (name == a_target || set.off) {
-				continue;  // one that is switched off (a copy) claims nothing
+			if (name == a_target || IsDark(name, set)) {
+				continue;  // one that is switched off (a copy), or whose mod is off, claims nothing
 			}
 			for (const auto& e : set.edits) {
 				if (const auto key = Runtime::NormalizeSpecKey(e.refSpec); !mine.contains(key)) {

@@ -609,6 +609,10 @@ namespace Krypton::API::SpfBridge
 					if (!IsTestName(known->name)) {
 						Fail("not_a_test", "only sets whose name begins with \"test_\" can be deleted from here");
 					}
+					if (const auto players = PlayersPart(known->name); !players.Empty()) {
+						Fail("players", std::format("the set holds work of the player ({} object(s), {} change(s), {} rule(s)); project delete with keep_players: true leaves it in the world",
+							players.objects.size(), players.edits.size(), players.rules.size()));
+					}
 					const auto done = OnMain([store, n = known->name]() {
 						std::string note;
 						const auto  err = store->DeleteSet(n, note);
