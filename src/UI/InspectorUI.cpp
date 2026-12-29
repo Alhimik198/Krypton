@@ -255,7 +255,7 @@ namespace Krypton::UI
 				}
 				Widgets::Tooltip(TrF("{}\nClick to select it again (it must be loaded nearby).", name.empty() || name == spec ? spec : name + "\n" + spec).c_str());
 				ImGui::SameLine(left);
-				ImGui::TextColored(kMuted, "%s", Widgets::FitName(spec, ImGui::GetContentRegionAvail().x).c_str());
+				ImGui::TextColored(kMuted, "%s", Widgets::FitName(spec, ImGui::GetContentRegionAvail().x - 8.0f).c_str());
 				ImGui::PopID();
 			}
 		}

@@ -143,6 +143,7 @@
   "{} is written too: changes of existing objects it holds are different now.": "",
   "{} changed object(s) will be left out: their cell is not loaded and they were never saved before.": "",
   "Changes of existing objects: {} moved, {} turned off (initially disabled).": "",
+  "{} of them are frozen in place or have no collision. A plugin cannot hold that: it works only with Krypton and its saved change, without them the object can fall: {}": "",
   "{} of them are already changed by other mods; the plugin builds on those versions, so keep it after them in the load order: {}": "",
   "No changes of existing objects to write.": "",
   "{} cell(s) are copied into the plugin from the plugins that win them now.": "",

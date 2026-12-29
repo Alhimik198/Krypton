@@ -52,6 +52,11 @@ namespace Krypton::Runtime
 		static bool SnapToGround(RE::TESObjectREFR* a_ref, TransformRule& a_inOutRule);
 
 		void RefreshAllLoaded();
+
+		// A frozen object, or one without collision, whose physics body the game had not made yet when the rule was
+		// applied: looked at again each frame until the rule holds. Main thread.
+		bool HasHolds() const { return hasHolds_.load(std::memory_order_relaxed); }  // any thread
+		void TickHolds();
 		void ClearRuntimeState();
 
 		void                         SetPreviewRule(RE::FormID a_refID, const TransformRule& a_rule);
@@ -132,7 +137,17 @@ namespace Krypton::Runtime
 		void                         RecomputeFastPathLocked();
 		std::optional<TransformRule> ResolveEffectiveLocked(const RE::TESObjectREFR* a_ref, bool a_withMods = true) const;
 
+		struct Hold
+		{
+			std::chrono::steady_clock::time_point until;           // given up
+			std::chrono::steady_clock::time_point since{};         // the rule holds since then
+			int                                   corrections{ 0 };
+		};
+		void StartHold(RE::FormID a_refID);
+
 		mutable std::shared_mutex                             mutex_;
+		std::unordered_map<RE::FormID, Hold>                  holds_;
+		std::atomic<bool>                                     hasHolds_{ false };
 		std::atomic<bool>                                     hasAny_{ false };
 		std::unordered_map<RE::FormID, TransformRule>         previewByRef_;
 		std::unordered_map<std::string, TransformRule>        byRefKey_;

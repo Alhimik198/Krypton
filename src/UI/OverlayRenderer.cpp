@@ -8,6 +8,7 @@
 #include "Runtime/MaterialOverrideEngine.h"
 #include "Runtime/Reference3DRefresher.h"
 #include "Runtime/SoundAttachEngine.h"
+#include "Runtime/TransformOverrideEngine.h"
 #include "Runtime/VfxAttachEngine.h"
 #include "UI/InspectorUI.h"
 #include "UI/PanelRegistry.h"
@@ -643,6 +644,14 @@ namespace Krypton::UI
 			Core::QueueMainTask([]() {
 				Runtime::SoundAttachEngine::GetSingleton()->EnforceMutes();
 				s_mutePending.store(false);
+			});
+		}
+
+		static std::atomic<bool> s_holdPending{ false };
+		if (Runtime::TransformOverrideEngine::GetSingleton()->HasHolds() && !s_holdPending.exchange(true)) {
+			Core::QueueMainTask([]() {
+				Runtime::TransformOverrideEngine::GetSingleton()->TickHolds();
+				s_holdPending.store(false);
 			});
 		}
 

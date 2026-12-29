@@ -960,6 +960,7 @@
   "all keys": "все клавиши",
   "fewer keys": "меньше клавиш",
   "Use the buttons above to change it: Model, Position, Light, Sound...": "Чтобы изменить, выберите раздел выше: модель, положение, свет, звук...",
+  "{} of them are frozen in place or have no collision. A plugin cannot hold that: it works only with Krypton and its saved change, without them the object can fall: {}": "Из них закреплены на месте или без столкновений: {}. Плагин этого не хранит: это работает только вместе с Krypton и его сохранённой правкой, без них предмет может упасть: {}",
   "Overlapping reference is no longer loaded": "Перекрывающийся объект уже выгружен",
   "The scripts of a reference in {} could not be read.": "Не удалось прочитать скрипты ссылки в {}.",
   "The reference {:X}~{} was not found in {}.": "Ссылка {:X}~{} не найдена в {}.",

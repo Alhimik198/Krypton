@@ -1010,7 +1010,107 @@ namespace Krypton::Runtime
 			ApplyMotionState(a_ref, nodes, snap, wantFrozen);
 			ApplyCollisionState(a_ref, root, nodes, snap, effective->disableCollision, effective->disableCollision);
 		}
+		if (wantFrozen) {
+			StartHold(refID);
+		}
 		return true;
+	}
+
+	void TransformOverrideEngine::StartHold(RE::FormID a_refID)
+	{
+		std::unique_lock lock(mutex_);
+		holds_[a_refID].until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		hasHolds_.store(true, std::memory_order_relaxed);
+	}
+
+	void TransformOverrideEngine::TickHolds()
+	{
+		std::vector<std::pair<RE::FormID, Hold>> list;
+		{
+			std::shared_lock lock(mutex_);
+			list.assign(holds_.begin(), holds_.end());
+		}
+		const auto now = std::chrono::steady_clock::now();
+		for (auto& [id, hold] : list) {
+			// True: done with this one.
+			const auto look = [&]() {
+				auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
+				if (!ref || ref->IsDeleted() || ref->IsDisabled() || now > hold.until) {
+					return true;
+				}
+				std::optional<TransformRule> rule;
+				bool                         dragged = false;
+				std::uintptr_t               offRoot = 0;
+				{
+					std::shared_lock lock(mutex_);
+					rule = ResolveEffectiveLocked(ref);
+					dragged = dragSuppressedColRefs_.contains(id);
+					if (const auto it = colDisabledRootByRef_.find(id); it != colDisabledRootByRef_.end()) {
+						offRoot = it->second;
+					}
+				}
+				if (!rule || !rule->enabled || !(rule->staticLock || rule->disableCollision)) {
+					return true;
+				}
+				auto* root = ref->Get3D();
+				if (dragged || !root) {
+					hold.since = {};
+					return false;
+				}
+				std::vector<RE::NiAVObject*> nodes;
+				CollectNonKryptonNodes(root, nodes);
+				bool any = false, loose = false;
+				for (auto* node : nodes) {
+					auto* body = GetBhkRigidBody(node);
+					auto* havok = GetHkpRigidBody(body);
+					if (!havok) {
+						continue;
+					}
+					if (!body->GetWorld1()) {  // not in the physics world yet
+						hold.since = {};
+						return false;
+					}
+					any = true;
+					loose |= IsDynamicMotionType(havok->motion.type.get());
+				}
+				if (!any) {
+					return false;
+				}
+				const bool wrong = loose || (rule->disableCollision && offRoot != reinterpret_cast<std::uintptr_t>(root)) ||
+				                   (rule->hasTransform && !IsRefAtTransform(ref, *rule));
+				if (!wrong) {
+					if (hold.since == std::chrono::steady_clock::time_point{}) {
+						hold.since = now;
+					}
+					return now - hold.since > std::chrono::seconds(2);
+				}
+				hold.since = {};
+				if (++hold.corrections > 5) {
+					logger::warn("[TransformOverrideEngine] {:08X} ('{}') does not stay as its rule wants it.", id, rule->displayName);
+					return true;
+				}
+				const auto z = ref->GetPosition().z;
+				if (loose) {
+					// The game made the body anew or freed it: what is noted about it no longer counts.
+					EnsurePhysicsSnapshot(ref, root, nodes);
+					std::unique_lock lock(mutex_);
+					motionFrozenRootByRef_.erase(id);
+				}
+				ApplyToRef(ref, false);
+				logger::info("[TransformOverrideEngine] {:08X} ('{}') held again: it was {}, z {:.1f}, wanted {:.1f}.", id, rule->displayName,
+					loose ? "loose" : "out of place", z, rule->hasTransform ? rule->posZ : z);
+				return false;
+			};
+			const bool       done = look();
+			std::unique_lock lock(mutex_);
+			if (done) {
+				holds_.erase(id);
+			} else if (const auto it = holds_.find(id); it != holds_.end()) {
+				it->second = hold;
+			}
+		}
+		std::unique_lock lock(mutex_);
+		hasHolds_.store(!holds_.empty(), std::memory_order_relaxed);
 	}
 
 	bool TransformOverrideEngine::ApplyToHandle(RE::ObjectRefHandle a_handle, bool a_isLiveDrag)
@@ -1049,6 +1149,8 @@ namespace Krypton::Runtime
 		collisionDisabledRefs_.clear();
 		dragSuppressedColRefs_.clear();
 		inCommitRefs_.clear();
+		holds_.clear();
+		hasHolds_.store(false, std::memory_order_relaxed);
 	}
 
 	void TransformOverrideEngine::SetPreviewRule(RE::FormID a_refID, const TransformRule& a_rule)

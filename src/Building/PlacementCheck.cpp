@@ -1,6 +1,7 @@
 #include "Building/Clearance.h"
 #include "Building/PlacementStore.h"
 #include "Runtime/EffectCommon.h"
+#include "Runtime/TransformOverrideEngine.h"
 #include "UI/Localization.h"
 #include "Utils/FormUtils.h"
 #include "World/WorldLayers.h"
@@ -156,8 +157,14 @@ namespace Krypton::Building
 		WorldEdits::AvoidOwnSource(edits, a_req.name);
 		if (!edits.empty()) {
 			std::size_t moved = 0, hidden = 0, byMods = 0;
-			std::string modList;
+			std::string modList, lockList;
+			std::size_t locked = 0;
 			for (const auto& e : edits) {
+				if (const auto r = Runtime::TransformOverrideEngine::GetSingleton()->FindPersistentRecord(e.refSpec); r && !e.disable && (r->staticLock || r->disableCollision)) {
+					if (++locked <= kListMax) {
+						lockList += std::format("{}{}", lockList.empty() ? "" : ", ", e.label.empty() ? e.refSpec : e.label);
+					}
+				}
 				(e.disable ? hidden : moved) += 1;
 				const auto key = FormKeys::FromSpec(e.refSpec);
 				if (key && !FormUtils::IEquals(key->file, e.source)) {
@@ -167,6 +174,10 @@ namespace Krypton::Building
 				}
 			}
 			add(L::Info, UI::TrF("Changes of existing objects: {} moved, {} turned off (initially disabled).", moved, hidden));
+			if (locked > 0) {
+				add(L::Warn, UI::TrF("{} of them are frozen in place or have no collision. A plugin cannot hold that: it works only with Krypton and its saved change, "
+				                     "without them the object can fall: {}", locked, lockList));
+			}
 			if (byMods > 0) {
 				add(L::Warn, UI::TrF("{} of them are already changed by other mods; the plugin builds on those versions, so keep it after them in the "
 				                     "load order: {}", byMods, modList));
