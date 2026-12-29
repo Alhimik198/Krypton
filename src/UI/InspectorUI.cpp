@@ -367,7 +367,8 @@ namespace Krypton::UI
 				CopyButton("cpNif", r.currentModelPath);
 			}
 
-			if (!r.safetyWarning.empty()) {
+			// An object placed with Krypton is created during the game too, but its changes are kept with it.
+			if (!r.safetyWarning.empty() && !Building::PlacementStore::GetSingleton()->FindByRef(r.refFormID)) {
 				ImGui::TextColored(r.isSafeToSwap ? kWarn : kBad, "%s", Widgets::TranslateStatus(r.safetyWarning).c_str());
 			}
 		}

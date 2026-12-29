@@ -117,7 +117,7 @@ namespace Krypton::UI::EffectsTabs::Detail
 			} else if (a_active) {
 				ImGui::TextColored(kAccent, "%s", TrF("Comes from a saved rule for {}", Widgets::ScopeName(static_cast<int>(a_ruleScope))).c_str());
 				Widgets::Tooltip(TrF("Rule key: {}\nFile: {}", a_ruleKey, a_jsonFile).c_str());
-			} else {
+			} else if (std::string_view(a_id) != "el") {  // the light tab has no list, and says so itself
 				ImGui::TextColored(kMuted, "%s", Tr("Nothing here yet. Click an entry in a list below to try it on the object."));
 			}
 			ImGui::Separator();
