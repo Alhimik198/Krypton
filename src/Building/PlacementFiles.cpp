@@ -540,8 +540,7 @@ namespace Krypton::Building
 		std::erase_if(claims_, [&](const auto& kv) { return !sets_.contains(kv.second); });
 		ruleOwner_ = std::move(owners);
 		std::erase_if(ruleOwner_, [&](const auto& kv) { return !sets_.contains(kv.second) && !broken_.contains(kv.second); });
-		// Chosen by itself only for the one set of an earlier version, which knew no project in use.
-		current_ = sets_.contains(current) ? current : !known && sets_.size() == 1 ? sets_.begin()->first : std::string{};
+		current_ = sets_.contains(current) ? current : std::string{};  // never chosen by itself, also not the only one
 		stamps_ = known.value_or(std::map<std::string, std::string>{});
 		std::erase_if(stamps_, [&](const auto& kv) { return !sets_.contains(kv.first) && !broken_.contains(kv.first); });
 		for (auto& [name, set] : sets_) {

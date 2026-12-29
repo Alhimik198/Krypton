@@ -658,7 +658,10 @@ namespace Krypton::Building
 		const auto       key = Runtime::NormalizeSpecKey(a_spec);
 		std::scoped_lock lk(mutex_);
 		if (const auto it = claims_.find(key); it != claims_.end()) {
-			return it->second;
+			// Not saved yet and its project was switched off since: free for another one.
+			if (const auto set = sets_.find(it->second); set != sets_.end() && !IsDark(set->first, set->second)) {
+				return it->second;
+			}
 		}
 		for (const auto& [name, set] : sets_) {
 			if (!IsDark(name, set) && std::ranges::any_of(set.edits, [&](const WorldEdit& e) { return Runtime::NormalizeSpecKey(e.refSpec) == key; })) {
