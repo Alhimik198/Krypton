@@ -281,10 +281,12 @@ namespace Krypton::Preview
 		{
 			std::optional<Override::SavedBosRule> rule;
 			RE::FormID                            baseID{ 0 };
+			bool                                  byRules{ false };  // instead: what the rules left give each copy
 		};
 		void        PushFormSwapStep(std::string a_label, const std::string& a_section, const std::string& a_lhsSpec, std::vector<RE::FormID> a_refs,
 				   FormSwapState a_before, FormSwapState a_after);
 		std::string ApplyFormSwapState(const std::string& a_section, const std::string& a_lhsSpec, const std::vector<RE::FormID>& a_refs, const FormSwapState& a_state);
+		bool        ShowBasesByRules(const std::vector<RE::FormID>& a_refs);
 		void        ShowSavedBase(RE::FormID a_refID, RE::FormID a_baseID);
 		void        PushModelStep(std::string a_label, RE::FormID a_formID, bool a_byReference, RE::FormID a_refID,
 				   std::optional<Runtime::MeshOverrideRecord> a_before, std::optional<Runtime::MeshOverrideRecord> a_after);

@@ -68,12 +68,22 @@ namespace Krypton::BOS
 		bool                           isSafeToSwap{ true };
 	};
 
+	// What Base Object Swapper makes of an object with the rules as they are in the files now.
+	struct BosOutcome
+	{
+		RE::FormID             baseID{ 0 };
+		bool                   sure{ true };  // false: a mod picks by chance, only a restart shows what
+		std::optional<BOSRule> rule;          // nullopt: no rule, the object of the plugin
+	};
+
 	class BOSRuleResolver
 	{
 	public:
 		static BOSRuleResolver* GetSingleton();
 
 		InspectionReport Resolve(RE::TESObjectREFR* a_ref) const;
+		BosOutcome       Predict(const RE::TESObjectREFR* a_ref) const;
+		static RE::FormID PluginBaseOf(const RE::TESObjectREFR* a_ref);  // before any swap
 		bool             EvaluateConditions(const BOSRule& a_rule, const RE::TESObjectREFR* a_ref, const RE::TESForm* a_base) const;
 
 	private:

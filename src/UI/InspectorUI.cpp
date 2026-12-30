@@ -863,7 +863,7 @@ namespace Krypton::UI
 					r.targetTooltip = TrF("File: Data\\zz_Krypton_SWAP.ini {}\nObject: {}\nValue: {}{}", br.section, br.lhsSpec, br.rhsSpec,
 						br.comment.empty() ? std::string() : "\n" + br.comment);
 					r.ruleSummary = br.isDeleteTransform ? (br.comment.empty() ? std::string(Tr("hidden from the world")) : br.comment) :
-					                                       std::format("-> {}", br.rhsSpec);
+					                                       std::format("-> {}", FormUtils::IEquals(br.section, "[Transforms]") ? br.rhsSpec : br.TargetSpec());
 					r.bookmarkKey = br.lhsSpec;
 					if (FormUtils::IEquals(br.section, "[References]") && !br.isDeleteTransform) {
 						r.refSpecToSelect = br.lhsSpec;

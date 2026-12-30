@@ -1360,6 +1360,13 @@ namespace Krypton::Preview
 
 			History::HistoryManager::GetSingleton()->RecordSaved(rep.refFormID, prevStart, chosen.formID, msg);
 			BOS::BOSConfigParser::GetSingleton()->LoadAll();
+			if (const auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(rep.refFormID)) {
+				if (const auto now = BOS::BOSRuleResolver::GetSingleton()->Predict(ref); now.rule && now.baseID != chosen.formID) {
+					msg += std::format(". But a rule in {} (line {}) is stronger for this object: after a restart it shows {}", now.rule->sourceIni, now.rule->lineNumber,
+						FormUtils::FormatHexFormID(now.baseID));
+					logger::warn("[PreviewSession] {}", msg);
+				}
+			}
 
 			std::scoped_lock lock(mutex_);
 			sessionStartBaseID_ = chosen.formID;
@@ -1696,33 +1703,26 @@ namespace Krypton::Preview
 			const RE::FormID formID = FormUtils::ResolveFormSpec(lhsSpec);
 			bool             updatedLive = false;
 			if (!a_isDelete && !FormUtils::IEquals(section, "[Transforms]")) {
-				// What the copies had before the swap: seen when the game loaded them, or before our own first change.
-				const auto originalOf = [](RE::FormID a_ref) {
-					const auto obs = BOS::BOSRuntimeTracker::GetSingleton()->GetObservation(a_ref);
-					return obs && obs->originalBaseID != 0 ? obs->originalBaseID : Runtime::BaseFormManager::FirstBaseOf(a_ref);
-				};
-				const RE::FormID        shown = before ? FormUtils::ResolveFormSpec(before->rhsSpec) : 0;
-				RE::FormID              original = 0;
+				const RE::FormID        shown = before ? FormUtils::ResolveFormSpec(before->TargetSpec()) : 0;
 				std::vector<RE::FormID> refs;
 				if (FormUtils::IEquals(section, "[References]")) {
-					original = originalOf(formID);
-					if (auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(formID); ref && original != 0) {
+					if (RE::TESForm::LookupByID<RE::TESObjectREFR>(formID)) {
 						refs.push_back(formID);
 					}
 				} else if (auto* tes = RE::TES::GetSingleton(); tes && formID != 0 && shown != 0) {
-					original = formID;
 					tes->ForEachReference([&](RE::TESObjectREFR* a_ref) {
-						if (a_ref && a_ref->GetBaseObject() && a_ref->GetBaseObject()->GetFormID() == shown && originalOf(a_ref->GetFormID()) == formID) {
+						if (a_ref && a_ref->GetBaseObject() && a_ref->GetBaseObject()->GetFormID() == shown && BOS::BOSRuleResolver::PluginBaseOf(a_ref) == formID) {
 							refs.push_back(a_ref->GetFormID());
 						}
 						return RE::BSContainer::ForEachResult::kContinue;
 					});
 				}
-				for (const auto id : refs) {
-					ShowSavedBase(id, original);
+				// Another mod may swap the same object: its rule counts again.
+				if (!ShowBasesByRules(refs)) {
+					msg += "; another mod picks one of several objects here, a restart shows which";
 				}
 				updatedLive = !refs.empty();
-				PushFormSwapStep(std::format("Removed swap: {}", lhsSpec), section, lhsSpec, std::move(refs), { before, shown }, { std::nullopt, original });
+				PushFormSwapStep(std::format("Removed swap: {}", lhsSpec), section, lhsSpec, std::move(refs), { before, shown }, { std::nullopt, 0, true });
 			}
 
 			if (a_isDelete && formID != 0) {
@@ -2131,12 +2131,32 @@ namespace Krypton::Preview
 			return "Undo failed: " + msg;
 		}
 		BOS::BOSConfigParser::GetSingleton()->LoadAll();
-		if (a_state.baseID != 0) {
+		if (a_state.byRules) {
+			ShowBasesByRules(a_refs);
+		} else if (a_state.baseID != 0) {
 			for (const auto id : a_refs) {
 				ShowSavedBase(id, a_state.baseID);
 			}
 		}
 		return {};
+	}
+
+	// Main thread: every copy shows what the rules in the files give it. false: for one of them it is a guess.
+	bool PreviewSession::ShowBasesByRules(const std::vector<RE::FormID>& a_refs)
+	{
+		bool sure = true;
+		for (const auto id : a_refs) {
+			if (const auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(id)) {
+				const auto now = BOS::BOSRuleResolver::GetSingleton()->Predict(ref);
+				logger::info("[PreviewSession] {}: the rules left give {} ({}{}).", FormUtils::FormatHexFormID(id), FormUtils::FormatHexFormID(now.baseID),
+					now.rule ? std::format("{}:{}", now.rule->sourceIni, now.rule->lineNumber) : "no rule", now.sure ? "" : ", by chance");
+				sure &= now.sure;
+				if (now.baseID != 0) {
+					ShowSavedBase(id, now.baseID);
+				}
+			}
+		}
+		return sure;
 	}
 
 	// Main thread: the copy shows a_baseID, which is its saved state now.

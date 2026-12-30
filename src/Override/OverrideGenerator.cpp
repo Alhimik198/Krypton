@@ -6,6 +6,16 @@
 
 namespace Krypton::Override
 {
+	namespace
+	{
+		constexpr std::string_view kEverywhere = "Forms|-KryptonNowhere";  // "not in a place that does not exist"
+	}
+
+	std::string SavedBosRule::TargetSpec() const
+	{
+		return FormUtils::Trim(std::string_view(rhsSpec).substr(0, rhsSpec.find_first_of(",|")));
+	}
+
 	std::filesystem::path OverrideGenerator::GetOutputIniPath()
 	{
 		return Runtime::GetBosFilePath();
@@ -95,7 +105,17 @@ namespace Krypton::Override
 				}
 				v.sectionHeader = std::format("[Forms|{}]", conds);
 			} else {
-				v.sectionHeader = "[Forms]";
+				// A conditional rule beats a plain one, whatever the file. One with a condition that always holds beats
+				// those of the files before ours.
+				const bool beaten = std::ranges::any_of(BOS::BOSConfigParser::GetSingleton()->GetFormRules(origBase->GetFormID()), [](const BOS::BOSRule& r) {
+					return r.sectionType == BOS::BOSRule::SectionType::FormsConditional &&
+					       (r.rawSection == kEverywhere || !FormUtils::IEquals(r.sourceIni, FormUtils::PathToUtf8(GetOutputIniPath().filename())));
+				});
+				v.sectionHeader = beaten ? std::format("[{}]", kEverywhere) : "[Forms]";
+			}
+			if (chosenForm == origBase) {
+				// "X|X" alone is refused by Base Object Swapper. A list and a property that does nothing make it valid.
+				v.rhsSpec = std::format("{0},{0}|flags(0x0)", rhs);
 			}
 		}
 

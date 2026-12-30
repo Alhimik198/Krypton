@@ -31,6 +31,8 @@ namespace Krypton::Override
 		std::string rhsSpec;
 		std::string comment;
 		bool        isDeleteTransform{ false };
+
+		std::string TargetSpec() const;  // of a swap: the object alone, without what may follow it
 	};
 
 	class OverrideGenerator

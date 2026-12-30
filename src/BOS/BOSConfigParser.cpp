@@ -83,6 +83,16 @@ namespace Krypton::BOS
 			ParseFile(path);
 		}
 
+		if (!ownAtStart_) {
+			ownAtStart_.emplace();
+			const auto ownName = FormUtils::PathToUtf8(own.filename());
+			for (const auto& r : rules_) {
+				if (r.sectionType != BOSRule::SectionType::Transforms && FormUtils::IEquals(r.sourceIni, ownName)) {
+					ownAtStart_->insert(r.sourceFormID);
+				}
+			}
+		}
+
 		std::size_t refCount = 0;
 		std::size_t formCount = 0;
 		std::size_t condCount = 0;
@@ -266,6 +276,8 @@ namespace Krypton::BOS
 			if (resolvedTargets.empty()) {
 				continue;
 			}
+			// Base Object Swapper refuses "X|X" with nothing after it.
+			const bool refusesSelf = rhsSpec.find(',') == std::string::npos && (propsSpec.empty() || FormUtils::IEquals(propsSpec, "NONE"));
 
 			for (const auto& singleSrc : FormUtils::Split(lhsSpec, ",")) {
 				const auto srcClean = FormUtils::Trim(singleSrc);
@@ -273,7 +285,7 @@ namespace Krypton::BOS
 					continue;
 				}
 				const auto srcID = FormUtils::ResolveFormSpec(srcClean);
-				if (srcID == 0) {
+				if (srcID == 0 || (refusesSelf && srcID == resolvedTargets.front())) {
 					continue;
 				}
 
@@ -324,6 +336,12 @@ namespace Krypton::BOS
 			}
 		}
 		return out;
+	}
+
+	bool BOSConfigParser::HadOwnAtStart(RE::FormID a_formID) const
+	{
+		std::shared_lock lock(mutex_);
+		return ownAtStart_ && ownAtStart_->contains(a_formID);
 	}
 
 	std::vector<BOSRule> BOSConfigParser::GetFormRules(RE::FormID a_baseFormID) const

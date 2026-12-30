@@ -38,6 +38,8 @@ namespace Krypton::BOS
 		std::vector<BOSRule> GetReferenceRules(RE::FormID a_refFormID) const;
 		std::vector<BOSRule> GetFormRules(RE::FormID a_baseFormID) const;
 		std::vector<BOSRule> GetTransformRules(RE::FormID a_formID) const;
+		// The game started with a swap rule of Krypton for this reference or base object: what it was given then is ours.
+		bool                 HadOwnAtStart(RE::FormID a_formID) const;
 		std::vector<BOSRule> GetRulesTargeting(RE::FormID a_targetFormID) const;
 
 		std::size_t GetIniCount() const;
@@ -51,6 +53,7 @@ namespace Krypton::BOS
 		static std::string StripWeightSuffix(std::string_view a_token);
 
 		mutable std::shared_mutex                       mutex_;
+		std::optional<std::unordered_set<RE::FormID>>   ownAtStart_;  // set by the first LoadAll()
 		std::vector<std::string>                        loadedInis_;
 		std::vector<BOSRule>                            rules_;
 		std::unordered_map<RE::FormID, std::vector<std::size_t>> refRules_;

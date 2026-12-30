@@ -1,4 +1,5 @@
 #include "BOS/BOSRuleResolver.h"
+#include "Runtime/BaseFormManager.h"
 #include "Runtime/EffectCommon.h"
 #include "Utils/FormUtils.h"
 
@@ -151,6 +152,79 @@ namespace Krypton::BOS
 		c.bosSpec = FormUtils::FormatBosFormSpec(a_form);
 		c.modelPath = FormUtils::GetModelPath(a_form);
 		return c;
+	}
+
+	RE::FormID BOSRuleResolver::PluginBaseOf(const RE::TESObjectREFR* a_ref)
+	{
+		if (!a_ref) {
+			return 0;
+		}
+		// Seen when the game loaded it, or before our own first change, or never changed.
+		if (const auto obs = BOSRuntimeTracker::GetSingleton()->GetObservation(a_ref->GetFormID()); obs && obs->originalBaseID != 0) {
+			return obs->originalBaseID;
+		}
+		if (const auto first = Runtime::BaseFormManager::FirstBaseOf(a_ref->GetFormID()); first != 0) {
+			return first;
+		}
+		const auto* base = a_ref->GetBaseObject();
+		return base ? base->GetFormID() : 0;
+	}
+
+	BosOutcome BOSRuleResolver::Predict(const RE::TESObjectREFR* a_ref) const
+	{
+		BosOutcome out;
+		out.baseID = PluginBaseOf(a_ref);
+		const auto* plugin = RE::TESForm::LookupByID(out.baseID);
+		if (!a_ref || !plugin) {
+			return out;
+		}
+		const auto* parser = BOSConfigParser::GetSingleton();
+		const auto  refID = a_ref->GetFormID();
+		const auto  ownName = FormUtils::PathToUtf8(Runtime::GetBosFilePath().filename());
+		// The rules of other mods do not change while the game runs: without ours in the way at the start,
+		// what the object was given then is what they give, chance included.
+		RE::FormID given = 0;
+		if (!parser->HadOwnAtStart(refID) && !parser->HadOwnAtStart(out.baseID)) {
+			const auto obs = BOSRuntimeTracker::GetSingleton()->GetObservation(refID);
+			given = obs && obs->postBosBaseID != 0 ? obs->postBosBaseID : out.baseID;
+		}
+
+		// Its order: references, conditional forms, forms; in each the last file by name first. Conditional ones of one
+		// file go by the text of their condition.
+		std::vector<BOSRule> refs = a_ref->IsDynamicForm() ? std::vector<BOSRule>{} : parser->GetReferenceRules(refID);
+		std::vector<BOSRule> conditional, plain;
+		for (auto& r : parser->GetFormRules(out.baseID)) {
+			(r.sectionType == BOSRule::SectionType::FormsConditional ? conditional : plain).push_back(std::move(r));
+		}
+		std::ranges::stable_sort(refs, {}, &BOSRule::sourceIni);
+		std::ranges::stable_sort(plain, {}, &BOSRule::sourceIni);
+		std::ranges::stable_sort(conditional, {}, [](const BOSRule& r) { return r.sourceIni + "|" + r.rawSection; });
+
+		for (const auto* list : { &refs, &conditional, &plain }) {
+			for (auto it = list->rbegin(); it != list->rend(); ++it) {
+				const auto& r = *it;
+				if (r.targetFormIDs.empty() || (list == &conditional && !EvaluateConditions(r, a_ref, plugin))) {
+					continue;
+				}
+				if (given != 0 && !FormUtils::IEquals(r.sourceIni, ownName)) {
+					if (std::ranges::find(r.targetFormIDs, given) != r.targetFormIDs.end()) {
+						return { given, true, r };
+					}
+					continue;  // not taken at the start: by its chance, or a leveled list
+				}
+				const auto open = r.chanceSpec.find('(');
+				if (open != std::string::npos && std::strtof(r.chanceSpec.c_str() + open + 1, nullptr) < 100.0f) {
+					out.sure = false;
+					continue;
+				}
+				const bool one = std::ranges::all_of(r.targetFormIDs, [&](RE::FormID id) { return id == r.targetFormIDs.front(); });
+				return { r.targetFormIDs.front(), out.sure && one, r };
+			}
+		}
+		if (given != 0) {
+			out.baseID = given;
+		}
+		return out;
 	}
 
 	InspectionReport BOSRuleResolver::Resolve(RE::TESObjectREFR* a_ref) const
