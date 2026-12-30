@@ -56,6 +56,42 @@ namespace Krypton::Building::Output
 		return std::filesystem::path{ buf };
 	}
 
+	bool MakeFolder(const std::filesystem::path& a_dir, std::string& a_outError)
+	{
+		namespace fs = std::filesystem;
+		std::error_code ec, ignored;
+		if (fs::is_directory(a_dir, ignored)) {
+			return true;
+		}
+		fs::create_directories(a_dir, ec);
+		if (fs::is_directory(a_dir, ignored)) {
+			return true;
+		}
+		const auto rel = a_dir.lexically_relative("Data");
+		if (HasMO2() && !rel.empty() && *rel.begin() != "..") {
+			const auto overwrite = MO2::ModIndex::GetSingleton()->GetOverwriteDir();
+			fs::path   part;
+			for (const auto& name : rel) {
+				const auto above = part;
+				part /= name;
+				const auto dir = fs::path{ "Data" } / part;
+				if (fs::is_directory(dir, ignored)) {
+					continue;
+				}
+				fs::create_directories(overwrite / above, ignored);  // where MO2 is going to look for it
+				fs::create_directory(dir, ec);
+				if (!fs::is_directory(dir, ignored)) {
+					break;
+				}
+			}
+			if (fs::is_directory(a_dir, ignored)) {
+				return true;
+			}
+		}
+		a_outError = std::format("cannot create '{}': {}", FormUtils::PathToUtf8(a_dir), ec ? ec.message() : std::string{ "it is not there afterwards" });
+		return false;
+	}
+
 	bool HasMO2()
 	{
 		auto* mo2 = MO2::ModIndex::GetSingleton();

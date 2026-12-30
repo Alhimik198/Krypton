@@ -1,4 +1,5 @@
 #include "Runtime/EnbLightEngine.h"
+#include "Building/BuildOutput.h"
 #include "Building/ProjectRules.h"
 
 #include "Runtime/ModelSwapEngine.h"
@@ -76,7 +77,8 @@ namespace Krypton::Runtime
 			if (std::filesystem::is_regular_file(path, ec) && std::filesystem::file_size(path, ec) == dds.size()) {
 				return true;
 			}
-			std::filesystem::create_directories(path.parent_path(), ec);
+			std::string dirError;
+			Building::Output::MakeFolder(path.parent_path(), dirError);
 			std::ofstream out(path, std::ios::binary | std::ios::trunc);
 			if (!out) {
 				logger::error("[EnbLightEngine] Cannot write '{}'.", FormUtils::PathToUtf8(path));
@@ -173,10 +175,8 @@ namespace Krypton::Runtime
 			}
 
 			if (fullPath.has_parent_path()) {
-				std::filesystem::create_directories(fullPath.parent_path(), ec);
-				if (ec) {
-					logger::error("[EnbLightEngine] Failed to create template dir '{}': {}",
-						FormUtils::PathToUtf8(fullPath.parent_path()), ec.message());
+				if (std::string dirError; !Building::Output::MakeFolder(fullPath.parent_path(), dirError)) {
+					logger::error("[EnbLightEngine] Template folder: {}.", dirError);
 					return false;
 				}
 			}

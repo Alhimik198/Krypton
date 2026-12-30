@@ -1,4 +1,5 @@
 #include "Assets/BsaIndex.h"
+#include "Building/BuildOutput.h"
 
 #include "Utils/FormUtils.h"
 
@@ -839,10 +840,7 @@ namespace Krypton::Assets
 
 		std::error_code ec;
 		if (a_destPath.has_parent_path()) {
-			std::filesystem::create_directories(a_destPath.parent_path(), ec);
-			if (ec) {
-				a_outError = std::format("Failed creating directory '{}': {}",
-					FormUtils::PathToUtf8(a_destPath.parent_path()), ec.message());
+			if (!Building::Output::MakeFolder(a_destPath.parent_path(), a_outError)) {
 				return false;
 			}
 		}

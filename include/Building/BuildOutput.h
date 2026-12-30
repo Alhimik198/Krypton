@@ -25,6 +25,10 @@ namespace Krypton::Building::Output
 	// Real path to write a_dataRel ("SKSE\\Plugins\\Krypton\\x.json", "MyHouse.esp") to.
 	std::filesystem::path PathFor(const std::filesystem::path& a_dataRel);
 
+	// Makes a folder below the (virtual) Data folder; true when it is there. MO2 sends the making of a folder to
+	// Overwrite, which fails when the folder, or the one above it, exists only in some mod. Any other path: just made.
+	bool MakeFolder(const std::filesystem::path& a_dir, std::string& a_outError);
+
 	// Real location of a file seen through the game's Data folder; empty if it does not exist.
 	std::filesystem::path RealPath(const std::filesystem::path& a_virtual);
 }

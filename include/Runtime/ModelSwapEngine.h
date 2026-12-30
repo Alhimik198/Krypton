@@ -66,6 +66,8 @@ namespace Krypton::Runtime
 		std::unordered_set<std::string> GetActivePreviewPaths() const;
 		// Every model a rule names: saved, of mods, on hold and previews. Lower-case, relative to meshes.
 		std::unordered_set<std::string> UsedModelPaths() const;
+		// False when Krypton_Meshes.ini is not there or could not be read: nobody knows then which copies are needed.
+		bool                            RulesKnown() const { return rulesKnown_.load(); }
 		// Rules whose model file is not there: the original model shows instead. Any thread.
 		std::vector<std::string>        MissingModels() const;
 		std::string                     GetLastLoadError(RE::FormID a_refID) const;
@@ -125,6 +127,8 @@ namespace Krypton::Runtime
 		std::uintptr_t             installedLoad3DThunk_{ 0 };
 		// Lets the Load3D hook return without taking a lock while nothing is overridden.
 		std::atomic<bool>          hasAnyOverride_{ false };
+		std::atomic<bool>          rulesKnown_{ false };
+		bool                       rulesBroken_{ false };  // there was a file, but not a readable one
 
 		mutable std::shared_mutex                                mutex_;
 		std::unordered_map<RE::FormID, std::string>              previewByRef_;

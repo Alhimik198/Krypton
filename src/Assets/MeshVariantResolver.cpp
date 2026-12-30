@@ -34,6 +34,25 @@ namespace Krypton::Assets
 			return a_key.starts_with(FormUtils::ToLower(std::string(kVariantRoot)) + "\\" + std::string(a_sub)) && a_key.find("..\\") == std::string::npos;
 		}
 
+		bool SameContent(const std::filesystem::path& a_a, const std::filesystem::path& a_b)
+		{
+			std::ifstream a(a_a, std::ios::binary), b(a_b, std::ios::binary);
+			if (!a || !b) {
+				return false;
+			}
+			std::vector<char> x(1 << 16), y(1 << 16);
+			while (true) {
+				a.read(x.data(), static_cast<std::streamsize>(x.size()));
+				b.read(y.data(), static_cast<std::streamsize>(y.size()));
+				if (a.gcount() != b.gcount() || a.bad() || b.bad() || std::memcmp(x.data(), y.data(), static_cast<std::size_t>(a.gcount())) != 0) {
+					return false;
+				}
+				if (a.gcount() == 0) {
+					return true;
+				}
+			}
+		}
+
 		std::string StripExtensionIgnoreCase(std::string_view a_name, std::string_view a_ext)
 		{
 			if (FormUtils::EndsWithIgnoreCase(a_name, a_ext)) {
@@ -61,8 +80,7 @@ namespace Krypton::Assets
 					continue;
 				}
 				// Exactly the file Krypton made, and its twin is safe.
-				const auto size = std::filesystem::file_size(keep, ec);
-				if (ec || size != std::filesystem::file_size(made, ec) || ec || std::filesystem::equivalent(made, keep, ec)) {
+				if (std::filesystem::equivalent(made, keep, ec) || ec || !SameContent(made, keep)) {
 					continue;
 				}
 				if (std::filesystem::remove(made, ec) && !ec) {
@@ -285,32 +303,41 @@ namespace Krypton::Assets
 			}
 		}
 
-		std::filesystem::create_directories(destination.parent_path(), ec);
-		if (ec) {
-			a_outError = std::format("cannot create '{}': {}",
-				FormUtils::PathToUtf8(destination.parent_path()), ec.message());
-			logger::error("[MeshVariantResolver] {}", a_outError);
-			return false;
+		const auto writeTo = [&](const std::filesystem::path& a_to) {
+			if (a_variant.isFromBsa) {
+				return BsaIndex::ExtractToFile(a_variant.bsaLocation, a_to, a_outError);
+			}
+			if (!Building::Output::MakeFolder(a_to.parent_path(), a_outError)) {
+				return false;
+			}
+			std::error_code wec;
+			std::filesystem::copy_file(a_variant.realPath, a_to, std::filesystem::copy_options::overwrite_existing, wec);
+			if (wec) {
+				a_outError = std::format("cannot copy '{}' -> '{}': {}", FormUtils::PathToUtf8(a_variant.realPath), FormUtils::PathToUtf8(a_to), wec.message());
+			}
+			return !wec;
+		};
+
+		// The lasting copy first, by its real path in the place of Krypton's data: it does not depend on where MO2 puts
+		// a new file, and it stays when another mod is replaced. Data shows it from the next start.
+		std::filesystem::path keep;
+		if (const auto place = Core::DataPlace::Get(); !a_forPreview && place.canChoose && place.state != Core::DataPlace::State::Old && Core::DataPlace::CanWrite()) {
+			keep = place.root / "meshes" / std::filesystem::path(target);
+			if (!writeTo(keep)) {
+				logger::warn("[MeshVariantResolver] No copy of '{}' in the place of Krypton's data: {}", target, a_outError);
+				keep.clear();
+			}
 		}
 
-		if (a_variant.isFromBsa) {
-			if (!BsaIndex::ExtractToFile(a_variant.bsaLocation, destination, a_outError)) {
-				logger::error("[MeshVariantResolver] BSA extraction failed for '{}' [{}]: {}",
-					a_variant.originalModel, a_variant.bsaName, a_outError);
-				return false;
+		// The game must see the file in Data at once, which is wherever MO2 puts it.
+		if (!writeTo(destination)) {
+			if (!keep.empty()) {
+				a_outError += "; the copy is ready and works from the next game start";
 			}
-		} else {
-			std::filesystem::copy_file(a_variant.realPath, destination,
-				std::filesystem::copy_options::overwrite_existing, ec);
-			if (ec) {
-				a_outError = std::format("cannot copy '{}' -> '{}': {}",
-					FormUtils::PathToUtf8(a_variant.realPath),
-					FormUtils::PathToUtf8(destination),
-					ec.message());
-				logger::error("[MeshVariantResolver] {}", a_outError);
-				return false;
-			}
+			logger::error("[MeshVariantResolver] '{}' from '{}': {}", target, a_variant.isFromBsa ? a_variant.bsaName : a_variant.modName, a_outError);
+			return false;
 		}
+		a_outError.clear();
 
 		{
 			std::scoped_lock lock(mutex_);
@@ -318,18 +345,8 @@ namespace Krypton::Assets
 		}
 		a_variant.materialized = true;
 
-		// The game must see the file in Data at once, which is wherever MO2 puts it. A copy goes to the place of
-		// Krypton's data, where it stays when another mod is replaced; Data shows it from the next start.
-		if (const auto place = Core::DataPlace::Get(); !a_forPreview && place.canChoose && place.state != Core::DataPlace::State::Old && Core::DataPlace::CanWrite()) {
-			const auto keep = place.root / "meshes" / std::filesystem::path(target);
-			if (!std::filesystem::exists(keep, ec)) {
-				std::filesystem::create_directories(keep.parent_path(), ec);
-				std::filesystem::copy_file(destination, keep, ec);
-				if (ec) {
-					logger::warn("[MeshVariantResolver] No copy of '{}' in the place of Krypton's data: {}", target, ec.message());
-				}
-			}
-			// The one in Data was only for this session: it goes at the next start (DropSessionCopies).
+		// The one in Data was only for this session: it goes at the next start (DropSessionCopies).
+		if (!keep.empty()) {
 			if (const auto real = Building::Output::RealPath(destination); !real.empty() && std::filesystem::exists(keep, ec) && !std::filesystem::equivalent(real, keep, ec)) {
 				std::ofstream(Core::DataPlace::SettingsDir() / kSessionList, std::ios::binary | std::ios::app) << FormUtils::PathToUtf8(real) << '\t' << FormUtils::PathToUtf8(keep) << '\n';
 			}
@@ -424,6 +441,10 @@ namespace Krypton::Assets
 
 	std::vector<MeshVariantResolver::Orphan> MeshVariantResolver::FindOrphans(const std::unordered_set<std::string>& a_keepLowerModelPaths)
 	{
+		if (!Runtime::ModelSwapEngine::GetSingleton()->RulesKnown()) {
+			logger::warn("[MeshVariantResolver] The model rules were not read: no model copy counts as unused.");
+			return {};
+		}
 		auto keep = a_keepLowerModelPaths;
 		keep.merge(Runtime::ModelSwapEngine::GetSingleton()->UsedModelPaths());
 		const auto          meshesRoot = VirtualDataDir() / "meshes";
@@ -468,6 +489,7 @@ namespace Krypton::Assets
 				continue;
 			}
 			Orphan o;
+			o.key = rel;
 			o.real = Building::Output::RealPath(it->path());
 			o.size = std::filesystem::file_size(it->path(), fec);
 			const auto where = o.real.empty() ? std::string{} : fold(o.real);
@@ -488,12 +510,16 @@ namespace Krypton::Assets
 
 	std::size_t MeshVariantResolver::CleanupOrphanedPermanentFiles(
 		const std::unordered_set<std::string>& a_keepLowerModelPaths,
-		std::uintmax_t*                        a_outFreedBytes)
+		std::uintmax_t*                        a_outFreedBytes,
+		const std::unordered_set<std::string>* a_only)
 	{
 		std::size_t     removed = 0, left = 0;
 		std::uintmax_t  freed = 0;
 		std::error_code ec;
 		for (const auto& o : FindOrphans(a_keepLowerModelPaths)) {
+			if (a_only && !a_only->contains(o.key)) {
+				continue;
+			}
 			if (!o.ours) {
 				++left;
 				continue;

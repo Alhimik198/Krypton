@@ -948,6 +948,7 @@
   "Search by name, FormID, cell...": "",
   "All types": "",
   "Clean up files": "",
+  "Nothing is deleted: the saved model rules were not read, so it is not known which files are needed.": "",
   "No unused model files.": "",
   "Nothing to delete: the {} unused model file(s) lie in other mods and are left alone.": "",
   "No saved rule uses these {} model copies in Krypton's own folders:": "",

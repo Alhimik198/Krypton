@@ -1022,7 +1022,9 @@ namespace Krypton::UI
 							text += "\n...";
 						}
 					}
-					if (nMine == 0) {
+					if (!Runtime::ModelSwapEngine::GetSingleton()->RulesKnown()) {
+						Widgets::Notify(Tr("Nothing is deleted: the saved model rules were not read, so it is not known which files are needed."));
+					} else if (nMine == 0) {
 						Widgets::Notify(nForeign == 0 ? std::string(Tr("No unused model files.")) :
 						                                TrF("Nothing to delete: the {} unused model file(s) lie in other mods and are left alone.", nForeign));
 					} else {

@@ -1691,6 +1691,12 @@ namespace Krypton::Preview
 	{
 		Core::QueueMainTask([this, a_formID, a_byReference]() {
 			auto* eng = Runtime::ModelSwapEngine::GetSingleton();
+			std::unordered_set<std::string> its;
+			for (const auto& r : eng->GetPersistentRecords()) {
+				if (r.formID == a_formID && r.byReference == a_byReference) {
+					its.insert(FormUtils::ToLower(Assets::MeshVariantResolver::NormalizeModelPath(r.targetModel)));
+				}
+			}
 			if (!eng->RemovePersistentOverride(a_formID, a_byReference)) {
 				std::scoped_lock lock(mutex_);
 				statusMessage_ = "Mesh rule already removed.";
@@ -1705,12 +1711,12 @@ namespace Krypton::Preview
 				return;
 			}
 
-			// Clean orphaned permanent NIFs no longer referenced by any saved rule.
+			// Its model copy goes too, unless another rule uses it.
 			std::unordered_set<std::string> keep;
 			for (const auto& r : eng->GetPersistentRecords()) {
 				keep.insert(FormUtils::ToLower(Assets::MeshVariantResolver::NormalizeModelPath(r.targetModel)));
 			}
-			Assets::MeshVariantResolver::CleanupOrphanedPermanentFiles(keep);
+			Assets::MeshVariantResolver::CleanupOrphanedPermanentFiles(keep, nullptr, &its);
 
 			std::size_t refreshed = 0;
 			if (a_byReference) {
@@ -2410,7 +2416,11 @@ namespace Krypton::Preview
 				for (const auto& r : newRecords) {
 					keep.insert(FormUtils::ToLower(Assets::MeshVariantResolver::NormalizeModelPath(r.targetModel)));
 				}
-				Assets::MeshVariantResolver::CleanupOrphanedPermanentFiles(keep);
+				std::unordered_set<std::string> before;
+				for (const auto& r : oldRecords) {
+					before.insert(FormUtils::ToLower(Assets::MeshVariantResolver::NormalizeModelPath(r.targetModel)));
+				}
+				Assets::MeshVariantResolver::CleanupOrphanedPermanentFiles(keep, nullptr, &before);
 
 				if (auto* tes = RE::TES::GetSingleton(); tes && (!refIds.empty() || !baseIds.empty())) {
 					tes->ForEachReference([&](RE::TESObjectREFR* a_ref) -> RE::BSContainer::ForEachResult {

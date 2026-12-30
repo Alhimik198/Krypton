@@ -795,6 +795,8 @@ namespace Krypton::Runtime
 			RecomputeFastPathLocked();
 		}
 
+		rulesKnown_.store(false);
+		rulesBroken_ = false;
 		const auto      path = GetPatchFilePath();
 		std::error_code ec;
 		if (!std::filesystem::exists(path, ec)) {
@@ -805,12 +807,14 @@ namespace Krypton::Runtime
 		std::ifstream file(path);
 		if (!file) {
 			logger::error("[ModelSwapEngine] Cannot open '{}'.", FormUtils::PathToUtf8(path));
+			rulesBroken_ = true;
 			return;
 		}
 
 		std::size_t loaded{ 0 };
 		std::size_t failed{ 0 };
 		bool        byReference{ true };
+		bool        anySection{ false };
 		std::string line;
 
 		while (std::getline(file, line)) {
@@ -819,6 +823,7 @@ namespace Krypton::Runtime
 				continue;
 			}
 			if (trimmed.front() == '[') {
+				anySection = true;
 				byReference = FormUtils::ToLower(trimmed).find("reference") != std::string::npos;
 				continue;
 			}
@@ -943,6 +948,11 @@ namespace Krypton::Runtime
 			++loaded;
 		}
 
+		rulesBroken_ = !anySection || file.bad();
+		rulesKnown_.store(!rulesBroken_);
+		if (rulesBroken_) {
+			logger::error("[ModelSwapEngine] '{}' is empty or damaged. No model copy is deleted in this session; the Backups tab has earlier versions.", FormUtils::PathToUtf8(path));
+		}
 		logger::info("[ModelSwapEngine] Loaded mesh patch '{}': {} override(s) active, {} skipped.",
 			FormUtils::PathToUtf8(path), loaded, failed);
 	}
@@ -1019,6 +1029,9 @@ namespace Krypton::Runtime
 			return false;
 		}
 
+		if (!rulesBroken_) {
+			rulesKnown_.store(true);  // the first rules of all
+		}
 		a_outMessage = std::format("Swapped models saved: {}", byRef.size() + byBase.size());
 		logger::info("[ModelSwapEngine] {}", a_outMessage);
 		return true;

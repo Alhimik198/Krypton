@@ -60,15 +60,18 @@ namespace Krypton::Assets
 		struct Orphan
 		{
 			std::filesystem::path real;
+			std::string           key;  // as rules name it, lower-case
 			std::uintmax_t        size{ 0 };
 			bool                  ours{ false };
 		};
 		static std::vector<Orphan> FindOrphans(const std::unordered_set<std::string>& a_keepLowerModelPaths);
 
-		// Deletes the ones of FindOrphans() that are ours, each with a line in the log.
+		// Deletes the ones of FindOrphans() that are ours, each with a line in the log. a_only: of these models alone
+		// (lower-case); what goes by itself with a rule must not reach further than that rule.
 		static std::size_t CleanupOrphanedPermanentFiles(
 			const std::unordered_set<std::string>& a_keepLowerModelPaths,
-			std::uintmax_t*                        a_outFreedBytes = nullptr);
+			std::uintmax_t*                        a_outFreedBytes = nullptr,
+			const std::unordered_set<std::string>* a_only = nullptr);
 
 		static std::string SanitizeModSlug(std::string_view a_modName);
 		static std::string NormalizeModelPath(std::string_view a_modelPath);

@@ -964,6 +964,7 @@
   "position or deletion": "положение или удаление",
   "Swapped models without a file: {}": "Заменённые модели без файла: {}",
   "The original model is shown. Krypton makes the file again at the next game start if the mod it came from is still there.": "Показана исходная модель. При следующем запуске игры Krypton создаст файл заново, если мод, из которого он взят, ещё есть.",
+  "Nothing is deleted: the saved model rules were not read, so it is not known which files are needed.": "Ничего не удалено: сохранённые правила моделей не прочитаны, и неизвестно, какие файлы нужны.",
   "Overlapping reference is no longer loaded": "Перекрывающийся объект уже выгружен",
   "The scripts of a reference in {} could not be read.": "Не удалось прочитать скрипты ссылки в {}.",
   "The reference {:X}~{} was not found in {}.": "Ссылка {:X}~{} не найдена в {}.",
