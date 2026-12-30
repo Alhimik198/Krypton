@@ -1209,11 +1209,32 @@ namespace Krypton::UI
 			ImGui::PopTextWrapPos();
 		}
 
+		void DrawMissingModels()
+		{
+			const auto list = Runtime::ModelSwapEngine::GetSingleton()->MissingModels();
+			if (list.empty()) {
+				return;
+			}
+			ImGui::PushStyleColor(ImGuiCol_Text, kWarn);
+			const bool open = ImGui::CollapsingHeader(TrF("Swapped models without a file: {}###chgMissing", list.size()).c_str());
+			ImGui::PopStyleColor();
+			if (!open) {
+				return;
+			}
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextColored(kMuted, "%s", Tr("The original model is shown. Krypton makes the file again at the next game start if the mod it came from is still there."));
+			for (const auto& m : list) {
+				Widgets::BulletWrapped("meshes\\" + m);
+			}
+			ImGui::PopTextWrapPos();
+		}
+
 		void DrawChangesTab(const Preview::SessionSnapshot& a_snap)
 		{
 			auto& cache = GetSavedChangesCache();
 			cache.RefreshIfDue();
 			DrawModConflicts();
+			DrawMissingModels();
 			if (ImGui::BeginTabBar("##changesSubTabs")) {
 				if (ImGui::BeginTabItem(TrF("Saved changes ({})###chgRulesSub", cache.TotalCount()).c_str())) {
 					DrawSavedRulesSubTab(a_snap, cache);

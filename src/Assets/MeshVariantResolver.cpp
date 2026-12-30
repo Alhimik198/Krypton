@@ -21,6 +21,19 @@ namespace Krypton::Assets
 
 		constexpr const char* kSessionList = "Krypton_SessionModels.txt";
 
+		// Path of a file found under Data\\meshes as rules write it, lower-case. By the names alone: filesystem::relative
+		// follows MO2's folders to where they really lie, and meshes can lie in one mod and the file in another.
+		std::string ModelKeyOf(const std::filesystem::path& a_file, const std::filesystem::path& a_meshes)
+		{
+			return FormUtils::ToLower(MeshVariantResolver::NormalizeModelPath(FormUtils::PathToUtf8(a_file.lexically_relative(a_meshes))));
+		}
+
+		// Nothing outside of this is ever deleted, whatever went wrong with the path.
+		bool IsBelow(const std::string& a_key, std::string_view a_sub)
+		{
+			return a_key.starts_with(FormUtils::ToLower(std::string(kVariantRoot)) + "\\" + std::string(a_sub)) && a_key.find("..\\") == std::string::npos;
+		}
+
 		std::string StripExtensionIgnoreCase(std::string_view a_name, std::string_view a_ext)
 		{
 			if (FormUtils::EndsWithIgnoreCase(a_name, a_ext)) {
@@ -358,9 +371,8 @@ namespace Krypton::Assets
 				continue;
 			}
 
-			const auto rel = std::filesystem::relative(entry.path(), meshesRoot, ec);
-			const auto relNorm = FormUtils::ToLower(NormalizeModelPath(FormUtils::PathToUtf8(rel)));
-			if (a_keepLowerModelPaths.contains(relNorm)) {
+			const auto relNorm = ModelKeyOf(entry.path(), meshesRoot);
+			if (a_keepLowerModelPaths.contains(relNorm) || !IsBelow(relNorm, std::string(kPreviewSubdir) + "\\")) {
 				++keptCount;
 				continue;
 			}
@@ -413,9 +425,7 @@ namespace Krypton::Assets
 	std::vector<MeshVariantResolver::Orphan> MeshVariantResolver::FindOrphans(const std::unordered_set<std::string>& a_keepLowerModelPaths)
 	{
 		auto keep = a_keepLowerModelPaths;
-		for (const auto& r : Runtime::ModelSwapEngine::GetSingleton()->GetModRules()) {
-			keep.insert(FormUtils::ToLower(NormalizeModelPath(r.targetModel)));
-		}
+		keep.merge(Runtime::ModelSwapEngine::GetSingleton()->UsedModelPaths());
 		const auto          meshesRoot = VirtualDataDir() / "meshes";
 		const auto          own = meshesRoot / kVariantRoot;
 		std::vector<Orphan> out;
@@ -453,15 +463,21 @@ namespace Krypton::Assets
 			if (!it->is_regular_file(fec)) {
 				continue;
 			}
-			const auto rel = FormUtils::ToLower(NormalizeModelPath(FormUtils::PathToUtf8(std::filesystem::relative(it->path(), meshesRoot, fec))));
-			if (fec || skipped(rel) || keep.contains(rel)) {
+			const auto rel = ModelKeyOf(it->path(), meshesRoot);
+			if (!IsBelow(rel, "") || skipped(rel) || keep.contains(rel)) {
 				continue;
 			}
 			Orphan o;
 			o.real = Building::Output::RealPath(it->path());
 			o.size = std::filesystem::file_size(it->path(), fec);
 			const auto where = o.real.empty() ? std::string{} : fold(o.real);
-			o.ours = !where.empty() && std::ranges::any_of(places, [&](const std::string& p) { return where.starts_with(p); });
+			for (const auto& p : places) {
+				if (where.starts_with(p)) {
+					// Asked again by the place it really lies in: both ways must say that no rule needs it.
+					o.ours = !keep.contains(FormUtils::ToLower(std::string(kVariantRoot)) + "\\" + where.substr(p.size()));
+					break;
+				}
+			}
 			if (o.real.empty()) {
 				o.real = it->path();
 			}

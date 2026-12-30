@@ -64,6 +64,10 @@ namespace Krypton::Runtime
 		static bool RegisterLooseAsset(std::string_view a_modelPath, std::string* a_outError = nullptr);
 
 		std::unordered_set<std::string> GetActivePreviewPaths() const;
+		// Every model a rule names: saved, of mods, on hold and previews. Lower-case, relative to meshes.
+		std::unordered_set<std::string> UsedModelPaths() const;
+		// Rules whose model file is not there: the original model shows instead. Any thread.
+		std::vector<std::string>        MissingModels() const;
 		std::string                     GetLastLoadError(RE::FormID a_refID) const;
 		void                            ClearLastLoadError(RE::FormID a_refID);
 

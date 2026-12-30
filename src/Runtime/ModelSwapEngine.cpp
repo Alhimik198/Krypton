@@ -19,6 +19,7 @@
 #include "Utils/FormUtils.h"
 
 #include <RE/B/BSModelDB.h>
+#include <RE/B/BSResourceNiBinaryStream.h>
 #include <RE/E/ErrorCodes.h>
 #include <RE/S/Stream.h>
 
@@ -127,6 +128,33 @@ namespace Krypton::Runtime
 			bool          exclusive_{ false };
 			bool          locked_{ false };
 		};
+
+		std::mutex            g_missingMutex;
+		std::set<std::string> g_missing;  // targets of rules without a file
+
+		void NoteModel(const std::string& a_target, bool a_there)
+		{
+			std::scoped_lock lk(g_missingMutex);
+			if (a_there) {
+				if (!g_missing.empty()) {
+					g_missing.erase(a_target);
+				}
+			} else {
+				g_missing.insert(a_target);
+			}
+		}
+
+		// The game shows a red "!" for a missing file and calls it a success, so ask before the swap.
+		bool ModelExists(const std::string& a_target)
+		{
+			const auto      rel = Assets::MeshVariantResolver::NormalizeModelPath(a_target);
+			std::error_code ec;
+			if (std::filesystem::exists(std::filesystem::path{ "Data" } / "meshes" / std::filesystem::path(rel), ec)) {
+				return true;
+			}
+			RE::BSResourceNiBinaryStream in("meshes\\" + rel);  // or packed into an archive
+			return in.good();
+		}
 
 		std::string_view TrimPipeField(std::string_view a_field)
 		{
@@ -259,6 +287,20 @@ namespace Krypton::Runtime
 			override = engine->ResolveOverride(a_ref->GetFormID(), baseID);
 		} catch (...) {
 			override.reset();
+		}
+
+		if (override && !override->empty()) {
+			const bool there = ModelExists(*override);
+			NoteModel(*override, there);
+			if (!there) {
+				const auto err = std::format("The file 'meshes\\{}' is missing; the original model is shown", *override);
+				logger::error("[ModelSwapEngine] Load3D Ref={}: {}.", FormUtils::FormatHexFormID(a_ref->GetFormID()), err);
+				{
+					std::unique_lock errLock(engine->mutex_);
+					engine->lastLoadErrors_[a_ref->GetFormID()] = err;
+				}
+				override.reset();
+			}
 		}
 
 		if (!override || override->empty()) {
@@ -694,8 +736,52 @@ namespace Krypton::Runtime
 		return out;
 	}
 
+	std::unordered_set<std::string> ModelSwapEngine::UsedModelPaths() const
+	{
+		std::unordered_set<std::string> out;
+		const auto                      add = [&](std::string_view a_path) { out.insert(FormUtils::ToLower(Assets::MeshVariantResolver::NormalizeModelPath(a_path))); };
+		{
+			std::shared_lock lock(mutex_);
+			for (const auto* m : { &persistentByRef_, &persistentByBase_, &modByRef_, &modByBase_ }) {
+				for (const auto& [id, r] : *m) {
+					add(r.targetModel);
+				}
+			}
+			for (const auto& [id, path] : previewByRef_) {
+				add(path);
+			}
+		}
+		std::scoped_lock lk(g_heldMeshMutex);
+		for (const auto* lines : { &g_heldRefLines, &g_heldFormLines }) {
+			for (const auto& line : *lines) {
+				if (const auto bar = line.rfind('|'); bar != std::string::npos) {
+					add(TrimPipeField(std::string_view(line).substr(bar + 1)));
+				}
+			}
+		}
+		return out;
+	}
+
+	std::vector<std::string> ModelSwapEngine::MissingModels() const
+	{
+		std::vector<std::string> out;
+		{
+			std::scoped_lock lk(g_missingMutex);
+			out.assign(g_missing.begin(), g_missing.end());
+		}
+		if (!out.empty()) {
+			const auto used = UsedModelPaths();  // its rule may be gone by now
+			std::erase_if(out, [&](const std::string& t) { return !used.contains(FormUtils::ToLower(Assets::MeshVariantResolver::NormalizeModelPath(t))); });
+		}
+		return out;
+	}
+
 	void ModelSwapEngine::LoadPatchFile()
 	{
+		{
+			std::scoped_lock lk(g_missingMutex);
+			g_missing.clear();
+		}
 		const Building::ProjectRules::Quiet quiet;  // read, not made
 		{
 			std::scoped_lock lk(g_heldMeshMutex);
@@ -841,9 +927,11 @@ namespace Krypton::Runtime
 					logger::warn("[ModelSwapEngine] Patch entry '{}' cannot be re-materialized from '{}' ({}); kept on hold.",
 						rec.spec, rec.sourceMod, error.empty() ? "source not found" : error);
 					HoldMeshLine(byReference, std::string{ trimmed });
+					NoteModel(rec.targetModel, false);
 					++failed;
 					continue;
 				}
+				logger::info("[ModelSwapEngine] '{}' was missing and is made again from '{}'.", rec.targetModel, rec.sourceMod);
 				needRegister = true;
 			}
 			if (needRegister) {
