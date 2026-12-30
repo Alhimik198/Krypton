@@ -331,10 +331,13 @@ namespace Krypton::Assets
 
 		// The game must see the file in Data at once, which is wherever MO2 puts it.
 		if (!writeTo(destination)) {
-			if (!keep.empty()) {
+			const auto& from = a_variant.isFromBsa ? a_variant.bsaName : a_variant.modName;
+			if (keep.empty()) {
+				logger::error("[MeshVariantResolver] '{}' from '{}': {}", target, from, a_outError);
+			} else {
 				a_outError += "; the copy is ready and works from the next game start";
+				logger::warn("[MeshVariantResolver] '{}' from '{}': {}", target, from, a_outError);
 			}
-			logger::error("[MeshVariantResolver] '{}' from '{}': {}", target, a_variant.isFromBsa ? a_variant.bsaName : a_variant.modName, a_outError);
 			return false;
 		}
 		a_outError.clear();

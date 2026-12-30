@@ -147,13 +147,25 @@ namespace Krypton::Runtime
 		// The game shows a red "!" for a missing file and calls it a success, so ask before the swap.
 		bool ModelExists(const std::string& a_target)
 		{
-			const auto      rel = Assets::MeshVariantResolver::NormalizeModelPath(a_target);
-			std::error_code ec;
-			if (std::filesystem::exists(std::filesystem::path{ "Data" } / "meshes" / std::filesystem::path(rel), ec)) {
+			const auto     rel = Assets::MeshVariantResolver::NormalizeModelPath(a_target);
+			constexpr auto isNif = [](std::string_view a_head) { return a_head == "Game" || a_head == "NetI"; };
+			// Read, not only looked up: MO2 and the game both keep lists of files that may be gone by now.
+			std::array<char, 4> head{};
+			bool                listed = false;
+			if (std::ifstream in(std::filesystem::path{ "Data" } / "meshes" / std::filesystem::path(rel), std::ios::binary); in) {
+				listed = true;
+				if (in.read(head.data(), head.size()) && isNif({ head.data(), head.size() })) {
+					return true;
+				}
+			}
+			head = {};
+			RE::BSResourceNiBinaryStream in("meshes\\" + rel);  // or packed into an archive
+			const bool                   known = in.good();
+			if (known && in.read(head.data(), static_cast<std::uint32_t>(head.size())) && isNif({ head.data(), head.size() })) {
 				return true;
 			}
-			RE::BSResourceNiBinaryStream in("meshes\\" + rel);  // or packed into an archive
-			return in.good();
+			logger::warn("[ModelSwapEngine] 'meshes\\{}' cannot be read (file opens: {}, known to the game: {}).", rel, listed, known);
+			return false;
 		}
 
 		std::string_view TrimPipeField(std::string_view a_field)
@@ -351,6 +363,11 @@ namespace Krypton::Runtime
 				result ? std::format(", attached={}", result->parent != nullptr) : "");
 			queueObjectEffectsIfNeeded(result);
 			return result;
+		}
+
+		if (const char* name = result && applied ? result->name.c_str() : nullptr; name && FormUtils::ToLower(name).contains("marker_error")) {
+			NoteModel(*override, false);
+			logger::error("[ModelSwapEngine] Load3D Ref={}: the game shows its error marker instead of '{}'.", FormUtils::FormatHexFormID(a_ref->GetFormID()), *override);
 		}
 
 		if (result != nullptr) {
