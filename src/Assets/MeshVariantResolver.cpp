@@ -1,6 +1,7 @@
 #include "Assets/MeshVariantResolver.h"
 #include "History/EditHistory.h"
 #include "Building/BuildOutput.h"
+#include "Building/PlacementStore.h"
 #include "Core/DataPlace.h"
 #include "Runtime/ModelSwapEngine.h"
 #include "Utils/FormUtils.h"
@@ -451,6 +452,7 @@ namespace Krypton::Assets
 		}
 		auto keep = a_keepLowerModelPaths;
 		keep.merge(Runtime::ModelSwapEngine::GetSingleton()->UsedModelPaths());
+		keep.merge(Building::PlacementStore::GetSingleton()->HeldModels());  // of projects that are switched off
 		keep.merge(History::EditHistory::GetSingleton()->UsedModels());  // Undo and Redo bring rules back, not files
 		const auto          meshesRoot = VirtualDataDir() / "meshes";
 		const auto          own = meshesRoot / kVariantRoot;

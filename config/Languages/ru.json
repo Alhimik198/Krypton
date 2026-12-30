@@ -965,6 +965,7 @@
   "Swapped models without a file: {}": "Заменённые модели без файла: {}",
   "The original model is shown. Krypton makes the file again at the next game start if the mod it came from is still there.": "Показана исходная модель. При следующем запуске игры Krypton создаст файл заново, если мод, из которого он взят, ещё есть.",
   "Nothing is deleted: the saved model rules were not read, so it is not known which files are needed.": "Ничего не удалено: сохранённые правила моделей не прочитаны, и неизвестно, какие файлы нужны.",
+  "Off: Krypton takes all of this project out of the game: its objects, changes of existing objects, light, effects, sounds, materials and models. Switched on, it all comes back, except what another project has changed meanwhile. Objects replaced by another one (Form) belong to no project and stay.": "Выключен: Krypton убирает из игры весь проект: объекты, изменения существующих объектов, свет, эффекты, звуки, материалы и модели. При включении всё возвращается, кроме того, что за это время изменил другой проект. Замены объекта на другой (Form) не принадлежат проектам и остаются.",
   "Overlapping reference is no longer loaded": "Перекрывающийся объект уже выгружен",
   "The scripts of a reference in {} could not be read.": "Не удалось прочитать скрипты ссылки в {}.",
   "The reference {:X}~{} was not found in {}.": "Ссылка {:X}~{} не найдена в {}.",

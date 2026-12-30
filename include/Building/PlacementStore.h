@@ -22,7 +22,8 @@
 // instead of a second copy being made. Entries no longer listed have their reference removed.
 //
 // A set is what the player sees as a project. One project is in use: new objects and changes of existing objects go
-// to it. A project can be switched off (Krypton then takes its objects out of the world) and exported as a mod of its
+// to it. A project can be switched off (Krypton then takes all of it out of the world: objects, changes of existing
+// objects and rules; its own file holds them until it is switched on) and exported as a mod of its
 // own: a folder of Mod Organizer with the plugin. While that plugin is loaded its objects are used and Krypton makes
 // none of its own; objects added since stay with Krypton until the next export.
 //
@@ -250,6 +251,7 @@ namespace Krypton::Building
 		std::string RuleOwner(const std::string& a_id) const;  // any thread
 		RE::FormID  RefOf(const std::string& a_id) const;       // any thread; the reference that shows it now, or 0
 		std::string PluginKeyOf(const std::string& a_id) const;  // "0x801~house.esp" once exported, or empty
+		std::unordered_set<std::string> HeldModels() const;  // model copies rules of projects name, lower-case, relative to meshes
 		void        DropOrphanRules();    // rules of placed objects that are gone: after a save, and at the start
 		void        RescanPlacedRules();  // after the rule files were read, or rules moved about
 		// Effects on objects made a moment ago: applied once their model is there. Main thread.
@@ -295,6 +297,8 @@ namespace Krypton::Building
 			std::vector<WorldEdit> edits;  // ESL: changes of existing objects
 			std::string            stamp;  // new with every write of the set file, see WriteState()
 			bool                   off{ false };
+			bool                   out{ false };  // off, and its rules and edits are here alone, not in the common files
+			std::vector<WorldEdit> loose;         // while out: unsaved changes of objects too far away to be saved whole
 			std::string            mod;               // exported to this mod
 			bool                   modStale{ false };  // changed since
 			bool                   lives{ false };     // its plugin has been seen loaded from the mod
@@ -338,6 +342,9 @@ namespace Krypton::Building
 		void                   SyncOne(const Placement& a_p, RE::TESObjectCELL* a_cell);
 		std::string            PutBack(const SetData& a_set);
 		void                   TakeOut(const std::string& a_name, const SetData& a_set);
+		std::string            SwitchOut(const std::string& a_name);
+		std::string            SwitchIn(const std::string& a_name);
+		std::set<std::string>  EditsOfOthers(const std::string& a_name) const;  // saved in or claimed by another project that is on
 		static void            ShowRules(const std::map<std::string, std::string>& a_rules);
 		std::string            SetOfLocked(const std::string& a_id) const;  // project of a placed object
 		void                   Freshen(const std::string& a_id);

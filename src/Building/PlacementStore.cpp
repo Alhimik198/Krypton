@@ -303,7 +303,7 @@ namespace Krypton::Building
 				});
 			}
 			out.push_back({ name, set.kind, set.items.size(), std::ranges::contains(active, PluginFileOf(name)),
-				std::ranges::contains(active, LegacyPluginOf(name)), set.nextID, set.edits.size(), rules, set.off, set.mod, set.modStale, set.lives, set.lives && !ModOnLocked(name) });
+				std::ranges::contains(active, LegacyPluginOf(name)), set.nextID, set.edits.size() + set.loose.size(), rules, set.off, set.mod, set.modStale, set.lives, set.lives && !ModOnLocked(name) });
 		}
 		return out;
 	}
@@ -710,7 +710,7 @@ namespace Krypton::Building
 				if (std::ranges::contains(changed, kv.second) && !a_req.only) {
 					return true;
 				}
-				return std::ranges::any_of(sets[target].edits, [&](const WorldEdit& e) { return Runtime::NormalizeSpecKey(e.refSpec) == kv.first; });
+				return !sets[target].off && std::ranges::any_of(sets[target].edits, [&](const WorldEdit& e) { return Runtime::NormalizeSpecKey(e.refSpec) == kv.first; });
 			});
 			sets_ = std::move(sets);
 			items_ = std::move(items);

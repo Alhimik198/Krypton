@@ -1164,7 +1164,7 @@
   "Update the mod...": "",
   "Switch on": "",
   "Switch off": "",
-  "Off: Krypton takes the objects of this project out of the world. Changes of existing objects, light, effects and the like stay.": "",
+  "Off: Krypton takes all of this project out of the game: its objects, changes of existing objects, light, effects, sounds, materials and models. Switched on, it all comes back, except what another project has changed meanwhile. Objects replaced by another one (Form) belong to no project and stay.": "",
   "Rename...": "",
   "This project has a plugin; the plugin's name stands in the load order. Copy the project under the new name instead.": "",
   "Copy...": "",

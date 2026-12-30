@@ -223,7 +223,7 @@ namespace Krypton::Preview
 		void RevertSavedMaterialRule(Runtime::EffectScope a_scope, std::string_view a_key);
 		void RevertSavedShaderRule(Runtime::EffectScope a_scope, std::string_view a_key);
 		void RevertSavedSoundRule(Runtime::EffectScope a_scope, std::string_view a_key);
-		void RevertSavedTransformRule(std::string_view a_refSpec);
+		void RevertSavedTransformRule(std::string_view a_refSpec, bool a_undoStep = true);
 		void CleanupUnusedPermanentMeshes();
 		static std::vector<Assets::MeshVariantResolver::Orphan> UnusedMeshes();  // main thread
 

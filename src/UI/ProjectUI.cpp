@@ -370,7 +370,7 @@ namespace Krypton::UI::ProjectUI
 		if (ImGui::Button(offLabel)) {
 			Do([a_project, off = !info->off]() { return B::PlacementStore::GetSingleton()->SetProjectOff(a_project, off); });
 		}
-		Widgets::Tooltip(Tr("Off: Krypton takes the objects of this project out of the world. Changes of existing objects, light, effects and the like stay."));
+		Widgets::Tooltip(Tr("Off: Krypton takes all of this project out of the game: its objects, changes of existing objects, light, effects, sounds, materials and models. Switched on, it all comes back, except what another project has changed meanwhile. Objects replaced by another one (Form) belong to no project and stay."));
 		next(Tr("Rename...##prA"));
 		ImGui::BeginDisabled(plugin);
 		if (ImGui::Button(Tr("Rename...##prA"))) {

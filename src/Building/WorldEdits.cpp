@@ -130,7 +130,7 @@ namespace Krypton::Building
 		}
 
 		std::vector<WorldEdit> Collect(const std::vector<WorldEdit>& a_previous, std::size_t& a_skipped,
-			const std::function<bool(const std::string&)>& a_wanted)
+			const std::function<bool(const std::string&)>& a_wanted, std::vector<WorldEdit>* a_left)
 		{
 			a_skipped = 0;
 			std::map<std::string, WorldEdit> wanted;  // by lower-case spec
@@ -201,11 +201,17 @@ namespace Krypton::Building
 				} else {
 					++a_skipped;
 					logger::info("[ESL] {} is not loaded and was never saved before: left out (visit its cell and save again).", e.refSpec);
+					if (a_left) {
+						a_left->push_back(std::move(e));
+					}
 					continue;
 				}
 				if (e.source.empty() || e.cellSpec.empty()) {
 					++a_skipped;
 					logger::warn("[ESL] {} left out: no source plugin or cell (source '{}', cell '{}').", e.refSpec, e.source, e.cellSpec);
+					if (a_left) {
+						a_left->push_back(std::move(e));
+					}
 					continue;
 				}
 				logger::info("[ESL] Edit {} '{}': {}{} | record from {} | cell {}{}{} | {}", e.refSpec, e.label, e.disable ? "deleted" : "moved",
@@ -271,7 +277,7 @@ namespace Krypton::Building
 			return std::ranges::equal(a, b, [](const WorldEdit& l, const WorldEdit& r) { return ToJson(l) == ToJson(r); });
 		}
 
-		std::optional<WorldEdit> FromJson(const nlohmann::json& a_j)
+		std::optional<WorldEdit> FromJson(const nlohmann::json& a_j, bool a_loose)
 		{
 			if (!a_j.is_object()) {
 				return std::nullopt;
@@ -297,7 +303,7 @@ namespace Krypton::Building
 			e.moved = vec("pos", e.pos);
 			vec("rot", e.rotDeg);
 			e.scale = a_j.value("scale", 1.0f);
-			if (e.refSpec.empty() || e.source.empty() || e.cellSpec.empty()) {
+			if (e.refSpec.empty() || (!a_loose && (e.source.empty() || e.cellSpec.empty()))) {
 				return std::nullopt;
 			}
 			return e;

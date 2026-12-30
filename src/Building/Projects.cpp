@@ -1,3 +1,4 @@
+#include "Assets/MeshVariantResolver.h"
 #include "Building/BuildOutput.h"
 #include "Building/EslWriter.h"
 #include "Building/PlacementStore.h"
@@ -188,7 +189,7 @@ namespace Krypton::Building
 		}
 		SetData copy;
 		copy.rules = RulesOf(a_from);
-		copy.off = true;  // both on would put everything twice in the world
+		copy.off = copy.out = true;  // both on would put everything twice in the world
 		{
 			std::scoped_lock lk(mutex_);
 			const auto       it = sets_.find(a_from);
@@ -196,6 +197,7 @@ namespace Krypton::Building
 				return kNoFile;
 			}
 			copy.items = it->second.items;
+			copy.loose = it->second.loose;
 			copy.edits = it->second.edits;  // for an export; switched on, the ones another project holds stay there
 		}
 		std::map<std::string, std::string> newKey;  // rules of placed objects follow the copies
@@ -244,47 +246,209 @@ namespace Krypton::Building
 			if (it->second.off == a_off) {
 				return {};
 			}
-			if (a_off && !ActivePlugins(a_name).empty()) {
+			if (a_off && (!ActivePlugins(a_name).empty() || (it->second.lives && ModOnLocked(a_name)))) {
 				return "The game has the plugin of this project loaded: switch its mod off in Mod Organizer.";
 			}
 			set = it->second;
-			if (!a_off) {
-				auto all = sets_;
-				all[a_name].edits.clear();
-				const auto owners = EditOwners(all, a_name);
-				const auto n = std::erase_if(set.edits, [&](const WorldEdit& e) { return owners.contains(Runtime::NormalizeSpecKey(e.refSpec)); });
-				if (n > 0) {
-					logger::info("[Projects] '{}': {} change(s) of existing objects belong to another project and stay there.", a_name, n);
+		}
+		if (set.lives) {  // its rules and changes left the common files long ago
+			set.off = a_off;
+			set.out = false;
+			if (!WriteSetFile(a_name, set)) {
+				return kNoWrite;
+			}
+			std::scoped_lock lk(mutex_);
+			sets_[a_name].off = a_off;
+			sets_[a_name].out = false;
+			if (a_off && current_ == a_name) {
+				current_.clear();
+			}
+		} else if (auto err = a_off ? SwitchOut(a_name) : SwitchIn(a_name); !err.empty()) {
+			return err;
+		}
+		WriteState();
+		SyncLoaded();
+		Core::QueueMainTask([]() { GetSingleton()->KeepEdits(); });  // after the changes TakeOut() has queued
+		logger::info("[Projects] '{}' switched {}.", a_name, a_off ? "off" : "on");
+		return {};
+	}
+
+	std::set<std::string> PlacementStore::EditsOfOthers(const std::string& a_name) const
+	{
+		std::set<std::string> out;
+		std::scoped_lock      lk(mutex_);
+		for (const auto& [name, set] : sets_) {
+			if (name != a_name && !IsDark(name, set)) {
+				for (const auto& e : set.edits) {
+					out.insert(Runtime::NormalizeSpecKey(e.refSpec));
 				}
 			}
 		}
-		set.off = a_off;
-		if (!a_off && set.mod.empty()) {
-			for (const auto& [id, text] : set.rules) {  // those of its own objects are used now
-				std::string msg;
-				if (!ProjectRules::PlacedOf(id).empty() && !ProjectRules::Read(id) && !ProjectRules::Put(nlohmann::json::parse(text), msg)) {
-					return msg;
+		for (const auto& [spec, project] : claims_) {
+			if (const auto s = sets_.find(project); project != a_name && s != sets_.end() && !IsDark(s->first, s->second)) {
+				out.insert(spec);
+			}
+		}
+		return out;
+	}
+
+	// Rules and changes of existing objects go from the common files into the project's own file, which is written
+	// first: cut short, they are in both. Also for one that an earlier version switched off and left in the world.
+	std::string PlacementStore::SwitchOut(const std::string& a_name)
+	{
+		auto       rules = RulesOf(a_name);
+		const auto others = EditsOfOthers(a_name);
+		SetData    set;
+		std::set<std::string> mine;
+		{
+			std::scoped_lock lk(mutex_);
+			set = sets_.at(a_name);
+			for (const auto& [spec, project] : claims_) {
+				if (project == a_name) {
+					mine.insert(spec);
 				}
 			}
-			set.rules.clear();  // a copy had the others for an export; here they belong to the original
-			RescanPlacedRules();
 		}
+		if (set.mod.empty()) {
+			for (const auto& [id, text] : set.rules) {  // could not be put back when it was switched on: a plugin was missing
+				if (!ProjectRules::Read(id)) {
+					rules.try_emplace(id, text);
+				}
+			}
+		}
+		for (const auto& e : set.edits) {
+			mine.insert(Runtime::NormalizeSpecKey(e.refSpec));
+		}
+		std::size_t            skipped = 0;
+		std::vector<WorldEdit> loose;
+		auto                   now = WorldEdits::Collect(set.edits, skipped, [&](const std::string& a_spec) { return mine.contains(a_spec) && !others.contains(a_spec); }, &loose);
+		SetData                taken{ .items = set.items, .edits = now };
+		taken.edits.insert(taken.edits.end(), loose.begin(), loose.end());
+		std::set<std::string> have;
+		for (const auto& e : taken.edits) {
+			have.insert(Runtime::NormalizeSpecKey(e.refSpec));
+		}
+		for (auto& e : set.edits) {
+			// Another project has it in the world, or this is a copy whose original is gone. Else the player took it back.
+			if (const auto key = Runtime::NormalizeSpecKey(e.refSpec); !have.contains(key) && (set.off || others.contains(key))) {
+				now.push_back(std::move(e));
+			}
+		}
+		WorldEdits::AvoidOwnSource(now, a_name);
+		set.edits = std::move(now);
+		set.loose = std::move(loose);
+		set.rules = std::move(rules);
+		set.off = set.out = true;
 		if (!WriteSetFile(a_name, set)) {
 			return kNoWrite;
 		}
 		{
 			std::scoped_lock lk(mutex_);
-			sets_[a_name].off = a_off;
-			sets_[a_name].edits = set.edits;
-			sets_[a_name].rules = set.rules;
-			if (a_off && current_ == a_name) {
+			sets_[a_name] = set;
+			if (current_ == a_name) {
 				current_.clear();
 			}
 		}
-		WriteState();
-		SyncLoaded();
-		logger::info("[Projects] '{}' switched {}.", a_name, a_off ? "off" : "on");
+		TakeOut(a_name, taken);
+		std::vector<std::string> own;
+		{
+			std::scoped_lock lk(mutex_);
+			for (const auto& [id, project] : ruleOwner_) {
+				if (project == a_name) {
+					own.push_back(id);
+				}
+			}
+			std::erase_if(claims_, [&](const auto& kv) { return kv.second == a_name && have.contains(kv.first); });
+		}
+		// A new rule for the same object is for the project in use then, not for this one.
+		std::erase_if(own, [](const std::string& id) { return ProjectRules::Read(id).has_value(); });
+		std::scoped_lock lk(mutex_);
+		for (const auto& id : own) {
+			ruleOwner_.erase(id);
+		}
 		return {};
+	}
+
+	// And back. What another project changed in the meantime stays with that one.
+	std::string PlacementStore::SwitchIn(const std::string& a_name)
+	{
+		const auto others = EditsOfOthers(a_name);
+		SetData    set;
+		{
+			std::scoped_lock lk(mutex_);
+			set = sets_.at(a_name);
+		}
+		const auto before = set.edits.size() + set.loose.size();
+		for (auto* list : { &set.edits, &set.loose }) {
+			std::erase_if(*list, [&](const WorldEdit& e) { return others.contains(Runtime::NormalizeSpecKey(e.refSpec)); });
+		}
+		const auto  lostEdits = before - set.edits.size() - set.loose.size();
+		std::size_t lostRules = 0;
+		SetData     back{ .rules = set.rules, .edits = set.edits };
+		back.edits.insert(back.edits.end(), set.loose.begin(), set.loose.end());
+		{
+			std::scoped_lock lk(mutex_);
+			lostRules = std::erase_if(back.rules, [&](const auto& kv) {
+				const auto o = ruleOwner_.find(kv.first);
+				return o != ruleOwner_.end() && o->second != a_name;
+			});
+		}
+		if (lostEdits + lostRules > 0) {
+			logger::info("[Projects] '{}': {} change(s) of existing objects and {} rule(s) belong to another project now and stay there.", a_name, lostEdits, lostRules);
+		}
+		if (auto err = PutBack(back); !err.empty()) {
+			return err;
+		}
+		RescanPlacedRules();
+		const auto loose = std::exchange(set.loose, {});
+		if (set.mod.empty()) {
+			set.rules = back.rules;
+			std::erase_if(set.rules, [](const auto& kv) { return ProjectRules::Read(kv.first).has_value(); });
+		} else {
+			set.modStale |= lostEdits + lostRules > 0;
+		}
+		set.off = set.out = false;
+		if (!WriteSetFile(a_name, set)) {
+			return kNoWrite;
+		}
+		std::vector<std::string> own;
+		for (const auto& [id, text] : back.rules) {
+			if (ProjectRules::PlacedOf(id).empty() && ProjectRules::Read(id)) {
+				own.push_back(id);
+			}
+		}
+		{
+			std::scoped_lock lk(mutex_);
+			sets_[a_name] = set;
+			for (const auto& id : own) {
+				ruleOwner_[id] = a_name;
+			}
+			for (const auto& e : set.edits) {
+				claims_.erase(Runtime::NormalizeSpecKey(e.refSpec));  // PutBack() gave them to the project in use
+			}
+			for (const auto& e : loose) {
+				claims_[Runtime::NormalizeSpecKey(e.refSpec)] = a_name;  // unsaved, as before
+			}
+		}
+		ShowRules(back.rules);
+		return {};
+	}
+
+	std::unordered_set<std::string> PlacementStore::HeldModels() const
+	{
+		std::unordered_set<std::string> out;
+		std::scoped_lock                lk(mutex_);
+		for (const auto& [name, set] : sets_) {
+			for (const auto& [id, text] : set.rules) {
+				if (!id.starts_with("model|")) {
+					continue;
+				}
+				if (const auto j = nlohmann::json::parse(text, nullptr, false); j.is_object()) {
+					out.insert(FormUtils::ToLower(Assets::MeshVariantResolver::NormalizeModelPath(j.value("target", std::string{}))));
+				}
+			}
+		}
+		return out;
 	}
 
 	std::string PlacementStore::MoveToProject(const std::vector<std::string>& a_ids, const std::string& a_name)
@@ -320,7 +484,7 @@ namespace Krypton::Building
 						continue;
 					}
 					std::string msg;
-					if (it->second.lives && !ProjectRules::Read(r->first) && !ProjectRules::Put(nlohmann::json::parse(r->second), msg)) {
+					if ((it->second.lives || it->second.out) && !ProjectRules::Read(r->first) && !ProjectRules::Put(nlohmann::json::parse(r->second), msg)) {
 						return msg;
 					}
 					r = it->second.rules.erase(r);
@@ -429,7 +593,7 @@ namespace Krypton::Building
 			for (const auto& [id, text] : it->second.rules) {
 				const auto placed = ProjectRules::PlacedOf(id);
 				if (!placed.empty() ? (it->second.lives || it->second.off) && std::ranges::contains(it->second.items, placed, [](const Placement& p) { return FormUtils::ToLower(p.id); }) :
-									  it->second.lives || (it->second.off && ruleOwner_.contains(id))) {
+									  it->second.lives || it->second.out || (it->second.off && ruleOwner_.contains(id))) {
 					out[id] = text;
 				}
 			}
@@ -634,6 +798,9 @@ namespace Krypton::Building
 			for (const auto& e : it->second.edits) {
 				out.edits[Runtime::NormalizeSpecKey(e.refSpec)] = e.label;
 			}
+			for (const auto& e : it->second.loose) {
+				out.edits[Runtime::NormalizeSpecKey(e.refSpec)] = e.label.empty() ? e.refSpec : e.label;
+			}
 		}
 		for (const auto& [spec, project] : claims_) {
 			if (project == a_name) {
@@ -729,6 +896,24 @@ namespace Krypton::Building
 	{
 		if (!Core::DataPlace::CanWrite()) {
 			return;
+		}
+		// Switched off by an earlier version, which left rules and changes of existing objects in the world.
+		std::vector<std::string> old;
+		{
+			std::scoped_lock lk(mutex_);
+			for (const auto& [name, set] : sets_) {
+				if (!loadFailed_ && set.off && !set.out && !set.lives) {
+					old.push_back(name);
+				}
+			}
+		}
+		for (const auto& name : old) {
+			const auto err = SwitchOut(name);
+			logger::info("[Projects] '{}' is switched off: all of it is taken out of the game now. {}", name, err);
+		}
+		if (!old.empty()) {
+			WriteState();
+			Core::QueueMainTask([]() { GetSingleton()->KeepEdits(); });  // after the changes TakeOut() has queued
 		}
 		auto*                          engine = Runtime::TransformOverrideEngine::GetSingleton();
 		std::map<std::string, SetData> ready, dark;
@@ -983,7 +1168,7 @@ namespace Krypton::Building
 		auto* session = Preview::PreviewSession::GetSingleton();
 		for (const auto& e : a_set.edits) {
 			if (e.moved && Runtime::TransformOverrideEngine::GetSingleton()->FindPersistentRecord(e.refSpec)) {
-				session->RevertSavedTransformRule(e.refSpec);
+				session->RevertSavedTransformRule(e.refSpec, false);  // no undo step: the project brings it back
 			}
 			if (e.disable && deleted.contains(Runtime::NormalizeSpecKey(e.refSpec))) {
 				session->RevertSavedBosRule("[Transforms]", e.refSpec, true);
@@ -1013,13 +1198,13 @@ namespace Krypton::Building
 			return err;
 		}
 		RescanPlacedRules();
-		set.lives = false;
+		set.lives = set.off = set.out = false;
 		if (!WriteSetFile(a_name, set)) {
 			return kNoWrite;
 		}
 		{
 			std::scoped_lock lk(mutex_);
-			sets_[a_name].lives = false;
+			sets_[a_name].lives = sets_[a_name].off = sets_[a_name].out = false;
 			for (const auto& [id, text] : set.rules) {
 				if (ProjectRules::PlacedOf(id).empty()) {
 					ruleOwner_[id] = a_name;
@@ -1070,6 +1255,7 @@ namespace Krypton::Building
 			return "The file of this name is damaged and cannot be read. Repair or remove it first; Krypton does not write over it.";
 		}
 		set.kind = SetKind::Json;  // a plugin an earlier version saved went with the project
+		set.out = set.off && !set.lives;
 		for (auto& p : set.items) {
 			p.set = name;
 		}
@@ -1082,7 +1268,7 @@ namespace Krypton::Building
 				ResolveLocked(p);
 			}
 			for (const auto& [id, text] : set.rules) {
-				if (ProjectRules::PlacedOf(id).empty()) {
+				if (!set.off && ProjectRules::PlacedOf(id).empty()) {
 					ruleOwner_.try_emplace(id, name);
 				}
 			}
@@ -1165,6 +1351,9 @@ namespace Krypton::Building
 		{
 			std::scoped_lock lk(mutex_);
 			for (const auto& [name, set] : sets_) {
+				if (set.out) {
+					continue;  // what is in the world on these objects is not from it
+				}
 				for (const auto& e : set.edits) {
 					known.insert(Runtime::NormalizeSpecKey(e.refSpec));
 				}

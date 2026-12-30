@@ -2276,10 +2276,10 @@ namespace Krypton::Preview
 		});
 	}
 
-	void PreviewSession::RevertSavedTransformRule(std::string_view a_refSpec)
+	void PreviewSession::RevertSavedTransformRule(std::string_view a_refSpec, bool a_undoStep)
 	{
 		const std::string spec{ a_refSpec };
-		Core::QueueMainTask([this, spec]() {
+		Core::QueueMainTask([this, spec, a_undoStep]() {
 			auto*       eng = Runtime::TransformOverrideEngine::GetSingleton();
 			std::string msg;
 			auto        before = eng->FindPersistentRecord(spec);
@@ -2288,7 +2288,7 @@ namespace Krypton::Preview
 				statusMessage_ = msg;
 				return;
 			}
-			if (before) {
+			if (before && a_undoStep) {
 				PushTransformSaveStep(std::format("Removed position: {}", before->displayName), Runtime::NormalizeSpecKey(spec),
 					before->refFormID != 0 ? before->refFormID : FormUtils::ResolveFormSpec(spec), before, std::nullopt);
 			}

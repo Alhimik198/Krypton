@@ -192,6 +192,7 @@ namespace Krypton::Building
 			}
 		}
 		std::error_code ec;
+		SetData         keptBack;  // of a project that is off: what stays has to come back into the world first
 		{
 			// Kept, so that it can be brought back (Undelete), with its rules and changes as they are now.
 			{
@@ -221,6 +222,13 @@ namespace Krypton::Building
 						std::erase_if(gone.edits, [&](const WorldEdit& o) { return Runtime::NormalizeSpecKey(o.refSpec) == Runtime::NormalizeSpecKey(e.refSpec); });
 						gone.edits.push_back(std::move(e));
 					}
+				}
+				if (gone.out) {
+					for (const auto* list : { &gone.edits, &gone.loose }) {
+						std::ranges::copy_if(*list, std::back_inserter(keptBack.edits), [&](const WorldEdit& e) { return a_keep.edits.contains(Runtime::NormalizeSpecKey(e.refSpec)); });
+					}
+					std::ranges::copy_if(gone.rules, std::inserter(keptBack.rules, keptBack.rules.end()), [&](const auto& kv) { return a_keep.rules.contains(kv.first); });
+					std::erase_if(gone.loose, [&](const WorldEdit& e) { return a_keep.edits.contains(Runtime::NormalizeSpecKey(e.refSpec)); });
 				}
 				std::erase_if(gone.items, [&](const Placement& p) { return a_keep.objects.contains(p.id); });
 				std::erase_if(gone.edits, [&](const WorldEdit& e) { return a_keep.edits.contains(Runtime::NormalizeSpecKey(e.refSpec)); });
@@ -285,7 +293,19 @@ namespace Krypton::Building
 				});
 			});
 		}
-		TakeOut(a_name, gone);  // one that is off too: its changes of existing objects are still in the world
+		if (gone.out) {
+			gone.edits.clear();  // not in the world; what is there on these objects was made since, by somebody else
+		}
+		TakeOut(a_name, gone);
+		if (!keptBack.edits.empty() || !keptBack.rules.empty()) {
+			if (auto err = PutBack(keptBack); !err.empty()) {
+				logger::error("[Projects] Not everything kept of '{}' could be put back: {}", a_name, err);
+			}
+			std::scoped_lock lk(mutex_);
+			for (const auto& e : keptBack.edits) {
+				claims_.erase(Runtime::NormalizeSpecKey(e.refSpec));
+			}
+		}
 		{
 			std::scoped_lock lk(mutex_);
 			sets_.erase(a_name);
@@ -298,6 +318,10 @@ namespace Krypton::Building
 		}
 		++revertCount_;  // undo steps of its objects would bring them back
 		WriteState();
+		if (!keptBack.rules.empty() || !keptBack.edits.empty()) {
+			RescanPlacedRules();
+			ShowRules(keptBack.rules);
+		}
 		logger::info("[Placements] Set '{}' deleted with {} object(s).", a_name, ids.size());
 		return {};
 	}
@@ -313,6 +337,7 @@ namespace Krypton::Building
 			a_out.kind = j->value("kind", std::string{ "json" }) == "esl" ? SetKind::Esl : SetKind::Json;
 			a_out.plugin = j->value("plugin", std::string{});
 			a_out.off = j->value("off", false);
+			a_out.out = a_out.off && j->value("out", false);
 			a_out.mod = j->value("mod", std::string{});
 			a_out.modStale = j->value("modStale", false);
 			a_out.lives = j->value("lives", false);
@@ -337,6 +362,11 @@ namespace Krypton::Building
 					a_out.edits.push_back(std::move(*e));
 				}
 			}
+			for (const auto& o : j->value("looseEdits", nlohmann::json::array())) {
+				if (auto e = WorldEdits::FromJson(o, true); e) {
+					a_out.loose.push_back(std::move(*e));
+				}
+			}
 		} catch (const std::exception& e) {
 			logger::error("[Placements] {} holds something unexpected: {}", FormUtils::PathToUtf8(a_path), e.what());
 			return false;
@@ -357,6 +387,7 @@ namespace Krypton::Building
 		}
 		if (a_set.off) {
 			j["off"] = true;
+			j["out"] = a_set.out;
 		}
 		if (!a_set.mod.empty()) {
 			j["mod"] = a_set.mod;
@@ -381,6 +412,12 @@ namespace Krypton::Building
 			auto& edits = j["worldEdits"] = nlohmann::json::array();
 			for (const auto& e : a_set.edits) {
 				edits.push_back(WorldEdits::ToJson(e));
+			}
+		}
+		if (!a_set.loose.empty()) {
+			auto& loose = j["looseEdits"] = nlohmann::json::array();
+			for (const auto& e : a_set.loose) {
+				loose.push_back(WorldEdits::ToJson(e));
 			}
 		}
 		if (!WriteJson(WritePath(a_name + ".json"), j)) {

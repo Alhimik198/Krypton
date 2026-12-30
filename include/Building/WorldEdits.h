@@ -57,15 +57,15 @@ namespace Krypton::Building
 		Counts Count();  // any thread (re-read every few seconds)
 
 		// Main thread. a_previous: what a set already holds (used for references not loaded now).
-		// a_wanted (optional): only the changes it says yes to, by normalized spec.
+		// a_wanted (optional): only the changes it says yes to, by normalized spec. a_left (optional): the skipped ones.
 		std::vector<WorldEdit> Collect(const std::vector<WorldEdit>& a_previous, std::size_t& a_skipped,
-			const std::function<bool(const std::string&)>& a_wanted = {});
+			const std::function<bool(const std::string&)>& a_wanted = {}, std::vector<WorldEdit>* a_left = nullptr);
 
 		// Main thread. Edits whose source is the set's own plugin get the next one that holds the object.
 		void AvoidOwnSource(std::vector<WorldEdit>& a_edits, const std::string& a_set);
 
 		nlohmann::json           ToJson(const WorldEdit& a_e);
 		bool                     Same(const std::vector<WorldEdit>& a, const std::vector<WorldEdit>& b);
-		std::optional<WorldEdit> FromJson(const nlohmann::json& a_j);
+		std::optional<WorldEdit> FromJson(const nlohmann::json& a_j, bool a_loose = false);  // loose: without source and cell too
 	}
 }
