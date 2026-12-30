@@ -250,6 +250,7 @@ namespace Krypton::Building
 				return "The game has the plugin of this project loaded: switch its mod off in Mod Organizer.";
 			}
 			set = it->second;
+			switchNotes_.erase(a_name);
 		}
 		if (set.lives) {  // its rules and changes left the common files long ago
 			set.off = a_off;
@@ -273,20 +274,27 @@ namespace Krypton::Building
 		return {};
 	}
 
-	std::set<std::string> PlacementStore::EditsOfOthers(const std::string& a_name) const
+	std::string PlacementStore::SwitchNote(const std::string& a_name) const
 	{
-		std::set<std::string> out;
-		std::scoped_lock      lk(mutex_);
+		std::scoped_lock lk(mutex_);
+		const auto       it = switchNotes_.find(a_name);
+		return it != switchNotes_.end() ? it->second : std::string{};
+	}
+
+	std::map<std::string, std::string> PlacementStore::EditsOfOthers(const std::string& a_name) const
+	{
+		std::map<std::string, std::string> out;
+		std::scoped_lock                   lk(mutex_);
 		for (const auto& [name, set] : sets_) {
 			if (name != a_name && !IsDark(name, set)) {
 				for (const auto& e : set.edits) {
-					out.insert(Runtime::NormalizeSpecKey(e.refSpec));
+					out.try_emplace(Runtime::NormalizeSpecKey(e.refSpec), name);
 				}
 			}
 		}
 		for (const auto& [spec, project] : claims_) {
 			if (const auto s = sets_.find(project); project != a_name && s != sets_.end() && !IsDark(s->first, s->second)) {
-				out.insert(spec);
+				out.try_emplace(spec, project);
 			}
 		}
 		return out;
@@ -369,6 +377,13 @@ namespace Krypton::Building
 		return {};
 	}
 
+	static std::string RuleName(const std::string& a_id, const std::string& a_text)
+	{
+		const auto j = nlohmann::json::parse(a_text, nullptr, false);
+		const auto name = j.is_object() ? j.value("name", std::string{}) : std::string{};
+		return name.empty() ? a_id : std::format("{}: {}", a_id.substr(0, a_id.find('|')), name);
+	}
+
 	// And back. What another project changed in the meantime stays with that one.
 	std::string PlacementStore::SwitchIn(const std::string& a_name)
 	{
@@ -378,8 +393,18 @@ namespace Krypton::Building
 			std::scoped_lock lk(mutex_);
 			set = sets_.at(a_name);
 		}
+		std::set<std::string> kept;  // for the player: what stays as it is now, and whose it is
+		const auto            keep = [&](const std::string& a_what, const std::string& a_project) {
+			kept.insert(a_project.empty() ? UI::TrF("{} (changed since)", a_what) : UI::TrF("{} (project \"{}\")", a_what, a_project));
+		};
 		const auto before = set.edits.size() + set.loose.size();
 		for (auto* list : { &set.edits, &set.loose }) {
+			for (const auto& e : *list) {
+				const auto o = others.find(Runtime::NormalizeSpecKey(e.refSpec));
+				if (o != others.end() || (e.moved && Runtime::TransformOverrideEngine::GetSingleton()->FindPersistentRecord(e.refSpec))) {
+					keep(e.label.empty() ? e.refSpec : e.label, o != others.end() ? o->second : std::string{});
+				}
+			}
 			std::erase_if(*list, [&](const WorldEdit& e) { return others.contains(Runtime::NormalizeSpecKey(e.refSpec)); });
 		}
 		const auto  lostEdits = before - set.edits.size() - set.loose.size();
@@ -390,8 +415,17 @@ namespace Krypton::Building
 			std::scoped_lock lk(mutex_);
 			lostRules = std::erase_if(back.rules, [&](const auto& kv) {
 				const auto o = ruleOwner_.find(kv.first);
-				return o != ruleOwner_.end() && o->second != a_name;
+				if (o == ruleOwner_.end() || o->second == a_name) {
+					return false;
+				}
+				keep(RuleName(kv.first, kv.second), o->second);
+				return true;
 			});
+		}
+		for (const auto& [id, text] : back.rules) {
+			if (const auto now = ProjectRules::Read(id); now && now->dump() != text) {
+				keep(RuleName(id, text), {});
+			}
 		}
 		if (lostEdits + lostRules > 0) {
 			logger::info("[Projects] '{}': {} change(s) of existing objects and {} rule(s) belong to another project now and stay there.", a_name, lostEdits, lostRules);
@@ -420,6 +454,20 @@ namespace Krypton::Building
 		{
 			std::scoped_lock lk(mutex_);
 			sets_[a_name] = set;
+			if (!kept.empty()) {
+				constexpr std::size_t kShown = 6;
+				std::string           names;
+				std::size_t           n = 0;
+				for (const auto& k : kept) {
+					if (n++ == kShown) {
+						names += UI::TrF("; {} more", kept.size() - kShown);
+						break;
+					}
+					names += (names.empty() ? "" : "; ") + k;
+				}
+				switchNotes_[a_name] = UI::TrF("Changed elsewhere while the project was off, so its own version did not come back: {}.", names);
+				logger::info("[Projects] '{}': not brought back: {}", a_name, names);
+			}
 			for (const auto& id : own) {
 				ruleOwner_[id] = a_name;
 			}

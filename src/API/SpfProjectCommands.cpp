@@ -108,6 +108,9 @@ namespace Krypton::API::SpfBridge
 				});
 			} else if (what == "on" || what == "off") {
 				Run([store, n = Known(Named(a_args, "name")), off = what == "off"]() { return store->SetProjectOff(n, off); });
+				if (auto text = store->SwitchNote(Named(a_args, "name")); !text.empty()) {
+					note = std::move(text);
+				}
 			} else if (what == "take_back") {
 				Run([store, n = Known(Named(a_args, "name"))]() { return store->TakeBack(n); });
 			} else if (what == "undelete") {

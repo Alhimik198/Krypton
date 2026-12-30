@@ -63,6 +63,10 @@ namespace Krypton::Preview
 		static bool& DirtyOf(PreviewSession& s) { return s.vfxDirty_; }
 		static bool& SavedOf(PreviewSession& s) { return s.hasSavedVfxForTarget_; }
 		static bool  HasItems(const Rule& r) { return !r.attachments.empty(); }
+		static const char* Refuses(const Rule& r)  // such an item is dropped when the rules are read again
+		{
+			return std::ranges::any_of(r.attachments, [](const auto& i) { return FormUtils::Trim(i.nifPath).empty(); }) ? "Not saved: an effect in the list has no model. Choose a model or remove it from the list." : nullptr;
+		}
 		static bool  IsOn(const Rule& r) { return r.enabled && HasItems(r); }
 		static void  SetPreview(Engine* e, RE::FormID id, const Rule& r) { e->SetPreviewRule(id, r); }
 		static void  ClearPreview(Engine* e, RE::FormID id) { e->ClearPreviewRule(id); }
@@ -113,6 +117,10 @@ namespace Krypton::Preview
 		static bool& DirtyOf(PreviewSession& s) { return s.shaderDirty_; }
 		static bool& SavedOf(PreviewSession& s) { return s.hasSavedShaderForTarget_; }
 		static bool  HasItems(const Rule& r) { return !r.shaders.empty(); }
+		static const char* Refuses(const Rule& r)  // such an item is dropped when the rules are read again
+		{
+			return std::ranges::any_of(r.shaders, [](const auto& i) { return FormUtils::Trim(i.shaderSpec).empty(); }) ? "Not saved: a shader effect in the list names no shader. Choose one or remove it from the list." : nullptr;
+		}
 		static bool  IsOn(const Rule& r) { return r.enabled && HasItems(r); }
 		static void  SetPreview(Engine* e, RE::FormID id, const Rule& r) { e->SetPreviewRule(id, r); }
 		static void  ClearPreview(Engine* e, RE::FormID id) { e->ClearPreviewRule(id); }
@@ -135,6 +143,10 @@ namespace Krypton::Preview
 		static bool& DirtyOf(PreviewSession& s) { return s.soundDirty_; }
 		static bool& SavedOf(PreviewSession& s) { return s.hasSavedSoundForTarget_; }
 		static bool  HasItems(const Rule& r) { return r.HasContent(); }
+		static const char* Refuses(const Rule& r)  // such an item is dropped when the rules are read again
+		{
+			return std::ranges::any_of(r.sounds, [](const auto& i) { return FormUtils::Trim(i.soundSpec).empty(); }) ? "Not saved: a sound in the list names no sound. Choose one or remove it from the list." : nullptr;
+		}
 		static bool  IsOn(const Rule& r) { return r.enabled && HasItems(r); }
 		static void  SetPreview(Engine* e, RE::FormID id, const Rule& r) { e->SetPreviewRule(id, r); }
 		static void  ClearPreview(Engine* e, RE::FormID id) { e->ClearPreviewRule(id); }
@@ -213,6 +225,14 @@ namespace Krypton::Preview
 			std::scoped_lock lock(mutex_);
 			statusMessage_ = A::kKeyError;
 			return;
+		}
+		if constexpr (requires { A::Refuses(rec); }) {
+			if (const char* why = A::Refuses(rec)) {
+				std::scoped_lock lock(mutex_);
+				statusMessage_ = why;
+				logger::warn("[PreviewSession] {} ({})", why, rec.key);
+				return;
+			}
 		}
 		Core::QueueMainTask([this, rec, refID]() {
 			auto*       eng = A::Engine::GetSingleton();

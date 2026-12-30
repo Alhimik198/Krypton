@@ -357,7 +357,10 @@ namespace Krypton::UI::ProjectUI
 		};
 		ImGui::BeginDisabled(inUse);
 		if (ImGui::Button(inUse ? Tr("In use##prA") : Tr("Use##prA"))) {
-			Do([a_project]() { return B::PlacementStore::GetSingleton()->SetCurrent(a_project); });
+			Do([a_project, wasOff = info->off]() {
+				auto err = B::PlacementStore::GetSingleton()->SetCurrent(a_project);
+				return !err.empty() || !wasOff ? err : B::PlacementStore::GetSingleton()->SwitchNote(a_project);
+			});
 		}
 		ImGui::EndDisabled();
 		const char* exportLabel = info->mod.empty() ? Tr("Export as mod...##prA") : Tr("Update the mod...##prA");
@@ -368,7 +371,10 @@ namespace Krypton::UI::ProjectUI
 		const char* offLabel = info->off ? Tr("Switch on##prA") : Tr("Switch off##prA");
 		next(offLabel);
 		if (ImGui::Button(offLabel)) {
-			Do([a_project, off = !info->off]() { return B::PlacementStore::GetSingleton()->SetProjectOff(a_project, off); });
+			Do([a_project, off = !info->off]() {
+				auto err = B::PlacementStore::GetSingleton()->SetProjectOff(a_project, off);
+				return err.empty() ? B::PlacementStore::GetSingleton()->SwitchNote(a_project) : err;
+			});
 		}
 		Widgets::Tooltip(Tr("Off: Krypton takes all of this project out of the game: its objects, changes of existing objects, light, effects, sounds, materials and models. Switched on, it all comes back, except what another project has changed meanwhile. Objects replaced by another one (Form) belong to no project and stay."));
 		next(Tr("Rename...##prA"));
@@ -402,6 +408,11 @@ namespace Krypton::UI::ProjectUI
 				 }, true, false } });
 		}
 		ImGui::TextColored(Theme::kMuted, "%s", TrF("Objects: {}. Changes of existing objects: {}. Light, effects, sounds, materials, models: {}.", info->count, info->edits, info->rules).c_str());
+		if (const auto note = store->SwitchNote(a_project); !note.empty()) {
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextColored(Theme::kWarn, "%s", note.c_str());
+			ImGui::PopTextWrapPos();
+		}
 		if (info->modOff) {
 			ImGui::PushTextWrapPos(0.0f);
 			ImGui::TextColored(Theme::kWarn, "%s", TrF("The mod \"{}\" is off in Mod Organizer, so the objects and changes of this project are not in the game.", info->mod).c_str());

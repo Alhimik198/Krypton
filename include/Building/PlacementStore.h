@@ -224,6 +224,7 @@ namespace Krypton::Building
 		std::string RenameProject(const std::string& a_from, const std::string& a_to);
 		std::string CopyProject(const std::string& a_from, const std::string& a_to);  // the copy is switched off
 		std::string SetProjectOff(const std::string& a_name, bool a_off);
+		std::string SwitchNote(const std::string& a_name) const;  // what did not come back when it was switched on, in this session
 		std::string MoveToProject(const std::vector<std::string>& a_ids, const std::string& a_name);  // written at once
 		enum class ExportTarget
 		{
@@ -344,7 +345,8 @@ namespace Krypton::Building
 		void                   TakeOut(const std::string& a_name, const SetData& a_set);
 		std::string            SwitchOut(const std::string& a_name);
 		std::string            SwitchIn(const std::string& a_name);
-		std::set<std::string>  EditsOfOthers(const std::string& a_name) const;  // saved in or claimed by another project that is on
+		std::map<std::string, std::string> switchNotes_;  // project -> text, not saved
+		std::map<std::string, std::string> EditsOfOthers(const std::string& a_name) const;  // spec -> the project that is on and has saved or claimed it
 		static void            ShowRules(const std::map<std::string, std::string>& a_rules);
 		std::string            SetOfLocked(const std::string& a_id) const;  // project of a placed object
 		void                   Freshen(const std::string& a_id);
