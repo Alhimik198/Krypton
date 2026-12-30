@@ -978,6 +978,8 @@
   "No backups for this filter.": "",
   "Overridden by another mod: {}": "",
   "{} ({}): \"{}\" is used, \"{}\" is not.": "",
+  "Swapped models without a file: {}": "",
+  "The original model is shown. Krypton makes the file again at the next game start if the mod it came from is still there.": "",
   "Saved changes ({})": "",
   "Backups ({})": "",
   "Close with unsaved changes?": "",
