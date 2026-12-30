@@ -478,6 +478,8 @@ namespace Krypton::Preview
 					report_.currentBasePlugin = FormUtils::GetPluginName(f);
 					report_.currentBaseEditorID = FormUtils::GetEditorID(f);
 					report_.currentModelPath = FormUtils::GetModelPath(f);
+					report_.refFormType = FormUtils::GetFormTypeName(f->GetFormType());
+					report_.objectDisplayName = FormUtils::GetDisplayName(f);
 					RebuildMeshChainForCurrentFormLocked();
 					UpdateTargetWorldPosLocked(refHandle_.get().get());
 				}
@@ -529,6 +531,8 @@ namespace Krypton::Preview
 					report_.currentBasePlugin = FormUtils::GetPluginName(f);
 					report_.currentBaseEditorID = FormUtils::GetEditorID(f);
 					report_.currentModelPath = FormUtils::GetModelPath(f);
+					report_.refFormType = FormUtils::GetFormTypeName(f->GetFormType());
+					report_.objectDisplayName = FormUtils::GetDisplayName(f);
 					RebuildMeshChainForCurrentFormLocked();
 					UpdateTargetWorldPosLocked(refHandle_.get().get());
 				}
@@ -1045,6 +1049,8 @@ namespace Krypton::Preview
 						report_.currentBasePlugin = FormUtils::GetPluginName(f);
 						report_.currentBaseEditorID = FormUtils::GetEditorID(f);
 						report_.currentModelPath = FormUtils::GetModelPath(f);
+						report_.refFormType = FormUtils::GetFormTypeName(f->GetFormType());
+						report_.objectDisplayName = FormUtils::GetDisplayName(f);
 						RebuildMeshChainForCurrentFormLocked();
 						UpdateTargetWorldPosLocked(refHandle_.get().get());
 					}

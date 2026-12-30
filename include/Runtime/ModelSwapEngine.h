@@ -45,7 +45,7 @@ namespace Krypton::Runtime
 		void                            SetModRules(std::vector<MeshOverrideRecord> a_rules);
 		std::vector<MeshOverrideRecord> GetModRules() const;
 
-		void LoadPatchFile();
+		void LoadPatchFile(bool a_again = false);  // again: after a write of our own, a damaged file before it still counts
 		bool WritePatchFile(std::string& a_outMessage);
 
 		static std::filesystem::path GetPatchFilePath();

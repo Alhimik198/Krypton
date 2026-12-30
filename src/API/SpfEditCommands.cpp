@@ -22,7 +22,7 @@ namespace Krypton::API::SpfBridge
 
 		PreviewSession* Session() { return PreviewSession::GetSingleton(); }
 
-		std::string SpecOf(RE::FormID a_ref) { return Runtime::NormalizeSpecKey(FormUtils::FormatBosFormSpec(RE::TESForm::LookupByID(a_ref))); }
+		std::string SpecOf(RE::FormID a_ref) { return Runtime::NormalizeSpecKey(FormUtils::FormatBosFormSpec(a_ref)); }
 
 		std::string Status()
 		{
@@ -269,7 +269,7 @@ namespace Krypton::API::SpfBridge
 				}
 				OnMain([=]() -> json {
 					if (deleted) {
-						Session()->RevertSavedBosRule("[Transforms]", FormUtils::FormatBosFormSpec(RE::TESForm::LookupByID(id)), true);
+						Session()->RevertSavedBosRule("[Transforms]", FormUtils::FormatBosFormSpec(id), true);
 					}
 					if (moved) {
 						Session()->RevertSavedTransformRule(spec);
@@ -282,6 +282,9 @@ namespace Krypton::API::SpfBridge
 				if (moved && !left[1].get<bool>()) Made::Drop(Made::Kind::Moved, spec);
 				if ((deleted && left[0].get<bool>()) || (moved && left[1].get<bool>())) {
 					Fail("failed", Status());
+				}
+				if (OnMain([=]() { return json(RE::TESForm::LookupByID<RE::TESObjectREFR>(id) == nullptr); }).get<bool>()) {
+					return { { "form_id", id }, { "spec", spec }, { "restored", true }, { "loaded", false } };
 				}
 				return state();
 			}
@@ -427,11 +430,18 @@ namespace Krypton::API::SpfBridge
 				auto        key = Text(a_args, "key").value_or("");
 				if (key.empty()) {
 					const auto id = NeedForm(a_args);
-					key = OnMain([=]() { return json(Runtime::ResolveKeyForRef(scope, RE::TESForm::LookupByID<RE::TESObjectREFR>(id))); }).get<std::string>();
+					key = OnMain([=]() {
+						// The game drops an object from memory with its cell; its key is in the number.
+						const auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
+						return json(ref ? Runtime::ResolveKeyForRef(scope, ref) : scope == EffectScope::Reference ? SpecOf(id) : std::string{});
+					}).get<std::string>();
+					if (key.empty()) {
+						Fail("no_such", std::format("{:08X} is not in memory now: pass the 'key' that list gives", id));
+					}
 				}
 				const auto mine = MadeKey(a_kind, scope, key);
 				if (!Made::Has(Made::Kind::Rule, mine)) {
-					Fail("not_ours", "the commands saved no such rule");
+					Fail("not_ours", std::format("the commands saved no such rule: {}", mine));
 				}
 				OnMain([=]() -> json {
 					K::Remove(scope, key);
@@ -561,7 +571,7 @@ namespace Krypton::API::SpfBridge
 			const auto id = NeedForm(a_args);
 			const auto form = OnMain([=]() {
 				const auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
-				if (!ref) {
+				if (!ref && !(byRef && a_do == "remove")) {
 					Fail("no_such", std::format("{:08X} is not an object in the world", id));
 				}
 				return json(byRef || !ref->GetBaseObject() ? id : ref->GetBaseObject()->GetFormID());
@@ -569,7 +579,7 @@ namespace Krypton::API::SpfBridge
 			const auto mine = OnMain([=]() { return json(ModelKey(form, byRef)); }).get<std::string>();
 			if (a_do == "remove") {
 				if (!Made::Has(Made::Kind::Rule, mine)) {
-					Fail("not_ours", "the commands saved no such rule");
+					Fail("not_ours", std::format("the commands saved no such rule: {}", mine));
 				}
 				OnMain([=]() -> json {
 					Session()->RevertSavedMeshRule(form, byRef);

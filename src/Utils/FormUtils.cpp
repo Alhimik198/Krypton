@@ -163,10 +163,11 @@ namespace Krypton::FormUtils
 
 	const RE::TESFile* GetMasterFile(const RE::TESForm* a_form)
 	{
-		if (!a_form) {
-			return nullptr;
-		}
-		const auto formID = a_form->GetFormID();
+		return a_form ? GetMasterFile(a_form->GetFormID()) : nullptr;
+	}
+
+	const RE::TESFile* GetMasterFile(RE::FormID formID)
+	{
 		const auto modIndex = static_cast<std::uint8_t>((formID >> 24) & 0xFF);
 		if (modIndex == 0xFF) {
 			return nullptr;
@@ -321,14 +322,15 @@ namespace Krypton::FormUtils
 
 	std::string FormatBosFormSpec(const RE::TESForm* a_form)
 	{
-		if (!a_form || a_form->IsDynamicForm()) {
-			return {};
-		}
-		const auto* file = GetMasterFile(a_form);
+		return a_form && !a_form->IsDynamicForm() ? FormatBosFormSpec(a_form->GetFormID()) : std::string{};
+	}
+
+	std::string FormatBosFormSpec(RE::FormID formID)
+	{
+		const auto* file = GetMasterFile(formID);
 		if (!file) {
 			return {};
 		}
-		const auto formID = a_form->GetFormID();
 		if (file->IsLight()) {
 			return std::format("0x{:03X}~{}", formID & 0xFFF, file->GetFilename());
 		}

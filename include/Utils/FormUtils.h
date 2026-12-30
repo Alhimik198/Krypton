@@ -15,11 +15,13 @@ namespace Krypton::FormUtils
 	std::string              PathToUtf8(const std::filesystem::path& a_path);
 
 	const RE::TESFile* GetMasterFile(const RE::TESForm* a_form);
+	const RE::TESFile* GetMasterFile(RE::FormID a_formID);
 	std::string        GetPluginName(const RE::TESForm* a_form);
 	// Builds the index behind GetEditorID on another thread, once: it takes about 0.1 s in a big load order.
 	void PrepareEditorIDs();
 	std::string        GetEditorID(const RE::TESForm* a_form);
 	std::string        FormatBosFormSpec(const RE::TESForm* a_form);
+	std::string        FormatBosFormSpec(RE::FormID a_formID);  // also for an object that is not in memory now
 	std::string        FormatHexFormID(RE::FormID a_formID);
 
 	RE::FormID         ResolveFormSpec(std::string_view a_spec);

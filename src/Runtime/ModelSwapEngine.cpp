@@ -793,7 +793,27 @@ namespace Krypton::Runtime
 		return out;
 	}
 
-	void ModelSwapEngine::LoadPatchFile()
+	namespace
+	{
+		// "0x012345~Plugin.esp", as WritePatchFile writes it.
+		bool IsFormSpec(std::string_view a_spec)
+		{
+			const auto tilde = a_spec.find('~');
+			auto       id = a_spec.substr(0, tilde);
+			if (tilde == std::string_view::npos || tilde + 1 >= a_spec.size()) {
+				return false;
+			}
+			if (id.starts_with("0x") || id.starts_with("0X")) {
+				id.remove_prefix(2);
+			}
+			while (!id.empty() && id.back() == ' ') {
+				id.remove_suffix(1);
+			}
+			return !id.empty() && id.size() <= 8 && std::ranges::all_of(id, [](unsigned char c) { return std::isxdigit(c) != 0; });
+		}
+	}
+
+	void ModelSwapEngine::LoadPatchFile(bool a_again)
 	{
 		{
 			std::scoped_lock lk(g_missingMutex);
@@ -813,10 +833,12 @@ namespace Krypton::Runtime
 		}
 
 		rulesKnown_.store(false);
+		const bool wasBroken = a_again && rulesBroken_;
 		rulesBroken_ = false;
 		const auto      path = GetPatchFilePath();
 		std::error_code ec;
 		if (!std::filesystem::exists(path, ec)) {
+			rulesBroken_ = wasBroken;
 			logger::info("[ModelSwapEngine] No mesh patch file yet ('{}').", FormUtils::PathToUtf8(path));
 			return;
 		}
@@ -831,7 +853,12 @@ namespace Krypton::Runtime
 		std::size_t loaded{ 0 };
 		std::size_t failed{ 0 };
 		bool        byReference{ true };
-		bool        anySection{ false };
+		bool        refSection{ false }, formSection{ false };  // every file has both
+		std::size_t damaged{ 0 };
+		const auto  bad = [&](std::string_view a_line) {
+			logger::error("[ModelSwapEngine] A line of the mesh patch cannot be read: '{}'", a_line);
+			++damaged;
+		};
 		std::string line;
 
 		while (std::getline(file, line)) {
@@ -840,19 +867,32 @@ namespace Krypton::Runtime
 				continue;
 			}
 			if (trimmed.front() == '[') {
-				anySection = true;
-				byReference = FormUtils::ToLower(trimmed).find("reference") != std::string::npos;
+				const auto section = FormUtils::ToLower(trimmed);
+				if (section == "[references]") {
+					byReference = refSection = true;
+				} else if (section == "[forms]") {
+					byReference = false;
+					formSection = true;
+				} else {
+					bad(trimmed);
+				}
 				continue;
 			}
 
 			const auto eq = trimmed.find('=');
 			if (eq == std::string::npos) {
+				bad(trimmed);
 				continue;
 			}
 
 			MeshOverrideRecord rec;
 			rec.byReference = byReference;
 			rec.spec = FormUtils::Trim(std::string_view(trimmed).substr(0, eq));
+			// Cut off or overwritten with something else: not a rule that waits for its plugin.
+			if (!IsFormSpec(rec.spec) || !FormUtils::ToLower(trimmed).ends_with(".nif") || std::ranges::count(trimmed, '|') < 2) {
+				bad(trimmed);
+				continue;
+			}
 			rec.formID = FormUtils::ResolveFormSpec(rec.spec);
 			if (rec.formID == 0) {
 				logger::warn("[ModelSwapEngine] Patch entry kept on hold, form not found (plugin not loaded?): '{}'", rec.spec);
@@ -965,13 +1005,13 @@ namespace Krypton::Runtime
 			++loaded;
 		}
 
-		rulesBroken_ = !anySection || file.bad();
+		rulesBroken_ = wasBroken || !refSection || !formSection || damaged > 0 || file.bad();
 		rulesKnown_.store(!rulesBroken_);
 		if (rulesBroken_) {
 			logger::error("[ModelSwapEngine] '{}' is empty or damaged. No model copy is deleted in this session; the Backups tab has earlier versions.", FormUtils::PathToUtf8(path));
 		}
-		logger::info("[ModelSwapEngine] Loaded mesh patch '{}': {} override(s) active, {} skipped.",
-			FormUtils::PathToUtf8(path), loaded, failed);
+		logger::info("[ModelSwapEngine] Loaded mesh patch '{}': {} override(s) active, {} skipped, {} unreadable.",
+			FormUtils::PathToUtf8(path), loaded, failed, damaged);
 	}
 
 	bool ModelSwapEngine::WritePatchFile(std::string& a_outMessage)

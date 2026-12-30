@@ -272,7 +272,7 @@ namespace Krypton::Building::ProjectRules
 					eng->SavePersistentOverride(*r);
 					ok = eng->WritePatchFile(a_error);
 					if (std::error_code ec; ok && !fs::exists(fs::path{ "Data" } / "meshes" / Utf8(r->targetModel), ec)) {
-						eng->LoadPatchFile();  // makes the missing model again
+						eng->LoadPatchFile(true);  // makes the missing model again
 					}
 				}
 			}
