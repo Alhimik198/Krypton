@@ -379,6 +379,34 @@ namespace Krypton::Runtime
 		return eff.has_value() && eff->enabled && eff->HasContent();
 	}
 
+	SoundAttachEngine::AddedSound SoundAttachEngine::AddedTo(const RE::TESObjectREFR* a_ref) const
+	{
+		if (!hasAny_.load(std::memory_order_relaxed) || !a_ref) {
+			return {};
+		}
+		std::shared_lock lock(mutex_);
+		const auto       eff = ResolveEffectiveLocked(a_ref);
+		if (!eff || !eff->enabled) {
+			return {};
+		}
+		if (const auto it = activeSounds_.find(a_ref->GetFormID()); it != activeSounds_.end()) {
+			for (const auto& slot : it->second) {
+				if (slot.handle.IsPlaying()) {
+					return { slot.soundFormID, true };
+				}
+			}
+		}
+		for (const auto& s : eff->sounds) {
+			if (!s.enabled) {
+				continue;
+			}
+			if (const auto id = s.soundFormID != 0 ? s.soundFormID : FormUtils::ResolveFormSpec(s.soundSpec); id != 0) {
+				return { id, false };
+			}
+		}
+		return {};
+	}
+
 	bool SoundAttachEngine::ApplyToRef(RE::TESObjectREFR* a_ref)
 	{
 		if (!a_ref || a_ref->IsDeleted()) {

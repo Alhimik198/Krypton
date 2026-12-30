@@ -1138,6 +1138,40 @@ namespace Krypton::Preview
 		}
 	}
 
+	namespace
+	{
+		std::optional<Runtime::MeshOverrideRecord> FindModelRule(RE::FormID a_formID, bool a_byReference)
+		{
+			for (auto& r : Runtime::ModelSwapEngine::GetSingleton()->GetPersistentRecords()) {
+				if (r.formID == a_formID && r.byReference == a_byReference) {
+					return std::move(r);
+				}
+			}
+			return std::nullopt;
+		}
+
+		// Main thread: rebuild every loaded copy a model rule speaks of.
+		std::size_t RefreshModelCopies(RE::FormID a_formID, bool a_byReference)
+		{
+			auto*       eng = Runtime::ModelSwapEngine::GetSingleton();
+			std::size_t refreshed = 0;
+			std::string msg;
+			if (a_byReference) {
+				if (auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_formID); ref && ref->Get3D() && eng->Refresh3D(ref, msg)) {
+					++refreshed;
+				}
+			} else if (auto* tes = RE::TES::GetSingleton(); tes) {
+				tes->ForEachReference([&](RE::TESObjectREFR* a_ref) -> RE::BSContainer::ForEachResult {
+					if (a_ref && a_ref->Get3D() && a_ref->GetBaseObject() && a_ref->GetBaseObject()->GetFormID() == a_formID && eng->Refresh3D(a_ref, msg)) {
+						++refreshed;
+					}
+					return RE::BSContainer::ForEachResult::kContinue;
+				});
+			}
+			return refreshed;
+		}
+	}
+
 	bool PreviewSession::SaveMeshOverride(std::string& a_outMessage)
 	{
 		Runtime::MeshOverrideRecord rec;
@@ -1181,7 +1215,9 @@ namespace Krypton::Preview
 			return false;
 		}
 
-		auto* engine = Runtime::ModelSwapEngine::GetSingleton();
+		auto*      engine = Runtime::ModelSwapEngine::GetSingleton();
+		const auto before = FindModelRule(rec.formID, rec.byReference);
+		const auto stepLabel = std::format("Saved model: {}", FormUtils::GetDisplayName(form));
 
 		if (isWinner) {
 			const bool removed = engine->RemovePersistentOverride(rec.formID, rec.byReference);
@@ -1189,6 +1225,7 @@ namespace Krypton::Preview
 				if (!engine->WritePatchFile(a_outMessage)) {
 					return false;
 				}
+				PushModelStep(stepLabel, rec.formID, rec.byReference, refID, before, std::nullopt);
 				a_outMessage = std::format("Saved: cleared override for {} (mod '{}' already wins)", rec.spec, modName);
 			} else {
 				a_outMessage = std::format("Already active: mod '{}' wins the overwrite order", modName);
@@ -1225,6 +1262,7 @@ namespace Krypton::Preview
 			engine->RemovePersistentOverride(rec.formID, rec.byReference);
 			return false;
 		}
+		PushModelStep(stepLabel, rec.formID, rec.byReference, refID, before, rec);
 
 		{
 			std::string bmDisplay;
@@ -1310,8 +1348,11 @@ namespace Krypton::Preview
 		}
 
 		std::string msg;
+		const auto  val = Override::OverrideGenerator::ValidateAndPreview(rep, chosen, mode, conds);
+		const auto  before = Override::OverrideGenerator::FindRule(val.sectionHeader, val.lhsSpec);
 		if (Override::OverrideGenerator::SaveOverride(rep, chosen, mode, conds, msg)) {
-			const auto val = Override::OverrideGenerator::ValidateAndPreview(rep, chosen, mode, conds);
+			PushFormSwapStep(std::format("Saved swap: {}", rep.objectDisplayName), val.sectionHeader, val.lhsSpec, rep.refFormID,
+				{ before, prevStart }, { Override::OverrideGenerator::FindRule(val.sectionHeader, val.lhsSpec), chosen.formID });
 			const std::string bmKey = !val.lhsSpec.empty() ?
 										  val.lhsSpec :
 										  (mode == Override::OverrideMode::ThisReference ? rep.refBosSpec : rep.originalBaseSpec);
@@ -1644,6 +1685,7 @@ namespace Krypton::Preview
 		const std::string lhsSpec{ a_lhsSpec };
 		Core::QueueMainTask([this, section, lhsSpec, a_isDelete]() {
 			std::string msg;
+			const auto  before = Override::OverrideGenerator::FindRule(section, lhsSpec);
 			if (!Override::OverrideGenerator::RemoveRule(section, lhsSpec, msg)) {
 				std::scoped_lock lock(mutex_);
 				statusMessage_ = "Revert failed: " + msg;
@@ -1652,6 +1694,17 @@ namespace Krypton::Preview
 
 			BOS::BOSConfigParser::GetSingleton()->LoadAll();
 			const RE::FormID formID = FormUtils::ResolveFormSpec(lhsSpec);
+			if (!a_isDelete && !FormUtils::IEquals(section, "[Transforms]")) {
+				RE::FormID shown = 0, original = 0;
+				auto*      ref = FormUtils::IEquals(section, "[References]") ? RE::TESForm::LookupByID<RE::TESObjectREFR>(formID) : nullptr;
+				if (ref && ref->GetBaseObject()) {
+					if (const auto obs = BOS::BOSRuntimeTracker::GetSingleton()->GetObservation(formID); obs && obs->originalBaseID != 0) {
+						shown = ref->GetBaseObject()->GetFormID();
+						original = obs->originalBaseID;
+					}
+				}
+				PushFormSwapStep(std::format("Removed swap: {}", lhsSpec), section, lhsSpec, ref ? formID : 0, { before, shown }, { std::nullopt, original });
+			}
 			bool             updatedLive = false;
 
 			if (a_isDelete && formID != 0) {
@@ -1724,26 +1777,7 @@ namespace Krypton::Preview
 			}
 			Assets::MeshVariantResolver::CleanupOrphanedPermanentFiles(keep, nullptr, &its);
 
-			std::size_t refreshed = 0;
-			if (a_byReference) {
-				if (auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_formID); ref && ref->Get3D()) {
-					std::string rmsg;
-					if (eng->Refresh3D(ref, rmsg)) {
-						++refreshed;
-					}
-				}
-			} else if (auto* tes = RE::TES::GetSingleton(); tes) {
-				tes->ForEachReference([&](RE::TESObjectREFR* a_ref) -> RE::BSContainer::ForEachResult {
-					if (a_ref && a_ref->Get3D() && a_ref->GetBaseObject() &&
-						a_ref->GetBaseObject()->GetFormID() == a_formID) {
-						std::string rmsg;
-						if (eng->Refresh3D(a_ref, rmsg)) {
-							++refreshed;
-						}
-					}
-					return RE::BSContainer::ForEachResult::kContinue;
-				});
-			}
+			const std::size_t refreshed = RefreshModelCopies(a_formID, a_byReference);
 
 			std::scoped_lock lock(mutex_);
 			if (active_ && ((a_byReference && report_.refFormID == a_formID) ||
@@ -2074,6 +2108,85 @@ namespace Krypton::Preview
 			transInLiveDrag_ = false;
 			hasSavedTransForTarget_ = saved.has_value();
 			UpdateTargetWorldPosLocked(ref);
+		}
+		return {};
+	}
+
+	void PreviewSession::PushFormSwapStep(std::string a_label, const std::string& a_section, const std::string& a_lhsSpec, RE::FormID a_refID,
+		FormSwapState a_before, FormSwapState a_after)
+	{
+		History::EditStep step;
+		step.label = std::move(a_label);
+		step.undo = [this, a_section, a_lhsSpec, a_refID, a_before]() { return ApplyFormSwapState(a_section, a_lhsSpec, a_refID, a_before); };
+		step.redo = [this, a_section, a_lhsSpec, a_refID, a_after]() { return ApplyFormSwapState(a_section, a_lhsSpec, a_refID, a_after); };
+		History::EditHistory::GetSingleton()->Push(std::move(step));
+	}
+
+	// Main thread: put a swap rule and the base object of the copy it was made on back to a_state.
+	std::string PreviewSession::ApplyFormSwapState(const std::string& a_section, const std::string& a_lhsSpec, RE::FormID a_refID, const FormSwapState& a_state)
+	{
+		std::string msg;
+		if (!Override::OverrideGenerator::PutRule(a_section, a_lhsSpec, a_state.rule, msg)) {
+			return "Undo failed: " + msg;
+		}
+		BOS::BOSConfigParser::GetSingleton()->LoadAll();
+
+		auto* ref = a_refID != 0 ? RE::TESForm::LookupByID<RE::TESObjectREFR>(a_refID) : nullptr;
+		if (!ref || a_state.baseID == 0) {
+			return {};
+		}
+		bool open = false;
+		{
+			std::scoped_lock lock(mutex_);
+			open = active_ && report_.refFormID == a_refID;
+			if (open) {
+				sessionStartBaseID_ = a_state.baseID;  // this is the saved state now, nothing to confirm
+			}
+		}
+		if (open) {
+			ApplyBaseFormWithTracking(a_state.baseID, History::HistoryEventType::UserUndo, "");
+		} else {
+			Runtime::BaseFormManager::ApplyBaseFormAsync(ref->GetHandle(), a_state.baseID);
+		}
+		return {};
+	}
+
+	void PreviewSession::PushModelStep(std::string a_label, RE::FormID a_formID, bool a_byReference, RE::FormID a_refID,
+		std::optional<Runtime::MeshOverrideRecord> a_before, std::optional<Runtime::MeshOverrideRecord> a_after)
+	{
+		History::EditStep step;
+		step.label = std::move(a_label);
+		step.undo = [this, a_formID, a_byReference, a_refID, a_before]() { return ApplyModelState(a_formID, a_byReference, a_refID, a_before); };
+		step.redo = [this, a_formID, a_byReference, a_refID, a_after]() { return ApplyModelState(a_formID, a_byReference, a_refID, a_after); };
+		History::EditHistory::GetSingleton()->Push(std::move(step));
+	}
+
+	// Main thread: make the saved model rule equal a_state (nullopt = no rule). The model copy stays on disk for a redo.
+	std::string PreviewSession::ApplyModelState(RE::FormID a_formID, bool a_byReference, RE::FormID a_refID, const std::optional<Runtime::MeshOverrideRecord>& a_state)
+	{
+		auto*      eng = Runtime::ModelSwapEngine::GetSingleton();
+		const auto put = [&](const std::optional<Runtime::MeshOverrideRecord>& a_rule) {
+			if (a_rule) {
+				eng->SavePersistentOverride(*a_rule);
+			} else {
+				eng->RemovePersistentOverride(a_formID, a_byReference);
+			}
+		};
+		const auto  now = FindModelRule(a_formID, a_byReference);
+		std::string msg;
+		put(a_state);
+		if (!eng->WritePatchFile(msg)) {
+			put(now);
+			return "Undo failed: " + msg;
+		}
+		eng->ClearPreviewOverride(a_refID);
+		RefreshModelCopies(a_formID, a_byReference);
+
+		std::scoped_lock lock(mutex_);
+		if (active_ && (report_.refFormID == a_refID || (!meshDirty_ && !a_byReference && report_.currentBaseID == a_formID))) {
+			meshDirty_ = false;
+			lastSwapFailed_ = false;
+			RebuildMeshChainForCurrentFormLocked();
 		}
 		return {};
 	}

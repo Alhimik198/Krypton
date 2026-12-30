@@ -67,7 +67,10 @@ namespace Krypton::Override
 			std::string_view a_refBosSpec,
 			std::string&     a_outMessage);
 
-		static std::vector<SavedBosRule> ListSavedRules();
+		static std::vector<SavedBosRule>   ListSavedRules();
+		static std::optional<SavedBosRule> FindRule(std::string_view a_sectionHeader, std::string_view a_lhsSpec);
+		// Undo and redo: makes the rule equal a_state, nullopt = no rule.
+		static bool PutRule(std::string_view a_sectionHeader, std::string_view a_lhsSpec, const std::optional<SavedBosRule>& a_state, std::string& a_outMessage);
 		static bool RemoveRule(
 			std::string_view a_sectionHeader,
 			std::string_view a_lhsSpec,

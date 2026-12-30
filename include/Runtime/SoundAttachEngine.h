@@ -72,6 +72,14 @@ namespace Krypton::Runtime
 		void OnCellLoaded(RE::TESObjectCELL* a_cell);  // sound markers have no model to wait for
 
 		bool ShouldApplyToRef(const RE::TESObjectREFR* a_ref) const;
+
+		// The sound a rule adds to the object: the one playing now, else the first one switched on. 0 = none.
+		struct AddedSound
+		{
+			RE::FormID descriptor{ 0 };
+			bool       playing{ false };
+		};
+		AddedSound AddedTo(const RE::TESObjectREFR* a_ref) const;
 		bool ApplyToRef(RE::TESObjectREFR* a_ref);
 		bool ApplyToHandle(RE::ObjectRefHandle a_handle);
 

@@ -24,6 +24,8 @@ namespace Krypton::World
 			auto s = FormUtils::GetEditorID(a_form);
 			return s.empty() ? FormUtils::GetDisplayName(a_form) : s;
 		}
+
+		SoundInfo InfoOf(const RE::BGSSoundDescriptorForm* a_sdf);
 	}
 
 	const RE::BGSSoundDescriptorForm* SoundDescriptorOf(const RE::TESForm* a_base)
@@ -51,11 +53,17 @@ namespace Krypton::World
 
 	SoundInfo SoundOf(const RE::TESForm* a_base)
 	{
+		return InfoOf(SoundDescriptorOf(a_base));
+	}
+
+	namespace
+	{
+	SoundInfo InfoOf(const RE::BGSSoundDescriptorForm* sdf)
+	{
 		static std::mutex                               cacheLock;
 		static std::unordered_map<RE::FormID, SoundInfo> cache;
 
-		SoundInfo   out;
-		const auto* sdf = SoundDescriptorOf(a_base);
+		SoundInfo out;
 		if (!sdf) {
 			return out;
 		}
@@ -101,6 +109,7 @@ namespace Krypton::World
 		cache.emplace(out.descriptor, out);
 		return out;
 	}
+	}
 
 	std::vector<SoundSource> CollectSounds(const RE::NiPoint3& a_center, float a_maxDist, const std::function<bool(RE::FormType)>& a_accept)
 	{
@@ -112,9 +121,10 @@ namespace Krypton::World
 		}
 		// The nearest ones first; names and radii are looked up only for those that are kept.
 		std::vector<std::pair<float, RE::TESObjectREFR*>> nearest;
+		const auto* engine = Runtime::SoundAttachEngine::GetSingleton();
 		tes->ForEachReferenceInRange(player, a_maxDist, [&](RE::TESObjectREFR* a_ref) {
 			if (a_ref && !a_ref->IsDisabled() && !a_ref->IsDeleted() && !a_ref->IsActor()) {
-				if (const auto* base = a_ref->GetBaseObject(); SoundDescriptorOf(base) && a_accept(base->GetFormType())) {
+				if (const auto* base = a_ref->GetBaseObject(); base && a_accept(base->GetFormType()) && (SoundDescriptorOf(base) || engine->AddedTo(a_ref).descriptor != 0)) {
 					nearest.emplace_back(a_ref->GetPosition().GetDistance(a_center), a_ref);
 				}
 			}
@@ -124,7 +134,6 @@ namespace Krypton::World
 		std::ranges::partial_sort(nearest, nearest.begin() + static_cast<std::ptrdiff_t>(count), {}, &std::pair<float, RE::TESObjectREFR*>::first);
 		nearest.resize(count);
 		out.reserve(count);
-		const auto* engine = Runtime::SoundAttachEngine::GetSingleton();
 		for (const auto& [dist, ref] : nearest) {
 			auto*       base = ref->GetBaseObject();
 			SoundSource s;
@@ -151,6 +160,19 @@ namespace Krypton::World
 			s.muted = engine->IsMuted(s.refID);
 			s.ruled = engine->ShouldApplyToRef(ref);
 			s.playing = s.playing && !s.muted;
+			// Without a sound of its own, or with that one silenced, the object is heard through its rule.
+			if (!s.sound.valid || s.muted) {
+				if (const auto added = engine->AddedTo(ref); added.descriptor != 0) {
+					if (auto info = InfoOf(RE::TESForm::LookupByID<RE::BGSSoundDescriptorForm>(added.descriptor)); info.valid) {
+						s.sound = std::move(info);
+						s.file = s.sound.fileKeys.empty() ? std::string{} : SoundFiles::Find(s.sound.fileKeys.front());
+						s.playing = added.playing;
+						s.known = true;
+						s.muted = false;
+						s.ownRadius = false;
+					}
+				}
+			}
 			s.dist = dist;
 			out.push_back(std::move(s));
 		}

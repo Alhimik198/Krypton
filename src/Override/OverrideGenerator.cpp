@@ -385,6 +385,30 @@ namespace Krypton::Override
 		return out;
 	}
 
+	std::optional<SavedBosRule> OverrideGenerator::FindRule(std::string_view a_sectionHeader, std::string_view a_lhsSpec)
+	{
+		for (auto& r : ListSavedRules()) {
+			if (FormUtils::IEquals(r.section, a_sectionHeader) && FormUtils::IEquals(r.lhsSpec, a_lhsSpec)) {
+				return std::move(r);
+			}
+		}
+		return std::nullopt;
+	}
+
+	bool OverrideGenerator::PutRule(std::string_view a_sectionHeader, std::string_view a_lhsSpec, const std::optional<SavedBosRule>& a_state, std::string& a_outMessage)
+	{
+		if (!a_state && !FindRule(a_sectionHeader, a_lhsSpec)) {
+			return true;
+		}
+		bool existed = false;
+		if (!ModifyIniRule(GetOutputIniPath(), GetBackupDir(), a_sectionHeader, a_lhsSpec, a_state ? "; " + a_state->comment : std::string{},
+				a_state ? std::format("{}|{}", a_state->lhsSpec, a_state->rhsSpec) : std::string{}, !a_state, existed, a_outMessage)) {
+			return false;
+		}
+		logger::info("[OverrideGenerator] {} {} -> {}", a_sectionHeader, a_lhsSpec, a_state ? a_state->rhsSpec : "no rule");
+		return true;
+	}
+
 	bool OverrideGenerator::RemoveRule(
 		std::string_view a_sectionHeader,
 		std::string_view a_lhsSpec,
