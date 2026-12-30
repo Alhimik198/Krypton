@@ -88,6 +88,19 @@ namespace Krypton::History
 		return redo_.empty() ? std::string{} : redo_.back().label;
 	}
 
+	std::unordered_set<std::string> EditHistory::UsedModels() const
+	{
+		std::unordered_set<std::string> out;
+		std::scoped_lock                lk(mutex_);
+		for (const auto& s : undo_) {
+			out.insert(s.models.begin(), s.models.end());
+		}
+		for (const auto& s : redo_) {
+			out.insert(s.models.begin(), s.models.end());
+		}
+		return out;
+	}
+
 	std::optional<EditStep> EditHistory::PopUndo()
 	{
 		std::scoped_lock lk(mutex_);

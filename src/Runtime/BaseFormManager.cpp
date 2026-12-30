@@ -7,6 +7,19 @@
 
 namespace Krypton::Runtime
 {
+	namespace
+	{
+		std::mutex                                 g_firstLock;
+		std::unordered_map<RE::FormID, RE::FormID> g_first;  // reference -> its base before the first change
+	}
+
+	RE::FormID BaseFormManager::FirstBaseOf(RE::FormID a_refID)
+	{
+		std::scoped_lock lk(g_firstLock);
+		const auto       it = g_first.find(a_refID);
+		return it != g_first.end() ? it->second : 0;
+	}
+
 	void BaseFormManager::ApplyBaseFormAsync(
 		RE::ObjectRefHandle a_handle,
 		RE::FormID          a_newBaseID,
@@ -51,6 +64,10 @@ namespace Krypton::Runtime
 			const auto prevBaseID = ref->GetBaseObject() ? ref->GetBaseObject()->GetFormID() : 0;
 			const auto refID = ref->GetFormID();
 
+			if (prevBaseID != 0) {
+				std::scoped_lock lk(g_firstLock);
+				g_first.try_emplace(refID, prevBaseID);
+			}
 			ref->SetObjectReference(newBase);
 			// Previews and live BOS reverts must not pin the base object in the save.
 			Core::SaveGuard::Track(refID, Core::SaveGuard::kBaseObjectBits);

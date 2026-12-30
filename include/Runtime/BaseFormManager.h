@@ -11,5 +11,8 @@ namespace Krypton::Runtime
 			RE::ObjectRefHandle a_handle,
 			RE::FormID          a_newBaseID,
 			CompletionFn        a_onComplete = nullptr);
+
+		// The base object the reference had before Krypton first changed it in this session, 0 = never changed.
+		static RE::FormID FirstBaseOf(RE::FormID a_refID);
 	};
 }

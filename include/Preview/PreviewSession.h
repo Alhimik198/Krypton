@@ -276,15 +276,16 @@ namespace Krypton::Preview
 				   std::optional<Runtime::TransformRule> a_before, std::optional<Runtime::TransformRule> a_after);
 		std::string ApplyTransformSavedState(const std::string& a_spec, RE::FormID a_refID, const std::optional<Runtime::TransformRule>& a_state);
 		std::string ApplyTransformPreviewState(RE::FormID a_refID, const Runtime::TransformRule& a_rule);
-		// A swapped form: its rule in the BOS file and the base object the copy shows (0 = leave it).
+		// A swapped form: its rule in the BOS file and the base object its copies show (0 = leave them).
 		struct FormSwapState
 		{
 			std::optional<Override::SavedBosRule> rule;
 			RE::FormID                            baseID{ 0 };
 		};
-		void        PushFormSwapStep(std::string a_label, const std::string& a_section, const std::string& a_lhsSpec, RE::FormID a_refID,
+		void        PushFormSwapStep(std::string a_label, const std::string& a_section, const std::string& a_lhsSpec, std::vector<RE::FormID> a_refs,
 				   FormSwapState a_before, FormSwapState a_after);
-		std::string ApplyFormSwapState(const std::string& a_section, const std::string& a_lhsSpec, RE::FormID a_refID, const FormSwapState& a_state);
+		std::string ApplyFormSwapState(const std::string& a_section, const std::string& a_lhsSpec, const std::vector<RE::FormID>& a_refs, const FormSwapState& a_state);
+		void        ShowSavedBase(RE::FormID a_refID, RE::FormID a_baseID);
 		void        PushModelStep(std::string a_label, RE::FormID a_formID, bool a_byReference, RE::FormID a_refID,
 				   std::optional<Runtime::MeshOverrideRecord> a_before, std::optional<Runtime::MeshOverrideRecord> a_after);
 		std::string ApplyModelState(RE::FormID a_formID, bool a_byReference, RE::FormID a_refID, const std::optional<Runtime::MeshOverrideRecord>& a_state);

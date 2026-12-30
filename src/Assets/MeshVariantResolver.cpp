@@ -1,4 +1,5 @@
 #include "Assets/MeshVariantResolver.h"
+#include "History/EditHistory.h"
 #include "Building/BuildOutput.h"
 #include "Core/DataPlace.h"
 #include "Runtime/ModelSwapEngine.h"
@@ -450,6 +451,7 @@ namespace Krypton::Assets
 		}
 		auto keep = a_keepLowerModelPaths;
 		keep.merge(Runtime::ModelSwapEngine::GetSingleton()->UsedModelPaths());
+		keep.merge(History::EditHistory::GetSingleton()->UsedModels());  // Undo and Redo bring rules back, not files
 		const auto          meshesRoot = VirtualDataDir() / "meshes";
 		const auto          own = meshesRoot / kVariantRoot;
 		std::vector<Orphan> out;
@@ -471,6 +473,17 @@ namespace Krypton::Assets
 		for (const auto& root : { Core::DataPlace::Root(), Building::Output::RootFor(Building::Output::Place::Overwrite) }) {
 			if (const auto real = Building::Output::RealPath(root); !real.empty()) {
 				places.push_back(fold(real / "meshes" / kVariantRoot) + "\\");
+			}
+		}
+
+		// Copies made for this session alone: they go by themselves at the next start.
+		std::unordered_set<std::string> session;
+		{
+			std::ifstream in(Core::DataPlace::SettingsDir() / kSessionList, std::ios::binary);
+			for (std::string line; std::getline(in, line);) {
+				if (const auto made = line.substr(0, line.find('\t')); !made.empty()) {
+					session.insert(fold(std::filesystem::path{ std::u8string(made.begin(), made.end()) }));
+				}
 			}
 		}
 
@@ -496,6 +509,9 @@ namespace Krypton::Assets
 			o.real = Building::Output::RealPath(it->path());
 			o.size = std::filesystem::file_size(it->path(), fec);
 			const auto where = o.real.empty() ? std::string{} : fold(o.real);
+			if (session.contains(where)) {
+				continue;
+			}
 			for (const auto& p : places) {
 				if (where.starts_with(p)) {
 					// Asked again by the place it really lies in: both ways must say that no rule needs it.

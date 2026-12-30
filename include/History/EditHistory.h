@@ -13,6 +13,8 @@ namespace Krypton::History
 		// (typing a value, nudging a slider): the first step's undo, the latest step's redo.
 		std::string                           mergeKey;
 		std::chrono::steady_clock::time_point at{};
+		// Model copies the actions bring back, lower-case, relative to meshes: no clean-up may take them.
+		std::vector<std::string> models;
 	};
 
 	// Session-wide undo/redo journal of Krypton edits (saved rules, gizmo moves, deletes),
@@ -29,6 +31,8 @@ namespace Krypton::History
 		bool        CanRedo() const;
 		std::string UndoLabel() const;
 		std::string RedoLabel() const;
+
+		std::unordered_set<std::string> UsedModels() const;
 
 		std::optional<EditStep> PopUndo();
 		std::optional<EditStep> PopRedo();
