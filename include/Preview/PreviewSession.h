@@ -216,6 +216,7 @@ namespace Krypton::Preview
 		void RevertAllDirty();
 
 		// Saved Changes viewer / revert actions
+		void ShowSwaps(const std::unordered_set<RE::FormID>& a_forms);  // main thread: rules for these references or base objects came or went
 		void RevertSavedBosRule(std::string_view a_section, std::string_view a_lhsSpec, bool a_isDelete);
 		void RevertSavedMeshRule(RE::FormID a_formID, bool a_byReference);
 		void RevertSavedLightRule(Runtime::LightScope a_scope, std::string_view a_key);

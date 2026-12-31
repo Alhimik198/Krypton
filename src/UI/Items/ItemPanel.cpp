@@ -1,6 +1,7 @@
 #include "Building/BuildCatalog.h"
 #include "Core/MainTask.h"
 #include "Items/ItemForge.h"
+#include "UI/ItemPanel.h"
 #include "UI/Localization.h"
 #include "UI/PanelRegistry.h"
 #include "UI/Settings.h"
@@ -63,6 +64,8 @@ namespace Krypton::UI::ItemPanel
 			std::vector<I::Appearance>     appearances;
 			std::vector<I::RecipeView>     recipes;
 			RE::FormID                     scannedFor{ 0 };
+			std::uint32_t                  listRevision{ 0 };
+			std::string                    nameSeen;
 			bool                           scanBusy{ false };
 			std::uint64_t                  scanGen{ 0 };
 			std::map<RE::FormID, std::string> labels;  // target / ingredient names from the scan
@@ -564,7 +567,8 @@ namespace Krypton::UI::ItemPanel
 			const auto id = a_form->GetFormID();
 
 			if (a_form->As<RE::TESFullName>()) {
-				if (g.nameFor != id) {
+				if (g.nameFor != id || g.nameSeen != a_form->GetName()) {  // another item, or undone
+					g.nameSeen = a_form->GetName();
 					std::snprintf(g.nameBuf, sizeof(g.nameBuf), "%s", a_form->GetName());
 					g.nameFor = id;
 				}
@@ -690,7 +694,7 @@ namespace Krypton::UI::ItemPanel
 					const auto& text = lit != labels.end() ? lit->second : std::string{};
 					if (a.krypton) {
 						ImGui::TextColored(Theme::kAccent, "%s", text.c_str());
-						Widgets::Tooltip(a.inherited ? Tr("Added by Krypton: the clone follows its template here.") : Tr("Added by a Krypton rule."));
+						Widgets::Tooltip(a.inherited ? Tr("Added by Krypton: the clone follows its template here.") : a.rule.empty() ? Tr("Added by the mod of an exported project.") : Tr("Added by a Krypton rule."));
 					} else {
 						ImGui::TextUnformatted(text.c_str());
 					}
@@ -703,8 +707,8 @@ namespace Krypton::UI::ItemPanel
 					ImGui::TableNextColumn();
 					ImGui::Text("%u", a.count);
 					ImGui::TableNextColumn();
-					if (a.krypton && a.ruleIndex >= 0 && ImGui::SmallButton("x")) {
-						forge->RemoveDistribution(static_cast<std::size_t>(a.ruleIndex));
+					if (!a.rule.empty() && ImGui::SmallButton("x")) {
+						forge->RemoveDistribution(a.rule);
 						g.scannedFor = 0;
 					}
 					ImGui::PopID();
@@ -819,10 +823,12 @@ namespace Krypton::UI::ItemPanel
 			}
 			if (const auto c = forge->GetClone(id)) {
 				bool rec = c->recipes;
+				ImGui::BeginDisabled(c->fromMod);
 				if (ImGui::Checkbox(Tr("Use copies of the template's recipes"), &rec)) {
 					forge->SetCloneOptions(id, c->sameLists, rec);
 					g.scannedFor = 0;
 				}
+				ImGui::EndDisabled();
 				Widgets::Tooltip(Tr("The clone can be made at the forge and improved like the item it was copied from."));
 			}
 			std::vector<I::RecipeView>        recs;
@@ -865,6 +871,12 @@ namespace Krypton::UI::ItemPanel
 					return;
 				}
 				ImGui::Text("EditorID: %s   FormID: %08X", c->editorID.c_str(), c->formID);
+				if (c->fromMod) {
+					ImGui::PushTextWrapPos(0.0f);
+					ImGui::TextColored(Theme::kMuted, "%s", Tr("It comes from the mod of an exported project. Its stats can be changed here; to delete it, switch the mod off and let Krypton show the project again."));
+					ImGui::PopTextWrapPos();
+				}
+				ImGui::BeginDisabled(c->fromMod);
 				bool lists = c->sameLists;
 				if (ImGui::Checkbox(Tr("Also appear wherever the template appears"), &lists)) {
 					forge->SetCloneOptions(id, lists, c->recipes);
@@ -877,6 +889,7 @@ namespace Krypton::UI::ItemPanel
 						Tr("The clone disappears from every inventory and container after the next launch. Save to make it final."),
 						Tr("Delete"), [id] { I::ItemForge::GetSingleton()->DeleteClone(id); });
 				}
+				ImGui::EndDisabled();
 				ImGui::Separator();
 			}
 
@@ -950,6 +963,13 @@ namespace Krypton::UI::ItemPanel
 			if (const auto p = g.pendingSelect.exchange(0)) {
 				Select(p);
 			}
+			if (forge->IsGoneClone(g.current)) {  // deleted, or its creation undone
+				Select(0);
+			}
+			if (const auto rev = forge->ListRevision(); rev != g.listRevision) {
+				g.listRevision = rev;
+				g.scannedFor = 0;
+			}
 			{
 				std::scoped_lock lk(g.m);
 				if (!g.toast.empty()) {
@@ -972,14 +992,12 @@ namespace Krypton::UI::ItemPanel
 			ImGui::SameLine();
 			ImGui::BeginDisabled(!forge->Dirty());
 			if (Widgets::PrimaryButton(std::format("{}##items", Tr("Save")).c_str())) {
-				std::string err;
-				Widgets::Notify(forge->Save(err) ? std::string{ Tr("Item changes saved.") } : TrF("Save failed: {}", err));
+				Save();
 			}
+			Widgets::Tooltip(Tr("Saves the changes of all items (Ctrl+S). Ctrl+Z takes back the last one."));
 			ImGui::SameLine();
 			if (ImGui::Button(std::format("{}##items", Tr("Discard")).c_str())) {
-				forge->Discard();
-				g.nameFor = 0;
-				g.scannedFor = 0;
+				Discard();
 			}
 			ImGui::EndDisabled();
 
@@ -1042,6 +1060,21 @@ namespace Krypton::UI::ItemPanel
 	{
 		Select(a_item);
 		PanelRegistry::GetSingleton()->ToItems(true);
+	}
+
+	bool Save()
+	{
+		std::string err;
+		const bool  ok = I::ItemForge::GetSingleton()->Save(err);
+		Widgets::Notify(ok ? std::string{ Tr("Item changes saved.") } : TrF("Save failed: {}", err));
+		return ok;
+	}
+
+	void Discard()
+	{
+		I::ItemForge::GetSingleton()->Discard();
+		g.nameFor = 0;
+		g.scannedFor = 0;
 	}
 
 	bool Unsaved() { return I::ItemForge::GetSingleton()->Dirty(); }

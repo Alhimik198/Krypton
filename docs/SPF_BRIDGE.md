@@ -17,7 +17,7 @@
 
 | Команда | Аргументы | Ответ |
 |---|---|---|
-| `state` | | `protocol`, `version`, `panel`, `section`, `selected`, `unsaved` [что именно], `can_undo`, `can_redo`, `undo`, `redo`, `build`, `view_modes`, `message`, `messages` [5 последних], `status`, `blocked`, `pointer_held` |
+| `state` | | `protocol`, `version`, `panel`, `section`, `selected`, `unsaved` [что именно], `items_unsaved`, `can_undo`, `can_redo`, `undo`, `redo`, `build`, `view_modes`, `message`, `messages` [5 последних], `status`, `blocked`, `pointer_held` |
 | `panel` | `open?`, `section?`, `save?`, `discard?` | `open`, `section`; без `open` и `section` ещё `sections` [`id`, `title`, `group`, `available`, `needs`] |
 | `select` | `form_id` или `clear: true`, `save?`, `discard?` | `selected` |
 | `ui` | `filter?`, `window?`, `texts?`, `offset?`, `limit?` (1-1000) | `screen`, `total`, `next_offset`, `items` [`text`, `id`, `kind`, `x`, `y`, `w`, `h`, `enabled`, `window`, ...] |
@@ -126,5 +126,5 @@
 - `rule state` с `kind: light` даёт `attached`: место каждого источника, который сейчас висит на модели, и `hidden`. Пустой список при правиле значит, что свет не наложен.
 - `from_mods` в `rule list` считает только правила этого вида. Копии из `project copy` имеют `made_here`.
 - Правило поставленного объекта имеет ключ `placed:<номер>`; номер — `id` из `build list`. Оно принадлежит проекту объекта.
-- `unowned_rules: true` берёт ничьи правила света, эффектов, звука, материалов и моделей. В `rule list` у правила есть `project`, `from_mods` — сколько правил пришло из включённых модов; в `rule state` `from_mod` — проект, чьё правило сейчас действует.
+- `unowned_rules: true` берёт ничьи правила света, эффектов, звука, материалов, моделей, предметов (`item`, `clone`, `loot`) и замен Form (`swap`). В `rule list` у правила есть `project`, `from_mods` — сколько правил пришло из включённых модов; в `rule state` `from_mod` — проект, чьё правило сейчас действует.
 - `unowned: true` берёт изменения существующих объектов, не входящие ни в один проект.

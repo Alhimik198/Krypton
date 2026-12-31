@@ -158,8 +158,8 @@ namespace Krypton::UI::ProjectUI
 		// What somebody who gets the mod needs for the rules in it, and what never goes along.
 		void DrawNeeds()
 		{
-			ImGui::TextColored(Theme::kWarn, "%s", Tr("Placed objects, moves and deletions work for everybody. Light, effects, sounds, materials and swapped models work only where Krypton is installed too; light also needs ENB."));
-			ImGui::TextColored(Theme::kMuted, "%s", Tr("Not in the mod: changed and new items, frozen objects, switched-off collision."));
+			ImGui::TextColored(Theme::kWarn, "%s", Tr("Placed objects, moves and deletions work for everybody. Light, effects, sounds, materials, swapped models and items work only where Krypton is installed too; light also needs ENB, and objects replaced by another one (Form) need Base Object Swapper."));
+			ImGui::TextColored(Theme::kMuted, "%s", Tr("Not in the mod: frozen objects, switched-off collision."));
 			ImGui::TextColored(Theme::kMuted, "%s", Tr("Swapped models are copied from other mods: ask their authors before you publish the mod."));
 		}
 
@@ -202,7 +202,7 @@ namespace Krypton::UI::ProjectUI
 				const auto pending = B::PlacementStore::GetSingleton()->Pending();
 				const bool inUse = B::PlacementStore::GetSingleton()->Current() == w.project;
 				const auto rules = info->rules + (inUse ? pending.newRules : 0);
-				ImGui::TextUnformatted(TrF("Goes along: {} placed object(s), {} change(s) of existing objects, {} light, effect, sound, material and model rule(s).", info->count,
+				ImGui::TextUnformatted(TrF("Goes along: {} placed object(s), {} change(s) of existing objects, {} other rule(s) (light, effects, sounds, materials, models, items, replaced objects).", info->count,
 					info->edits, rules).c_str());
 				const auto here = pending.bySet.contains(w.project) ? pending.bySet.at(w.project) : B::PendingInfo::Of{};
 				const auto added = inUse ? pending.added : 0;
@@ -214,7 +214,7 @@ namespace Krypton::UI::ProjectUI
 					ImGui::Checkbox(TrF("Also take {} change(s) of existing objects that belong to no project##exU", w.unownedCount).c_str(), &w.unowned);
 				}
 				if (w.unownedRuleCount > 0) {
-					ImGui::Checkbox(TrF("Also take {} light, effect, sound, material and model rule(s) that belong to no project##exR", w.unownedRuleCount).c_str(), &w.unownedRules);
+					ImGui::Checkbox(TrF("Also take {} rule(s) that belong to no project (light, effects, sounds, materials, models, items, replaced objects)##exR", w.unownedRuleCount).c_str(), &w.unownedRules);
 				}
 				if (rules > 0 || w.unownedRules) {
 					DrawNeeds();
@@ -299,7 +299,7 @@ namespace Krypton::UI::ProjectUI
 			ImGui::OpenPopup("##prList");
 		}
 		ImGui::PopStyleColor();
-		Widgets::Tooltip(Tr("New objects, changes of existing objects, light, effects, sounds, materials and models go to this project."));
+		Widgets::Tooltip(Tr("New objects, changes of existing objects, light, effects, sounds, materials, models, items and replaced objects go to this project when you save them."));
 		if (ImGui::BeginPopup("##prList")) {
 			for (const auto& s : store->Sets()) {
 				auto label = std::format("{}  ({})", s.name, s.count);
@@ -376,7 +376,7 @@ namespace Krypton::UI::ProjectUI
 				return err.empty() ? B::PlacementStore::GetSingleton()->SwitchNote(a_project) : err;
 			});
 		}
-		Widgets::Tooltip(Tr("Off: Krypton takes all of this project out of the game: its objects, changes of existing objects, light, effects, sounds, materials and models. Switched on, it all comes back, except what another project has changed meanwhile. Objects replaced by another one (Form) belong to no project and stay."));
+		Widgets::Tooltip(Tr("Off: Krypton takes all of this project out of the game: its objects, changes of existing objects, light, effects, sounds, materials, models, items and replaced objects. Switched on, it all comes back, except what another project has changed meanwhile. New items you carry stay in the save."));
 		next(Tr("Rename...##prA"));
 		ImGui::BeginDisabled(plugin);
 		if (ImGui::Button(Tr("Rename...##prA"))) {
@@ -397,8 +397,8 @@ namespace Krypton::UI::ProjectUI
 		next(Tr("Delete...##prA"));
 		if (Widgets::DangerButton(Tr("Delete...##prA"))) {
 			Widgets::Ask(TrF("Delete the project \"{}\"?", a_project),
-				info->mod.empty() ? TrF("Its {} object(s), its changes of existing objects and its light, effects, sounds, materials and models disappear from the world. The project can be brought back from the list of projects.", info->count) :
-									TrF("Its {} object(s), its changes of existing objects and its light, effects, sounds, materials and models disappear from the world. The project can be brought back from the list of projects. The exported mod \"{}\" stays.", info->count, info->mod),
+				info->mod.empty() ? TrF("Its {} object(s), its changes of existing objects and its other rules (light, effects, sounds, materials, models, items, replaced objects) disappear from the world; its new items also vanish from inventories at the next start. The project can be brought back from the list of projects.", info->count) :
+									TrF("Its {} object(s), its changes of existing objects and its other rules (light, effects, sounds, materials, models, items, replaced objects) disappear from the world; its new items also vanish from inventories at the next start. The project can be brought back from the list of projects. The exported mod \"{}\" stays.", info->count, info->mod),
 				{ Widgets::DialogChoice{ Tr("Delete"), [a_project]() {
 					 Do([a_project]() {
 						 std::string note;
@@ -407,7 +407,7 @@ namespace Krypton::UI::ProjectUI
 					 });
 				 }, true, false } });
 		}
-		ImGui::TextColored(Theme::kMuted, "%s", TrF("Objects: {}. Changes of existing objects: {}. Light, effects, sounds, materials, models: {}.", info->count, info->edits, info->rules).c_str());
+		ImGui::TextColored(Theme::kMuted, "%s", TrF("Objects: {}. Changes of existing objects: {}. Other rules (light, effects, sounds, materials, models, items, replaced objects): {}.", info->count, info->edits, info->rules).c_str());
 		if (const auto note = store->SwitchNote(a_project); !note.empty()) {
 			ImGui::PushTextWrapPos(0.0f);
 			ImGui::TextColored(Theme::kWarn, "%s", note.c_str());

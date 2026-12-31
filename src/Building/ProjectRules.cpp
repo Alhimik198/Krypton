@@ -1,6 +1,9 @@
 #include "Building/ProjectRules.h"
 #include "Building/PlacementStore.h"
+#include "Items/ItemForge.h"
 #include "KryptonVersion.h"
+#include "Override/OverrideGenerator.h"
+#include "Preview/PreviewSession.h"
 #include "Runtime/EffectShaderEngine.h"
 #include "Runtime/EnbLightEngine.h"
 #include "Runtime/MaterialOverrideEngine.h"
@@ -64,6 +67,7 @@ namespace Krypton::Building::ProjectRules
 			static auto& Items(auto& r) { return r.sounds; }
 		};
 		constexpr const char* kModel = "model";
+		constexpr const char* kSwap = "swap";
 
 		template <class Fn>
 		void ForKinds(Fn&& a_fn)
@@ -174,6 +178,42 @@ namespace Krypton::Building::ProjectRules
 			return r.formID != 0 && !r.targetModel.empty() ? std::optional{ r } : std::nullopt;
 		}
 
+		// ---- swapped objects: lines of Krypton's BOS file. Key: "<object>@[section]" ----
+		std::optional<json> SwapJson(const Override::SavedBosRule& a_r)
+		{
+			if (FormUtils::IEquals(a_r.section, "[Transforms]")) {
+				return std::nullopt;
+			}
+			// "Krypton | Chair01 -> Table02 | date"
+			auto       name = a_r.comment;
+			const auto a = name.find('|'), b = name.rfind('|');
+			name = a != std::string::npos && b > a ? FormUtils::Trim(std::string_view(name).substr(a + 1, b - a - 1)) : a_r.lhsSpec;
+			const json j{ { "kind", kSwap }, { "scope", FormUtils::IEquals(a_r.section, "[References]") ? "ref" : "base" },
+				{ "key", Runtime::NormalizeSpecKey(a_r.lhsSpec + "@" + a_r.section) }, { "name", name }, { "section", a_r.section }, { "lhs", a_r.lhsSpec }, { "rhs", a_r.rhsSpec },
+				{ "comment", a_r.comment } };
+			return json::parse(j.dump(-1, ' ', false, json::error_handler_t::replace));  // a name may be no UTF-8
+		}
+
+		Override::SavedBosRule SwapFrom(const json& a_j)
+		{
+			Override::SavedBosRule r;
+			r.section = a_j.at("section").get<std::string>();
+			r.lhsSpec = a_j.at("lhs").get<std::string>();
+			r.rhsSpec = a_j.at("rhs").get<std::string>();
+			r.comment = a_j.value("comment", std::string{});
+			return r;
+		}
+
+		std::optional<Override::SavedBosRule> FindSwap(const std::string& a_id)
+		{
+			for (auto& r : Override::OverrideGenerator::ListSavedRules()) {
+				if (!FormUtils::IEquals(r.section, "[Transforms]") && SwapId(r.section, r.lhsSpec) == a_id) {
+					return std::move(r);
+				}
+			}
+			return std::nullopt;
+		}
+
 		fs::path Utf8(const std::string& a_s) { return fs::path{ std::u8string(a_s.begin(), a_s.end()) }; }
 	}
 
@@ -185,6 +225,42 @@ namespace Krypton::Building::ProjectRules
 		if (t_quiet == 0) {
 			PlacementStore::GetSingleton()->ClaimRule(MakeId(a_kind, static_cast<EffectScope>(a_scope), a_key), a_gone);
 		}
+	}
+
+	void ChangedId(const std::string& a_id, bool a_gone)
+	{
+		if (t_quiet == 0) {
+			PlacementStore::GetSingleton()->ClaimRule(a_id, a_gone);
+		}
+	}
+
+	std::string SwapId(std::string_view a_section, std::string_view a_lhs)
+	{
+		return MakeId(kSwap, FormUtils::IEquals(a_section, "[References]") ? EffectScope::Reference : EffectScope::BaseForm, std::format("{}@{}", a_lhs, a_section));
+	}
+
+	bool AboutNewItem(const std::string& a_rule) { return FormUtils::ToLower(a_rule).find("~" + FormUtils::ToLower(Items::kPlaceholderName)) != std::string::npos; }
+
+	json ForPlugin(const json& a_rule, const std::string& a_plugin)
+	{
+		const auto from = "~" + FormUtils::ToLower(Items::kPlaceholderName);
+		const auto to = "~" + FormUtils::ToLower(a_plugin);
+		const auto swap = [&](auto&& a_self, json& a_j) -> void {
+			if (a_j.is_string()) {
+				auto text = a_j.get<std::string>();
+				for (auto at = FormUtils::ToLower(text).find(from); at != std::string::npos; at = FormUtils::ToLower(text).find(from, at + to.size())) {
+					text.replace(at, from.size(), to);
+				}
+				a_j = text;
+			} else if (a_j.is_structured()) {
+				for (auto& v : a_j) {
+					a_self(a_self, v);
+				}
+			}
+		};
+		auto out = a_rule;
+		swap(swap, out);
+		return out;
 	}
 
 	std::string IdOf(const json& a_rule)
@@ -220,6 +296,14 @@ namespace Krypton::Building::ProjectRules
 		for (const auto& r : Runtime::ModelSwapEngine::GetSingleton()->GetPersistentRecords()) {
 			out.push_back(MakeId(kModel, r.byReference ? EffectScope::Reference : EffectScope::BaseForm, r.spec));
 		}
+		for (auto& id : Items::ItemForge::GetSingleton()->SavedRules()) {
+			out.push_back(std::move(id));
+		}
+		for (const auto& r : Override::OverrideGenerator::ListSavedRules()) {
+			if (!FormUtils::IEquals(r.section, "[Transforms]")) {
+				out.push_back(SwapId(r.section, r.lhsSpec));
+			}
+		}
 		return out;
 	}
 
@@ -230,6 +314,14 @@ namespace Krypton::Building::ProjectRules
 			return std::nullopt;
 		}
 		std::optional<json> out;
+		if (Items::ItemForge::IsKind(p->kind)) {
+			const auto text = Items::ItemForge::GetSingleton()->ReadRule(a_id);
+			return text ? std::optional{ json::parse(*text) } : std::nullopt;
+		}
+		if (p->kind == kSwap) {
+			const auto r = FindSwap(a_id);
+			return r ? SwapJson(*r) : std::nullopt;
+		}
 		ForKinds([&]<class K>(K) {
 			if (p->kind == K::kName) {
 				if (const auto r = K::Engine::GetSingleton()->FindPersistentRecord(p->scope, p->key); r) {
@@ -266,6 +358,13 @@ namespace Krypton::Building::ProjectRules
 					}
 				}
 			});
+			if (Items::ItemForge::IsKind(kind)) {
+				ok = Items::ItemForge::GetSingleton()->PutRule(a_rule.dump(), a_error);
+			}
+			if (kind == kSwap) {
+				const auto r = SwapFrom(a_rule);
+				ok = Override::OverrideGenerator::PutRule(r.section, r.lhsSpec, r, a_error);
+			}
 			if (kind == kModel) {
 				if (const auto r = ModelFrom(a_rule); r) {
 					auto* eng = Runtime::ModelSwapEngine::GetSingleton();
@@ -292,6 +391,13 @@ namespace Krypton::Building::ProjectRules
 		const Quiet quiet;
 		std::string msg;
 		bool        ok = false;
+		if (Items::ItemForge::IsKind(p->kind)) {
+			ok = Items::ItemForge::GetSingleton()->DropRule(a_id, msg);
+		}
+		if (p->kind == kSwap) {
+			const auto r = FindSwap(a_id);
+			ok = !r || Override::OverrideGenerator::PutRule(r->section, r->lhsSpec, std::nullopt, msg);
+		}
 		ForKinds([&]<class K>(K) {
 			if (p->kind == K::kName) {
 				ok = K::Engine::GetSingleton()->RemoveRecord(p->scope, p->key, msg);
@@ -310,9 +416,14 @@ namespace Krypton::Building::ProjectRules
 	void ShowNow(const std::vector<std::string>& a_ids)
 	{
 		std::unordered_set<RE::FormID> refs, bases;  // with another model
+		std::unordered_set<RE::FormID> swapped;      // references and base objects of swap rules
 		for (const auto& id : a_ids) {
 			const auto p = Split(id);
-			if (!p) {
+			if (!p || Items::ItemForge::IsKind(p->kind)) {  // items show themselves
+				continue;
+			}
+			if (p->kind == kSwap) {
+				swapped.insert(FormUtils::ResolveFormSpec(p->key.substr(0, p->key.find('@'))));
 				continue;
 			}
 			const auto form = p->scope == EffectScope::ModelPath ? 0 : FormUtils::ResolveFormSpec(p->key);
@@ -324,6 +435,10 @@ namespace Krypton::Building::ProjectRules
 			if (p->kind == kModel && form != 0) {
 				(p->scope == EffectScope::Reference ? refs : bases).insert(form);
 			}
+		}
+		if (!swapped.empty()) {
+			swapped.erase(0);
+			Preview::PreviewSession::GetSingleton()->ShowSwaps(swapped);
 		}
 		if (refs.empty() && bases.empty()) {
 			return;
@@ -345,6 +460,52 @@ namespace Krypton::Building::ProjectRules
 
 	fs::path FileIn(const fs::path& a_mod, const std::string& a_project) { return a_mod / "SKSE" / "Plugins" / "Krypton" / "Projects" / Utf8(a_project + ".json"); }
 
+	// The file with swapped objects. Sorted by name it stands before Krypton's own (zz_Krypton_SWAP.ini), so what the
+	// player changes afterwards wins.
+	static fs::path SwapFileIn(const fs::path& a_mod, const std::string& a_project) { return a_mod / Utf8(std::format("zz_Kr_{}_SWAP.ini", a_project)); }
+	static constexpr const char* kSwapHead = "; Krypton project: ";
+
+	static bool WriteSwaps(const fs::path& a_mod, const std::string& a_project, const std::vector<json>& a_rules)
+	{
+		const auto      path = SwapFileIn(a_mod, a_project);
+		std::error_code ec;
+		std::string     head;
+		if (std::ifstream in(path, std::ios::binary); in) {
+			std::getline(in, head);
+		}
+		const bool there = fs::exists(path, ec);
+		if (there && !head.starts_with(kSwapHead)) {
+			logger::error("[Projects] {} is not Krypton's and stays as it is.", FormUtils::PathToUtf8(path));
+			return a_rules.empty();
+		}
+		if (a_rules.empty()) {
+			return !there || fs::remove(path, ec);
+		}
+		std::map<std::string, std::string> sections;
+		for (const auto& j : a_rules) {
+			const auto r = SwapFrom(j);
+			sections[r.section] += std::format("; {}\r\n{}|{}\r\n", r.comment, r.lhsSpec, r.rhsSpec);
+		}
+		auto tmp = path;
+		tmp += ".tmp";
+		{
+			std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+			f << kSwapHead << a_project << "\r\n; Needs Base Object Swapper.\r\n";
+			for (const auto& [section, lines] : sections) {
+				f << "\r\n" << section << "\r\n" << lines;
+			}
+			f.close();
+			if (!f) {
+				return false;
+			}
+		}
+		fs::rename(tmp, path, ec);
+		if (ec) {
+			logger::error("[Projects] Could not write {}: {}", FormUtils::PathToUtf8(path), ec.message());
+		}
+		return !ec;
+	}
+
 	bool IsOurs(const fs::path& a_mod, const std::string& a_project)
 	{
 		std::ifstream in(FileIn(a_mod, a_project), std::ios::binary);
@@ -358,6 +519,12 @@ namespace Krypton::Building::ProjectRules
 		const auto            path = FileIn(a_mod, a_project);
 		std::error_code       ec;
 		a_models = 0;
+		std::vector<json> swaps;
+		std::ranges::copy_if(a_rules, std::back_inserter(swaps), [](const json& r) { return r.value("kind", std::string{}) == kSwap; });
+		fs::create_directories(a_mod, ec);
+		if (!WriteSwaps(a_mod, a_project, swaps)) {
+			return kFail;
+		}
 		if (a_rules.empty()) {
 			if (IsOurs(a_mod, a_project)) {
 				fs::remove(path, ec);
@@ -439,9 +606,14 @@ namespace Krypton::Building::ProjectRules
 					if (id.empty()) {
 						continue;
 					}
-					if (const auto [it, added] = rules.try_emplace(id, project, r); !added) {
-						logger::warn("[Projects] {} is in the mods of '{}' and '{}': the first one is used.", id, it->second.first, project);
-						conflicts.push_back({ r.value("kind", std::string{}), r.value("name", r.value("key", std::string{})), it->second.first, project });
+					if (const auto it = rules.find(id); it != rules.end() && r.value("kind", std::string{}) == kSwap) {
+						// Base Object Swapper takes the last file.
+						logger::warn("[Projects] {} is in the mods of '{}' and '{}': the last one is used.", id, it->second.first, project);
+						conflicts.push_back({ kSwap, r.value("name", id), project, it->second.first });
+						it->second = { project, r };
+					} else if (const auto [at, added] = rules.try_emplace(id, project, r); !added) {
+						logger::warn("[Projects] {} is in the mods of '{}' and '{}': the first one is used.", id, at->second.first, project);
+						conflicts.push_back({ r.value("kind", std::string{}), r.value("name", r.value("key", std::string{})), at->second.first, project });
 					}
 				}
 				projects.insert(project);
@@ -485,6 +657,15 @@ namespace Krypton::Building::ProjectRules
 			return true;
 		});
 		Runtime::ModelSwapEngine::GetSingleton()->SetModRules(std::move(models));
+		std::vector<std::string> items;
+		for (const char* kind : { "item", "clone", "loot" }) {  // their plugins are judged there
+			each(kind, [&](const json& a_j) {
+				items.push_back(a_j.dump());
+				return true;
+			});
+		}
+		Items::ItemForge::GetSingleton()->SetModRules(items);
+		each(kSwap, [](const json&) { return true; });  // Base Object Swapper reads the file of the mod
 
 		std::scoped_lock lk(g_lock);
 		g_conflicts = std::move(conflicts);

@@ -34,6 +34,7 @@ namespace Krypton::Building
 	}
 
 	std::string PluginFileOf(const std::string& a_set) { return a_set + ".esp"; }
+	std::string ItemsPluginOf(const std::string& a_set) { return a_set + "_Items.esl"; }
 	std::string LegacyPluginOf(const std::string& a_set) { return a_set + ".esl"; }
 
 	bool IsSetPlugin(std::string_view a_file, const std::string& a_set)

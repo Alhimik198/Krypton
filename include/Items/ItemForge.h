@@ -6,6 +6,13 @@
 // Everything is kept as rules in SKSE\Plugins\Krypton\Krypton_Items.json and applied to the game's
 // forms at kDataLoaded, so no plugin record is overwritten and nothing conflicts with the load order.
 //
+// A rule has an id like the other rules of projects (Building/ProjectRules.h): "item|base|<item>" (stats and
+// name), "clone|base|<new item>", "loot|base|<item>><place>@<level>x<count>". There are three layers:
+//   live   what the player works on now, saved or not; wins over
+//   mod    the rules of exported projects whose mods are on;
+//   held   clones of projects that are switched off or live in their mod: their forms are still made, so that
+//          the ones in saves survive, but nothing in the world has them.
+//
 // Clones are real forms with FormIDs inside Krypton_Items.esl: an empty light plugin Krypton writes
 // once and the user enables. The forms are created again from the rules on every launch (before any
 // save is loaded), so items in inventories and containers survive saving and loading. Without the
@@ -79,6 +86,7 @@ namespace Krypton::Items
 		bool        sameLists{ true };   // also appears wherever the template appears
 		bool        recipes{ true };     // copies of the template's forge / temper recipes
 		std::size_t recipeCount{ 0 };
+		bool        fromMod{ false };    // of an exported project: not to be changed here
 	};
 
 	// One place an item appears (read from the game, not only Krypton's rules).
@@ -90,7 +98,7 @@ namespace Krypton::Items
 		std::uint16_t count{ 0 };
 		bool          krypton{ false };    // added by a Krypton rule
 		bool          inherited{ false };  // added because the clone's template is there
-		int           ruleIndex{ -1 };     // into Distributions() when krypton
+		std::string   rule;                // id of the player's own rule behind it, else empty
 	};
 
 	struct RecipeView
@@ -107,10 +115,23 @@ namespace Krypton::Items
 	public:
 		static ItemForge* GetSingleton();
 
-		// Main thread, once: reads the rules and applies them.
+		void LoadRules();  // main thread, before the projects are read
+		void SetModRules(const std::vector<std::string>& a_rules);  // JSON texts, before OnDataLoaded()
+		// Main thread, once: applies the rules.
 		void OnDataLoaded();
 
-		bool PlaceholderLoaded() const { return placeholderIndex_ != 0xFFFF; }
+		// ---- Rules, for projects ---- (main thread; what is saved, not what is only tried)
+		static bool                IsKind(std::string_view a_kind);  // "item", "clone", "loot"
+		std::vector<std::string>   SavedRules() const;               // ids
+		std::optional<std::string> ReadRule(const std::string& a_id) const;  // JSON text
+		bool                       PutRule(const std::string& a_json, std::string& a_err);
+		bool                       DropRule(const std::string& a_id, std::string& a_err);
+		// The clone a rule about an item is about ("clone|base|..."), or empty.
+		static std::string         CloneOf(const std::string& a_id);
+		// Writes an empty light plugin, the home of FormIDs of new items. One of Krypton's that is there stays.
+		static std::string         WriteEmptyPlugin(const std::filesystem::path& a_path);
+
+		bool PlaceholderLoaded() const { return placeholderBase_ != 0; }
 		// Writes the empty Krypton_Items.esl (once). Returns the path it went to, empty on failure.
 		std::filesystem::path CreatePlaceholder(std::string& a_err);
 		bool                  PlaceholderFileExists() const;
@@ -136,6 +157,7 @@ namespace Krypton::Items
 		void                   DeleteClone(RE::FormID a_clone);  // queued
 		void                   SetCloneOptions(RE::FormID a_clone, bool a_sameLists, bool a_recipes);  // queued
 		bool                   IsClone(RE::FormID a_form) const;
+		bool                   IsGoneClone(RE::FormID a_form) const;  // made in this session, in use no more
 		std::optional<CloneInfo> GetClone(RE::FormID a_form) const;
 		std::vector<CloneInfo> Clones() const;
 		std::size_t            FreeCloneSlots() const;
@@ -143,15 +165,16 @@ namespace Krypton::Items
 
 		// ---- Distribution ----
 		void                      AddDistribution(Distribution a_rule);  // queued
-		void                      RemoveDistribution(std::size_t a_index);  // queued
-		std::vector<Distribution> Distributions() const;
+		void                      RemoveDistribution(const std::string& a_rule);  // queued
 		std::vector<Appearance>   Appearances(RE::FormID a_item) const;  // reads game data
 		std::vector<RecipeView>   Recipes(RE::FormID a_item) const;
 
 		// ---- Persistence ----
 		bool        Dirty() const { return dirty_.load(); }
 		bool        Save(std::string& a_err);
-		void        Discard();  // queued: reloads the file and applies it
+		void        Discard();  // queued: back to what is saved
+		void        Reload();   // main thread: the file was replaced (a backup)
+		std::uint32_t ListRevision() const { return listRevision_.load(); }  // changes with clones and loot
 		std::string SpecOf(const RE::TESForm* a_form) const;
 		RE::FormID  Resolve(std::string_view a_spec) const;
 
@@ -163,53 +186,70 @@ namespace Krypton::Items
 			std::map<Field, double>    values;
 			std::optional<std::string> name;
 		};
+		struct CloneRule;
+		struct Loot;
+		struct Codec;  // rules from and to JSON
+		using Rules = std::map<std::string, std::string>;  // id -> JSON text
 
-		struct Clone_
+		struct Delta  // one rule before and after a change; empty: no rule
 		{
-			std::uint32_t              local{ 0 };
-			std::string                templateSpec;
-			std::string                editorID;
-			bool                       sameLists{ true };
-			bool                       recipes{ true };
-			std::vector<std::uint32_t> recipeLocals;  // persistent ids of the copied recipes
-			bool                       deleted{ false };
-			RE::FormID                 formID{ 0 };   // runtime
-			RE::FormID                 templateID{ 0 };
-			std::vector<RE::FormID>    recipeIDs;     // runtime
+			std::string   id, before, after;
+			std::uint32_t stamp{ 0 };
 		};
-
+		struct Made  // a form Krypton created for a clone
+		{
+			std::string key;
+			RE::FormID  templateID{ 0 };
+			std::vector<std::pair<RE::BGSConstructibleObject*, RE::BGSConstructibleObject*>> recipes;  // of the template, of the clone
+		};
 		struct Added  // one entry Krypton put into a list or container (to take it out again)
 		{
 			RE::FormID    target{ 0 };
 			RE::FormID    item{ 0 };
 			std::uint16_t level{ 0 };
 			std::uint16_t count{ 0 };
+			std::string   rule;  // of the player; empty: from a mod or next to a clone's template
+			bool          inherited{ false };
 		};
 
-		void LoadFile();
-		void ApplyAll();         // main thread
-		void UnapplyAll();       // main thread
-		void ApplyEditLocked(RE::FormID a_form, const Edit& a_edit);
-		void CaptureOriginalLocked(RE::TESForm* a_form);
-		RE::TESForm* CreateCloneForm(RE::TESForm* a_template, RE::FormID a_id);
-		RE::TESForm* CreateRecipeCopy(RE::BGSConstructibleObject* a_src, RE::TESForm* a_made, RE::FormID a_id);
-		void ApplyCloneLocked(Clone_& a_clone);
-		void ApplyDistributionsLocked();
-		void RemoveAddedLocked();
-		bool AddEntryLocked(RE::TESForm* a_target, RE::TESBoundObject* a_item, std::uint16_t a_level, std::uint16_t a_count);
-		std::uint32_t NextLocalLocked() const;
-		RE::FormID    IdFor(std::uint32_t a_local) const;
+		// Main thread: puts new texts into the live rules, applies them and records an undo step.
+		void        Change(std::string a_label, std::string a_mergeKey, const Rules& a_new);
+		std::string Replay(const std::vector<Delta>& a_deltas, bool a_undo);
+		void        EditItem(RE::FormID a_form, std::string a_merge, const std::function<bool(RE::TESForm*, Edit&)>& a_change);
+		void        Applied(const std::vector<std::string>& a_ids);  // after live_ has changed
+		void        QueueSync();
+		void        Sync();  // main thread: makes the game's forms equal the rules
+		void        SyncItemsLocked();
+		bool        WriteFileLocked(const Rules& a_rules, std::string& a_err) const;
+		void        SetDirtyLocked() { dirty_ = live_ != saved_; }
+
+		static std::string Find(const Rules& a_rules, const std::string& a_id);
+		std::string        LabelOf(RE::FormID a_form) const;
+		void          CaptureOriginalLocked(RE::TESForm* a_form);
+		RE::TESForm*  CreateCloneForm(RE::TESForm* a_template, RE::FormID a_id);
+		RE::TESForm*  CreateRecipeCopy(RE::BGSConstructibleObject* a_src, RE::TESForm* a_made, RE::FormID a_id);
+		Made*         EnsureCloneLocked(const CloneRule& a_rule);
+		std::vector<RE::BGSConstructibleObject*> RecipesOfLocked(const RE::TESForm* a_item) const;  // without Krypton's copies
+		void          RemoveAddedLocked();
+		bool          AddEntryLocked(RE::TESForm* a_target, RE::TESBoundObject* a_item, std::uint16_t a_level, std::uint16_t a_count, std::string a_rule, bool a_inherited);
+		std::uint32_t NextLocalLocked(std::set<std::uint32_t>& a_taken) const;
+		std::set<std::uint32_t> TakenLocalsLocked() const;
 
 		mutable std::recursive_mutex m_;
-		std::map<RE::FormID, Edit>   edits_;
-		std::vector<std::string>     heldEdits_;  // json of edits for forms not loaded now
+		Rules                        saved_, live_, mod_, held_;
+		std::map<std::string, std::uint32_t> stamps_;  // ids changed past the undo journal
+		std::map<RE::FormID, Edit>   edits_;           // as applied, all layers
 		std::map<RE::FormID, std::map<Field, double>> origValues_;
 		std::map<RE::FormID, std::string>             origNames_;
-		std::vector<Clone_>          clones_;
-		std::vector<Distribution>    dist_;
+		std::map<RE::FormID, Made>   made_;
+		std::set<RE::FormID>         madeRecipes_;
+		std::vector<CloneInfo>       clones_;  // in use
 		std::vector<Added>           added_;
-		std::uint16_t                placeholderIndex_{ 0xFFFF };
+		std::uint32_t                placeholderBase_{ 0 };  // 0xFExxx000
+		std::uint32_t                nextLocal_{ 0x800 };    // numbers are not given twice while there are fresh ones
+		std::atomic<std::uint32_t>   listRevision_{ 0 };
 		std::atomic<bool>            dirty_{ false };
+		std::atomic<bool>            syncQueued_{ false };
 		bool                         loaded_{ false };
 	};
 }

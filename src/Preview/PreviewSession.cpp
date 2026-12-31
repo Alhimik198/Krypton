@@ -7,6 +7,7 @@
 #include "Assets/MeshVariantResolver.h"
 #include "BOS/BOSConfigParser.h"
 #include "Building/PlacementStore.h"
+#include "Items/ItemForge.h"
 #include "MO2/ModIndex.h"
 #include "Runtime/BaseFormManager.h"
 #include "Runtime/BookmarkManager.h"
@@ -2159,6 +2160,24 @@ namespace Krypton::Preview
 		return sure;
 	}
 
+	void PreviewSession::ShowSwaps(const std::unordered_set<RE::FormID>& a_forms)
+	{
+		BOS::BOSConfigParser::GetSingleton()->LoadAll();
+		std::vector<RE::FormID> refs;
+		if (auto* tes = RE::TES::GetSingleton(); tes) {
+			tes->ForEachReference([&](RE::TESObjectREFR* a_ref) {
+				if (a_ref && a_ref->GetBaseObject() && (a_forms.contains(a_ref->GetFormID()) || a_forms.contains(BOS::BOSRuleResolver::PluginBaseOf(a_ref)))) {
+					const auto now = BOS::BOSRuleResolver::GetSingleton()->Predict(a_ref);
+					if (now.sure && now.baseID != a_ref->GetBaseObject()->GetFormID()) {
+						refs.push_back(a_ref->GetFormID());
+					}
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+		}
+		ShowBasesByRules(refs);
+	}
+
 	// Main thread: the copy shows a_baseID, which is its saved state now.
 	void PreviewSession::ShowSavedBase(RE::FormID a_refID, RE::FormID a_baseID)
 	{
@@ -2618,6 +2637,8 @@ namespace Krypton::Preview
 				te->ClearAllPreviews();
 				te->LoadConfig();
 				te->RefreshAllLoaded();
+			} else if (FormUtils::IEquals(prefix, "Krypton_Items")) {
+				Items::ItemForge::GetSingleton()->Reload();
 			} else if (FormUtils::IEquals(prefix, "Krypton_Library")) {
 				Assets::EffectLibrary::GetSingleton()->Load();
 			} else if (FormUtils::IEquals(prefix, "Krypton_Bookmarks")) {

@@ -135,6 +135,7 @@ namespace
 				Krypton::Runtime::SoundAttachEngine::GetSingleton()->Initialize();
 				Krypton::Runtime::TransformOverrideEngine::GetSingleton()->Initialize();
 				Krypton::Runtime::BookmarkManager::GetSingleton()->Initialize();
+				Krypton::Items::ItemForge::GetSingleton()->LoadRules();     // only read: projects ask for them
 				Krypton::Building::PlacementStore::GetSingleton()->Load();  // objects placed in build mode
 				Krypton::Building::ProjectRules::LoadMods();                // rules of exported projects that are on
 				Krypton::Building::PlacementStore::GetSingleton()->RescanPlacedRules();

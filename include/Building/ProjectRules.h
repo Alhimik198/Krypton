@@ -2,7 +2,8 @@
 
 #include <nlohmann/json_fwd.hpp>
 
-// Rules in projects: light, VFX, material (and texture), shader, sound and swapped models.
+// Rules in projects: light, VFX, material (and texture), shader, sound, swapped models, items (stats, new items,
+// loot: Items/ItemForge.h) and swapped objects (Base Object Swapper).
 //
 // The rules a player works on stay in Krypton's common files; a project only knows which of them are its own
 // (PlacementStore). The export writes their content into the mod, SKSE\Plugins\Krypton\Projects\<project>.json. The
@@ -15,6 +16,8 @@ namespace Krypton::Building::ProjectRules
 {
 	// An engine saved or removed a working rule. Any thread that saves rules.
 	void Changed(const char* a_kind, int a_scope, std::string_view a_key, bool a_gone);  // a_scope: Runtime::EffectScope
+	void ChangedId(const std::string& a_id, bool a_gone);
+	std::string SwapId(std::string_view a_section, std::string_view a_lhs);  // of a line in Krypton's BOS file
 	// No Changed() while it lives: rules are moved about, not made.
 	class Quiet
 	{
@@ -26,6 +29,9 @@ namespace Krypton::Building::ProjectRules
 	std::string                   IdOf(const nlohmann::json& a_rule);  // empty: not a rule
 	std::string                   PlacedOf(const std::string& a_id);   // the placement a rule is about, or empty
 	nlohmann::json                WithKey(nlohmann::json a_rule, const std::string& a_key);
+	// A rule about new items or for them, with the plugin of the exported mod in place of Krypton_Items.esl.
+	bool                          AboutNewItem(const std::string& a_rule);
+	nlohmann::json                ForPlugin(const nlohmann::json& a_rule, const std::string& a_plugin);
 	std::vector<std::string>      Working();                          // ids of all rules in the common files
 	std::optional<nlohmann::json> Read(const std::string& a_id);      // from the common files
 	bool                          Put(const nlohmann::json& a_rule, std::string& a_error);  // into them

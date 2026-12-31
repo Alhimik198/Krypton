@@ -4,6 +4,7 @@
 #include "Building/BuildMode.h"
 #include "Core/DataPlace.h"
 #include "Core/MainTask.h"
+#include "Items/ItemForge.h"
 #include "KryptonVersion.h"
 #include "Preview/PreviewSession.h"
 #include "Runtime/EffectCommon.h"
@@ -299,7 +300,7 @@ namespace Krypton::API::SpfBridge
 					modes.push_back("radar");
 				}
 				return json{ { "protocol", kProtocol }, { "version", KRYPTON_VERSION_STRING }, { "panel", OverlayRenderer::GetSingleton()->IsVisible() },
-					{ "selected", Selected() }, { "unsaved", Unsaved(s) }, { "can_undo", s.canUndoEdit }, { "can_redo", s.canRedoEdit }, { "undo", s.undoEditLabel },
+					{ "selected", Selected() }, { "unsaved", Unsaved(s) }, { "items_unsaved", Items::ItemForge::GetSingleton()->Dirty() }, { "can_undo", s.canUndoEdit }, { "can_redo", s.canRedoEdit }, { "undo", s.undoEditLabel },
 					{ "redo", s.redoEditLabel }, { "status", s.statusMessage }, { "build", Building::BuildMode::GetSingleton()->IsActive() },
 					{ "view_modes", std::move(modes) }, { "blocked", std::move(blocked) } };
 			});

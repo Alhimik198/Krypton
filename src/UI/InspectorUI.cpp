@@ -1134,12 +1134,12 @@ namespace Krypton::UI
 		{
 			static int                   s_bkpFilter = 0;
 			static constexpr const char* kPrefixValues[] = { "", "zz_Krypton_SWAP", "Krypton_Meshes", "Krypton_Transforms",
-				"Krypton_Lights", "Krypton_Vfx", "Krypton_Materials", "Krypton_Shaders", "Krypton_Sounds", "Krypton_Library",
+				"Krypton_Lights", "Krypton_Vfx", "Krypton_Materials", "Krypton_Shaders", "Krypton_Sounds", "Krypton_Items", "Krypton_Library",
 				"Krypton_Bookmarks" };
 			const std::string labels = std::string(Tr("All files")) + '\0' +
 			                           "zz_Krypton_SWAP.ini\0Krypton_Meshes.ini\0Krypton_Transforms.json\0Krypton_Lights.json\0"
 			                           "Krypton_Vfx.json\0Krypton_Materials.json\0Krypton_Shaders.json\0Krypton_Sounds.json\0"
-			                           "Krypton_Library.json\0Krypton_Bookmarks.json\0";
+			                           "Krypton_Items.json\0Krypton_Library.json\0Krypton_Bookmarks.json\0";
 			ImGui::SetNextItemWidth(200.0f);
 			ImGui::Combo("##bkpPrefFilt", &s_bkpFilter, labels.c_str(), static_cast<int>(std::size(kPrefixValues)));
 			ImGui::SameLine(0.0f, 6.0f);
@@ -1213,8 +1213,8 @@ namespace Krypton::UI
 			}
 			ImGui::PushTextWrapPos(0.0f);
 			for (const auto& c : list) {
-				const auto kind = c.kind == "vfx" ? "VFX" : c.kind;
-				Widgets::BulletWrapped(TrF("{} ({}): \"{}\" is used, \"{}\" is not.", c.name, Tr(kind.c_str()), c.used, c.ignored));
+				const auto kind = c.kind == "vfx" ? TrN("VFX") : c.kind == "item" ? TrN("item stats") : c.kind == "clone" ? TrN("new item") : c.kind == "loot" ? TrN("loot") : c.kind == "swap" ? TrN("swapped object") : c.kind.c_str();
+				Widgets::BulletWrapped(TrF("{} ({}): \"{}\" is used, \"{}\" is not.", c.name, Tr(kind), c.used, c.ignored));
 			}
 			ImGui::PopTextWrapPos();
 		}
@@ -1282,8 +1282,13 @@ namespace Krypton::UI
 				}
 				return;
 			}
-			if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false) && DirtyCount(a_snap) > 0) {
-				Queue([]() { Session()->SaveAllDirty(); });
+			if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false)) {
+				if (DirtyCount(a_snap) > 0) {
+					Queue([]() { Session()->SaveAllDirty(); });
+				}
+				if (ItemPanel::Unsaved()) {
+					ItemPanel::Save();
+				}
 			}
 			const bool buildKeys = Building::BuildMode::GetSingleton()->IsActive();  // build mode handles undo itself
 			if (!buildKeys && io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false) && a_snap.canUndoEdit) {
@@ -1306,6 +1311,19 @@ namespace Krypton::UI
 		void HandleCloseRequest(const Preview::SessionSnapshot& a_snap)
 		{
 			if (!s_closeRequested.exchange(false) || Widgets::IsDialogOpen()) {
+				return;
+			}
+			if (ItemPanel::Unsaved()) {  // these first: they would act until the game ends and then be lost
+				Widgets::Ask(Tr("Close with unsaved changes?"), Tr("Your changes of items (stats, names, new items, loot) are not saved. Without saving they are taken back."),
+					{ Widgets::DialogChoice{ Tr("Save and close"), []() {
+						  if (ItemPanel::Save()) {
+							  Queue([]() { InspectorUI::RequestClose(); });  // the selected object may have something unsaved too
+						  }
+					  }, false, true },
+						Widgets::DialogChoice{ Tr("Close without saving"), []() {
+							 ItemPanel::Discard();
+							 Queue([]() { InspectorUI::RequestClose(); });
+						 }, true, false } });
 				return;
 			}
 			if (!InspectorUI::HasUnsaved(a_snap)) {

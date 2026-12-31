@@ -1,5 +1,6 @@
 #include "Override/OverrideGenerator.h"
 #include "Building/PlacementStore.h"
+#include "Building/ProjectRules.h"
 #include "BOS/BOSConfigParser.h"
 #include "Runtime/EffectCommon.h"
 #include "Utils/FormUtils.h"
@@ -272,6 +273,7 @@ namespace Krypton::Override
 
 		a_outMessage = std::format("{} -> {}", val.lhsSpec, val.rhsSpec);
 		logger::info("[OverrideGenerator] {}", a_outMessage);
+		Building::ProjectRules::ChangedId(Building::ProjectRules::SwapId(val.sectionHeader, val.lhsSpec), false);
 		return true;
 	}
 
@@ -426,6 +428,7 @@ namespace Krypton::Override
 			return false;
 		}
 		logger::info("[OverrideGenerator] {} {} -> {}", a_sectionHeader, a_lhsSpec, a_state ? a_state->rhsSpec : "no rule");
+		Building::ProjectRules::ChangedId(Building::ProjectRules::SwapId(a_sectionHeader, a_lhsSpec), !a_state);
 		return true;
 	}
 
@@ -447,7 +450,11 @@ namespace Krypton::Override
 
 		a_outMessage = std::format("Saved change removed: {}", a_lhsSpec);
 		logger::info("[OverrideGenerator] {}", a_outMessage);
-		Building::PlacementStore::GetSingleton()->ClaimEdit(a_lhsSpec, true);
+		if (FormUtils::IEquals(a_sectionHeader, "[Transforms]")) {
+			Building::PlacementStore::GetSingleton()->ClaimEdit(a_lhsSpec, true);
+		} else {
+			Building::ProjectRules::ChangedId(Building::ProjectRules::SwapId(a_sectionHeader, a_lhsSpec), true);
+		}
 		return true;
 	}
 }

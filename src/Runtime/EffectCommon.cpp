@@ -251,6 +251,7 @@ namespace Krypton::Runtime
 			{ "Krypton_Shaders", "Krypton_Shaders.json", false },
 			{ "Krypton_Sounds", "Krypton_Sounds.json", false },
 			{ "Krypton_Transforms", "Krypton_Transforms.json", false },
+			{ "Krypton_Items", "Krypton_Items.json", false },
 			{ "Krypton_Library", "Krypton_Library.json", false },
 			{ "Krypton_Bookmarks", "Krypton_Bookmarks.json", false }
 		};

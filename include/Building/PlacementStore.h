@@ -135,6 +135,7 @@ namespace Krypton::Building
 	};
 
 	std::string PluginFileOf(const std::string& a_set);                      // "<name>.esp"
+	std::string ItemsPluginOf(const std::string& a_set);                     // "<name>_Items.esl", home of an exported project's new items
 	std::string LegacyPluginOf(const std::string& a_set);                    // "<name>.esl", written by earlier versions
 	bool        IsSetPlugin(std::string_view a_file, const std::string& a_set);  // either of the two
 	// Loaded by the game this session, as a light plugin or (its light flag removed by another program) a full one.
@@ -252,6 +253,7 @@ namespace Krypton::Building
 		std::string RuleOwner(const std::string& a_id) const;  // any thread
 		RE::FormID  RefOf(const std::string& a_id) const;       // any thread; the reference that shows it now, or 0
 		std::string PluginKeyOf(const std::string& a_id) const;  // "0x801~house.esp" once exported, or empty
+		std::vector<std::string>        HeldItemRules() const;  // JSON: new items of projects and their stats, also of those that are off
 		std::unordered_set<std::string> HeldModels() const;  // model copies rules of projects name, lower-case, relative to meshes
 		void        DropOrphanRules();    // rules of placed objects that are gone: after a save, and at the start
 		void        RescanPlacedRules();  // after the rule files were read, or rules moved about
@@ -326,6 +328,7 @@ namespace Krypton::Building
 
 		// The set files hold every change of an existing object once: which other plugin set has which (by
 		// normalized spec), as seen from the set a_target.
+		std::string SaveItemsOf(const std::string& a_name);  // unsaved item changes, if this project is in use
 		static bool IsDark(const std::string& a_name, const SetData& a_set);  // off, or it lives in a mod that is off
 		static std::map<std::string, std::string> EditOwners(const std::map<std::string, SetData>& a_sets, const std::string& a_target);
 		// Gathers the changes of existing objects for a save. Returns the other sets whose list changed.

@@ -190,6 +190,13 @@ namespace Krypton::UI::Widgets
 		constexpr const char* kStatusTemplates[] = {
 			TrN("The mod with Krypton's data is switched off in Mod Organizer: nothing can be saved."),
 			TrN("This cannot be the name of a folder."),
+			TrN("The item changes were replaced since; nothing to do."),
+			TrN("Item changed: {}"),
+			TrN("New item: {}"),
+			TrN("Clone deleted: {}"),
+			TrN("Clone options: {}"),
+			TrN("Added to loot: {}"),
+			TrN("Removed from loot: {}"),
 			TrN("A mod of this name exists already."),
 			TrN("Mod Organizer was not found."),
 			TrN("Krypton's folder could not be read."),

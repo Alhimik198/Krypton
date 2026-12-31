@@ -6,6 +6,7 @@
 #include "Core/DataPlace.h"
 #include "Core/MainTask.h"
 #include "Core/SaveGuard.h"
+#include "Items/ItemForge.h"
 #include "Override/OverrideGenerator.h"
 #include "Preview/PreviewSession.h"
 #include "Runtime/BookmarkManager.h"
@@ -182,9 +183,19 @@ namespace Krypton::Building
 		return {};
 	}
 
+	std::string PlacementStore::SaveItemsOf(const std::string& a_name)
+	{
+		auto*       forge = Items::ItemForge::GetSingleton();
+		std::string err;
+		return Current() == a_name && forge->Dirty() && !forge->Save(err) ? err : std::string{};
+	}
+
 	std::string PlacementStore::CopyProject(const std::string& a_from, const std::string& a_to)
 	{
 		if (auto err = ValidateSetName({ .name = a_to, .kind = SetKind::Esl, .isNew = true }); !err.empty()) {
+			return err;
+		}
+		if (auto err = SaveItemsOf(a_from); !err.empty()) {
 			return err;
 		}
 		SetData copy;
@@ -251,6 +262,9 @@ namespace Krypton::Building
 			}
 			set = it->second;
 			switchNotes_.erase(a_name);
+		}
+		if (auto err = a_off ? SaveItemsOf(a_name) : std::string{}; !err.empty()) {
+			return err;
 		}
 		if (set.lives) {  // its rules and changes left the common files long ago
 			set.off = a_off;
@@ -480,6 +494,20 @@ namespace Krypton::Building
 		}
 		ShowRules(back.rules);
 		return {};
+	}
+
+	std::vector<std::string> PlacementStore::HeldItemRules() const
+	{
+		std::vector<std::string> out;
+		std::scoped_lock         lk(mutex_);
+		for (const auto& [name, set] : sets_) {
+			for (const auto& [id, text] : set.rules) {
+				if ((id.starts_with("clone|") || id.starts_with("item|")) && ProjectRules::AboutNewItem(id)) {
+					out.push_back(text);
+				}
+			}
+		}
+		return out;
 	}
 
 	std::unordered_set<std::string> PlacementStore::HeldModels() const
@@ -796,6 +824,9 @@ namespace Krypton::Building
 				a_gone ? (void)placedRules_.erase(a_id) : (void)placedRules_.insert(a_id);
 			}
 			owner = !placed.empty() ? SetOfLocked(placed) : it != ruleOwner_.end() ? it->second : a_gone ? std::string{} : current_;
+			if (const auto clone = ruleOwner_.find(Items::ItemForge::CloneOf(a_id)); it == ruleOwner_.end() && !a_gone && clone != ruleOwner_.end()) {
+				owner = clone->second;  // the stats of a new item go with it
+			}
 			const auto s = sets_.find(owner);
 			if (s == sets_.end()) {
 				return;
@@ -983,7 +1014,9 @@ namespace Krypton::Building
 				const auto file = PluginFileOf(name);
 				const bool fromMod = set.plugin.empty() || Core::DataPlace::ModsDir().empty() ||
 				                     SamePath(Output::RealPath(std::filesystem::path{ "Data" } / file), ModFolder(set.mod) / file);
-				if (fromMod && !set.modStale && (set.rules.empty() || ProjectRules::Present(name))) {
+				// New items need the plugin that holds their FormIDs.
+				const bool newItems = std::ranges::any_of(set.rules, [](const auto& kv) { return ProjectRules::AboutNewItem(kv.second); });
+				if (fromMod && !set.modStale && (set.rules.empty() || ProjectRules::Present(name)) && (!newItems || IsPluginLoaded(ItemsPluginOf(name)))) {
 					ready.emplace(name, set);
 				}
 			}
@@ -1507,6 +1540,9 @@ namespace Krypton::Building
 		if (auto err = Save(save); !err.empty()) {
 			return err;
 		}
+		if (auto err = SaveItemsOf(a_req.project); !err.empty()) {
+			return err;
+		}
 
 		if (a_req.unownedRules) {
 			const auto       all = ProjectRules::Working();
@@ -1551,8 +1587,46 @@ namespace Krypton::Building
 		bool        inUse = false;
 		Esl::Report report;
 		std::size_t models = 0;
-		std::vector<nlohmann::json> list;
-		for (const auto& [id, text] : rules) {
+		// New items get a plugin of their own: the numbers in the common one are given out by every player anew. What the
+		// project needs of another one (the template of a clone, the object placed) goes along.
+		auto       along = rules;
+		const auto itemsFile = ItemsPluginOf(a_req.project);
+		bool       newItems = false;
+		{
+			std::vector<std::string> look;
+			for (const auto& [id, text] : along) {
+				look.push_back(FormUtils::ToLower(text));
+			}
+			for (const auto& p : set.items) {
+				look.push_back(FormUtils::ToLower(p.baseSpec));
+			}
+			const auto       mark = "~" + FormUtils::ToLower(Items::kPlaceholderName);
+			while (!look.empty()) {
+				const auto text = std::move(look.back());
+				look.pop_back();
+				for (auto at = text.find(mark); at != std::string::npos; at = text.find(mark, at + 1)) {
+					newItems = true;
+					const auto from = text.rfind("0x", at);
+					if (from == std::string::npos) {
+						continue;
+					}
+					const auto spec = text.substr(from, at - from + mark.size());
+					for (const char* kind : { "clone", "item" }) {
+						const auto id = std::format("{}|base|{}", kind, spec);
+						if (along.contains(id)) {
+							continue;
+						}
+						if (const auto r = ProjectRules::Read(id); r) {
+							along[id] = r->dump();
+							look.push_back(FormUtils::ToLower(along[id]));
+							logger::info("[Projects] {} goes along: something in '{}' needs it.", id, a_req.project);
+						}
+					}
+				}
+			}
+		}
+		std::map<std::string, nlohmann::json> byId;  // what was changed in the mod's own items wins over the older rule
+		for (const auto& [id, text] : along) {
 			auto rule = nlohmann::json::parse(text);
 			if (const auto placed = ProjectRules::PlacedOf(id); !placed.empty()) {
 				const auto p = std::ranges::find(set.items, placed, [](const Placement& i) { return FormUtils::ToLower(i.id); });
@@ -1561,12 +1635,39 @@ namespace Krypton::Building
 				}
 				rule = ProjectRules::WithKey(std::move(rule), FormUtils::ToLower(std::format("0x{:x}~{}", p->eslID, file)));
 			}
+			if (ProjectRules::AboutNewItem(text)) {
+				rule = ProjectRules::ForPlugin(rule, itemsFile);
+				byId.try_emplace(ProjectRules::IdOf(rule), rule);
+			} else {
+				byId.insert_or_assign(ProjectRules::IdOf(rule), rule);
+			}
+		}
+		std::vector<nlohmann::json> list;
+		for (auto& [id, rule] : byId) {
 			list.push_back(std::move(rule));
+		}
+		if (newItems) {
+			if (auto err = Items::ItemForge::WriteEmptyPlugin(dir / itemsFile); !err.empty()) {
+				return err;
+			}
 		}
 		if (hasPlugin) {
 			Esl::Job   job;
 			if (auto err = BuildJob(a_req.project, set, job); !err.empty()) {
 				return err;
+			}
+			if (newItems) {
+				const auto own = [&](std::string& a_file) {
+					if (FormUtils::IEquals(a_file, Items::kPlaceholderName)) {
+						a_file = itemsFile;
+					}
+				};
+				std::ranges::for_each(job.loadOrder, own);
+				for (auto& c : job.cells) {
+					for (auto& r : c.refs) {
+						own(r.base.file);
+					}
+				}
 			}
 			job.outPath = plugin;
 			inUse = IsPluginLoaded(file) && SamePath(shown, plugin);
@@ -1652,6 +1753,9 @@ namespace Krypton::Building
 		} else {
 			a_note = UI::TrF("In Mod Organizer: refresh the list (F5), switch the mod \"{}\" on, put {} at the end of the plugin list and restart the game. "
 			                 "Until then Krypton shows the objects itself.", a_req.mod, file);
+		}
+		if (newItems && !IsPluginLoaded(itemsFile)) {
+			a_note += "\n" + UI::TrF("New items: switch {} on as well, they live in it. After the restart they are items of the mod; the ones you carry already stay as they are.", itemsFile);
 		}
 		return {};
 	}
