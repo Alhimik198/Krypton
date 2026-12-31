@@ -1369,6 +1369,10 @@ namespace Krypton::Preview
 				}
 			}
 
+			if (mode != Override::OverrideMode::ThisReference) {  // Base Object Swapper itself reads the rule at the next start
+				Core::QueueMainTask([this, base = FormUtils::ResolveFormSpec(val.lhsSpec)]() { ShowSwaps({ base }); });
+			}
+
 			std::scoped_lock lock(mutex_);
 			sessionStartBaseID_ = chosen.formID;
 			activeBaseID_ = chosen.formID;
@@ -2139,6 +2143,9 @@ namespace Krypton::Preview
 				ShowSavedBase(id, a_state.baseID);
 			}
 		}
+		if (!FormUtils::IEquals(a_section, "[References]")) {
+			Core::QueueMainTask([this, base = FormUtils::ResolveFormSpec(a_lhsSpec)]() { ShowSwaps({ base }); });  // the other copies
+		}
 		return {};
 	}
 
@@ -2168,7 +2175,7 @@ namespace Krypton::Preview
 			tes->ForEachReference([&](RE::TESObjectREFR* a_ref) {
 				if (a_ref && a_ref->GetBaseObject() && (a_forms.contains(a_ref->GetFormID()) || a_forms.contains(BOS::BOSRuleResolver::PluginBaseOf(a_ref)))) {
 					const auto now = BOS::BOSRuleResolver::GetSingleton()->Predict(a_ref);
-					if (now.sure && now.baseID != a_ref->GetBaseObject()->GetFormID()) {
+					if (now.baseID != 0 && now.baseID != a_ref->GetBaseObject()->GetFormID()) {
 						refs.push_back(a_ref->GetFormID());
 					}
 				}

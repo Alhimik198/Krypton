@@ -214,7 +214,8 @@ namespace Krypton::UI::ProjectUI
 					ImGui::Checkbox(TrF("Also take {} change(s) of existing objects that belong to no project##exU", w.unownedCount).c_str(), &w.unowned);
 				}
 				if (w.unownedRuleCount > 0) {
-					ImGui::Checkbox(TrF("Also take {} rule(s) that belong to no project (light, effects, sounds, materials, models, items, replaced objects)##exR", w.unownedRuleCount).c_str(), &w.unownedRules);
+					ImGui::Checkbox(TrF("Also take {} rule(s) that belong to no project##exR", w.unownedRuleCount).c_str(), &w.unownedRules);
+					Widgets::Tooltip(Tr("Light, effects, sounds, materials, models, items, replaced objects."));
 				}
 				if (rules > 0 || w.unownedRules) {
 					DrawNeeds();
@@ -407,7 +408,10 @@ namespace Krypton::UI::ProjectUI
 					 });
 				 }, true, false } });
 		}
-		ImGui::TextColored(Theme::kMuted, "%s", TrF("Objects: {}. Changes of existing objects: {}. Other rules (light, effects, sounds, materials, models, items, replaced objects): {}.", info->count, info->edits, info->rules).c_str());
+		ImGui::PushTextWrapPos(0.0f);
+		ImGui::TextColored(Theme::kMuted, "%s", TrF("Objects: {}. Changes of existing objects: {}. Other rules: {}.", info->count, info->edits, info->rules).c_str());
+		ImGui::PopTextWrapPos();
+		Widgets::Tooltip(Tr("Light, effects, sounds, materials, models, items, replaced objects."));
 		if (const auto note = store->SwitchNote(a_project); !note.empty()) {
 			ImGui::PushTextWrapPos(0.0f);
 			ImGui::TextColored(Theme::kWarn, "%s", note.c_str());

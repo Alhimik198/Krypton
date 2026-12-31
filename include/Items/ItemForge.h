@@ -6,8 +6,8 @@
 // Everything is kept as rules in SKSE\Plugins\Krypton\Krypton_Items.json and applied to the game's
 // forms at kDataLoaded, so no plugin record is overwritten and nothing conflicts with the load order.
 //
-// A rule has an id like the other rules of projects (Building/ProjectRules.h): "item|base|<item>" (stats and
-// name), "clone|base|<new item>", "loot|base|<item>><place>@<level>x<count>". There are three layers:
+// A rule has an id like the other rules of projects (Building/ProjectRules.h): "item|base|<item>#<stat>"
+// (or #name), "clone|base|<new item>", "loot|base|<item>><place>@<level>x<count>". There are three layers:
 //   live   what the player works on now, saved or not; wins over
 //   mod    the rules of exported projects whose mods are on;
 //   held   clones of projects that are switched off or live in their mod: their forms are still made, so that
@@ -171,7 +171,7 @@ namespace Krypton::Items
 
 		// ---- Persistence ----
 		bool        Dirty() const { return dirty_.load(); }
-		bool        Save(std::string& a_err);
+		bool        Save(std::string& a_err, std::string* a_note = nullptr);  // a_note: what stays in another project (translated)
 		void        Discard();  // queued: back to what is saved
 		void        Reload();   // main thread: the file was replaced (a backup)
 		std::uint32_t ListRevision() const { return listRevision_.load(); }  // changes with clones and loot

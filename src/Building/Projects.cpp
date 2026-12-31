@@ -1611,8 +1611,10 @@ namespace Krypton::Building
 						continue;
 					}
 					const auto spec = text.substr(from, at - from + mark.size());
-					for (const char* kind : { "clone", "item" }) {
-						const auto id = std::format("{}|base|{}", kind, spec);
+					std::vector<std::string> ids{ std::format("clone|base|{}", spec) };
+					std::ranges::copy_if(Items::ItemForge::GetSingleton()->SavedRules(), std::back_inserter(ids),
+						[&](const std::string& id) { return id.starts_with(std::format("item|base|{}#", spec)); });
+					for (const auto& id : ids) {
 						if (along.contains(id)) {
 							continue;
 						}

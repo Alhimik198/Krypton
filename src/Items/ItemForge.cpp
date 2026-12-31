@@ -94,7 +94,7 @@ namespace Krypton::Items
 		std::optional<Field> FieldByKey(std::string_view a_key)
 		{
 			for (const auto& f : kFields) {
-				if (a_key == f.key) {
+				if (FormUtils::IEquals(a_key, f.key)) {
 					return f.field;
 				}
 			}
@@ -359,34 +359,48 @@ namespace Krypton::Items
 	{
 		static json Head(const char* a_kind, const std::string& a_key) { return { { "kind", a_kind }, { "scope", "base" }, { "key", Norm(a_key) } }; }
 
-		static std::string Item(const std::string& a_key, const Edit& a_e)
+		// One rule for each stat, so that every one belongs to the project it was changed in. Key: "<item>#<stat>".
+		// Without a value it holds off the rule of a mod.
+		static std::string FieldKey(const std::string& a_item, const char* a_field) { return Norm(a_item) + "#" + Norm(a_field); }
+		static std::string FieldText(const std::string& a_item, const char* a_field, const json& a_value)
 		{
-			auto j = Head(kItem, a_key);
-			auto& values = j["values"] = json::object();
-			for (const auto& [f, v] : a_e.values) {
-				values[Info(f).key] = v;
-			}
-			if (a_e.name) {
-				j["newName"] = *a_e.name;
-			}
+			auto j = Head(kItem, FieldKey(a_item, a_field));
+			j["value"] = a_value;
 			return Text(j);
 		}
-		static Edit Item(const std::string& a_text)
+		static std::pair<std::string, std::string> FieldRule(const std::string& a_item, const char* a_field, const json& a_value)
 		{
-			Edit e;
-			if (a_text.empty()) {
-				return e;
+			return { IdOf(kItem, FieldKey(a_item, a_field)), FieldText(a_item, a_field, a_value) };
+		}
+		static constexpr const char* kName = "name";
+
+		static Rules Of(const std::string& a_item, const Edit& a_e)
+		{
+			Rules out;
+			for (const auto& [f, v] : a_e.values) {
+				out.insert(FieldRule(a_item, Info(f).key, v));
 			}
+			if (a_e.name) {
+				out.insert(FieldRule(a_item, kName, *a_e.name));
+			}
+			return out;
+		}
+
+		// Puts the value of a rule into a_e; false: there is none (held off).
+		static bool Take(const std::string& a_id, const std::string& a_text, Edit& a_e)
+		{
 			const auto j = json::parse(a_text);
-			for (const auto& [k, v] : j.value("values", json::object()).items()) {
-				if (const auto f = FieldByKey(k); f && v.is_number()) {
-					e.values[*f] = v.get<double>();
-				}
+			const auto value = j.value("value", json());
+			const auto field = a_id.substr(a_id.rfind('#') + 1);
+			if (field == kName && value.is_string()) {
+				a_e.name = value.get<std::string>();
+				return true;
 			}
-			if (j.contains("newName")) {
-				e.name = j["newName"].get<std::string>();
+			if (const auto f = FieldByKey(field); f && value.is_number()) {
+				a_e.values[*f] = value.get<double>();
+				return true;
 			}
-			return e;
+			return false;
 		}
 
 		static std::string Clone(const CloneRule& a_c)
@@ -448,8 +462,8 @@ namespace Krypton::Items
 			return l;
 		}
 
-		// A rule from a project or a mod, in the form it is kept here. Empty id: not one of these.
-		static std::pair<std::string, std::string> Canon(const std::string& a_text)
+		// A rule from a project or a mod, in the form it is kept here. Empty: not one of these.
+		static Rules Canon(const std::string& a_text)
 		{
 			const auto j = json::parse(a_text);
 			const auto kind = j.value("kind", std::string{});
@@ -458,15 +472,28 @@ namespace Krypton::Items
 				return {};
 			}
 			if (kind == kItem) {
-				return { IdOf(kItem, key), Item(key, Item(a_text)) };
+				if (const auto at = key.rfind('#'); at != std::string::npos) {
+					const auto field = key.substr(at + 1);
+					return { FieldRule(key.substr(0, at), field.c_str(), j.value("value", json())) };
+				}
+				Rules out;  // 1.19.0: one rule for the whole item
+				for (const auto& [k, v] : j.value("values", json::object()).items()) {
+					if (v.is_number()) {
+						out.insert(FieldRule(key, k.c_str(), v.get<double>()));
+					}
+				}
+				if (j.contains("newName")) {
+					out.insert(FieldRule(key, kName, j["newName"]));
+				}
+				return out;
 			}
 			if (kind == kClone) {
 				const auto c = Clone(a_text);
-				return c.templateSpec.empty() ? std::pair<std::string, std::string>{} : std::pair{ IdOf(kClone, key), Clone(c) };
+				return c.templateSpec.empty() ? Rules{} : Rules{ { IdOf(kClone, key), Clone(c) } };
 			}
 			if (kind == kLoot) {
 				const auto l = LootOf(j);
-				return l.item.empty() || l.target.empty() ? std::pair<std::string, std::string>{} : std::pair{ IdOf(kLoot, LootKey(l)), LootText(l) };
+				return l.item.empty() || l.target.empty() ? Rules{} : Rules{ { IdOf(kLoot, LootKey(l)), LootText(l) } };
 			}
 			return {};
 		}
@@ -486,7 +513,7 @@ namespace Krypton::Items
 			return {};
 		}
 		auto key = KeyOf(a_id);
-		key = key.substr(0, key.find('>'));
+		key = key.substr(0, key.find_first_of(">#"));
 		return OfPlaceholder(key) ? IdOf(kClone, key) : std::string{};
 	}
 
@@ -527,7 +554,7 @@ namespace Krypton::Items
 			return label.empty() ? a_spec : label;
 		};
 		j["name"] = Is(a_id, kClone) ? j.value("editorID", std::string{}) :
-		            Is(a_id, kItem)  ? labelOf(KeyOf(a_id)) :
+		            Is(a_id, kItem)  ? std::format("{} ({})", labelOf(KeyOf(a_id).substr(0, KeyOf(a_id).rfind('#'))), a_id.substr(a_id.rfind('#') + 1)) :
 		                               std::format("{} -> {}", labelOf(j["item"].get<std::string>()), labelOf(j["target"].get<std::string>()));
 		return Text(j);
 	}
@@ -535,21 +562,24 @@ namespace Krypton::Items
 	bool ItemForge::PutRule(const std::string& a_json, std::string& a_err)
 	{
 		std::scoped_lock lk(m_);
-		const auto [id, text] = Codec::Canon(a_json);
-		if (id.empty()) {
+		const auto rules = Codec::Canon(a_json);
+		if (rules.empty()) {
 			return true;
 		}
-		auto       next = saved_;
-		const auto old = Find(saved_, id);
-		next[id] = text;
+		auto next = saved_;
+		for (const auto& [id, text] : rules) {
+			next[id] = text;
+		}
 		if (!WriteFileLocked(next, a_err)) {
 			return false;
 		}
-		if (Find(live_, id) == old) {  // else changed and not saved: newer
-			live_[id] = text;
+		for (const auto& [id, text] : rules) {
+			if (Find(live_, id) == Find(saved_, id)) {  // else changed and not saved: newer
+				live_[id] = text;
+			}
+			++stamps_[id];
 		}
 		saved_ = std::move(next);
-		++stamps_[id];
 		SetDirtyLocked();
 		QueueSync();
 		return true;
@@ -583,9 +613,7 @@ namespace Krypton::Items
 		mod_.clear();
 		for (const auto& r : a_rules) {
 			try {
-				if (auto [id, text] = Codec::Canon(r); !id.empty()) {
-					mod_.try_emplace(std::move(id), std::move(text));
-				}
+				mod_.merge(Codec::Canon(r));
 			} catch (const std::exception& e) {
 				logger::error("[Items] A rule of an exported project is damaged: {}", e.what());
 			}
@@ -859,19 +887,20 @@ namespace Krypton::Items
 			++clones;
 		});
 		each("edits", [&](const json& e) {
-			Edit       r;
 			const auto form = e.value("form", std::string{});
+			if (form.empty()) {
+				return;
+			}
 			for (const auto& [k, v] : e.items()) {
-				if (k == "name" && v.is_string()) {
-					r.name = v.get<std::string>();
-				} else if (const auto f = FieldByKey(k); f && v.is_number()) {
-					r.values[*f] = v.get<double>();
+				if (k == Codec::kName && v.is_string()) {
+					saved_.insert(Codec::FieldRule(form, Codec::kName, v));
+				} else if (FieldByKey(k) && v.is_number()) {
+					saved_.insert(Codec::FieldRule(form, k.c_str(), v.get<double>()));
+				} else if (v.is_null()) {
+					saved_.insert(Codec::FieldRule(form, k.c_str(), v));
 				}
 			}
-			if (!form.empty()) {
-				saved_[IdOf(kItem, form)] = Codec::Item(form, r);
-				++edits;
-			}
+			++edits;
 		});
 		each("distribution", [&](const json& d) {
 			auto r = Codec::LootOf(d);
@@ -905,12 +934,15 @@ namespace Krypton::Items
 		for (const auto& [id, text] : a_rules) {
 			auto r = json::parse(text);
 			if (Is(id, kItem)) {
-				json o = r["values"];
-				o["form"] = r["key"];
-				if (r.contains("newName")) {
-					o["name"] = r["newName"];
+				const auto key = KeyOf(id);
+				const auto at = key.rfind('#');
+				const auto form = key.substr(0, at);
+				const auto field = key.substr(at + 1);
+				const auto f = FieldByKey(field);
+				if (edits.empty() || edits.back()["form"] != form) {  // sorted: all of one item stand together
+					edits.push_back({ { "form", form } });
 				}
-				edits.push_back(std::move(o));
+				edits.back()[f ? Info(*f).key : field.c_str()] = r["value"];
 			} else if (Is(id, kClone)) {
 				json o = r;
 				for (const char* k : { "kind", "scope", "key" }) {
@@ -930,7 +962,7 @@ namespace Krypton::Items
 			j.dump(1, '\t', false, json::error_handler_t::replace), a_err);
 	}
 
-	bool ItemForge::Save(std::string& a_err)
+	bool ItemForge::Save(std::string& a_err, std::string* a_note)
 	{
 		std::vector<std::pair<std::string, bool>> changed;  // id, gone
 		{
@@ -954,6 +986,30 @@ namespace Krypton::Items
 		// To the project in use. New items come first (by name): what is about them follows them.
 		for (const auto& [id, gone] : changed) {
 			Building::ProjectRules::ChangedId(id, gone);
+		}
+		auto*                                        store = Building::PlacementStore::GetSingleton();
+		const auto                                   current = store->Current();
+		std::map<std::string, std::set<std::string>> elsewhere;
+		for (const auto& [id, gone] : changed) {
+			if (const auto owner = gone ? std::string{} : store->RuleOwner(id); !owner.empty() && owner != current) {
+				const auto rule = ReadRule(id);
+				elsewhere[owner].insert(rule ? json::parse(*rule).value("name", id) : id);
+			}
+		}
+		for (const auto& [owner, names] : elsewhere) {
+			std::string list;
+			std::size_t n = 0;
+			for (const auto& name : names) {
+				if (n++ == 5) {
+					list += ", ...";
+					break;
+				}
+				list += (list.empty() ? "" : ", ") + name;
+			}
+			if (a_note) {
+				*a_note += (a_note->empty() ? "" : "\n") + UI::TrF("These were changed in the project \"{}\" first and stay in it: {}.", owner, list);
+			}
+			logger::info("[Items] Changed in '{}', but owned by '{}': {}", current, owner, list);
 		}
 		return true;
 	}
@@ -1254,9 +1310,7 @@ namespace Krypton::Items
 		Rules held;  // asked for outside of the lock
 		for (const auto& text : Building::PlacementStore::GetSingleton()->HeldItemRules()) {
 			try {
-				if (auto [id, canon] = Codec::Canon(text); !id.empty()) {
-					held.try_emplace(std::move(id), std::move(canon));
-				}
+				held.merge(Codec::Canon(text));
 			} catch (const std::exception& e) {
 				logger::error("[Items] A rule of a project is damaged: {}", e.what());
 			}
@@ -1410,13 +1464,17 @@ namespace Krypton::Items
 	void ItemForge::SyncItemsLocked()
 	{
 		std::map<RE::FormID, Edit> want;
+		std::set<std::string>      seen;
 		for (const auto* rules : { &live_, &mod_, &held_ }) {
 			for (const auto& [id, text] : *rules) {
 				if (!Is(id, kItem)) {
 					continue;
 				}
-				if (const auto form = Resolve(KeyOf(id)); form && IsEditableItem(RE::TESForm::LookupByID(form)) && (rules != &held_ || IsGoneClone(form))) {
-					want.try_emplace(form, Codec::Item(text));
+				const auto key = KeyOf(id);
+				if (const auto form = Resolve(key.substr(0, key.rfind('#'))); form && IsEditableItem(RE::TESForm::LookupByID(form)) && (rules != &held_ || IsGoneClone(form))) {
+					if (seen.insert(id).second) {
+						Codec::Take(id, text, want[form]);
+					}
 				}
 			}
 		}
@@ -1455,7 +1513,7 @@ namespace Krypton::Items
 	// Main thread. The rule starts from what applies now, also when that comes from a mod.
 	void ItemForge::EditItem(RE::FormID a_form, std::string a_merge, const std::function<bool(RE::TESForm*, Edit&)>& a_change)
 	{
-		std::string id, text;
+		Rules rules;
 		{
 			std::scoped_lock lk(m_);
 			auto*            form = RE::TESForm::LookupByID(a_form);
@@ -1464,21 +1522,25 @@ namespace Krypton::Items
 				return;
 			}
 			CaptureOriginalLocked(form);
-			id = IdOf(kItem, spec);
-			const bool own = live_.contains(id);
-			auto       e = Codec::Item(own ? Find(live_, id) : Find(mod_, id));
-			if (!a_change(form, e)) {
+			Edit before;
+			if (const auto it = edits_.find(a_form); it != edits_.end()) {
+				before = it->second;
+			}
+			auto after = before;
+			if (!a_change(form, after)) {
 				return;
 			}
-			// Nothing left: no rule, unless it holds off the one of a mod.
-			if (!e.values.empty() || e.name || mod_.contains(id)) {
-				text = Codec::Item(spec, e);
-			}
-			if (!own && text == Find(mod_, id)) {
-				return;
+			const auto was = Codec::Of(spec, before);
+			rules = Codec::Of(spec, after);
+			std::erase_if(rules, [&](const auto& kv) { return Find(was, kv.first) == kv.second; });
+			for (const auto& [id, text] : was) {
+				const auto key = KeyOf(id);
+				if (!Codec::Of(spec, after).contains(id)) {  // gone, or the one of a mod is held off
+					rules[id] = mod_.contains(id) ? Codec::FieldText(spec, key.substr(key.rfind('#') + 1).c_str(), json()) : std::string{};
+				}
 			}
 		}
-		Change(std::format("Item changed: {}", LabelOf(a_form)), std::move(a_merge), { { id, text } });
+		Change(std::format("Item changed: {}", LabelOf(a_form)), std::move(a_merge), rules);
 	}
 
 	void ItemForge::SetField(RE::FormID a_form, Field a_field, double a_value)
@@ -1666,7 +1728,7 @@ namespace Krypton::Items
 			}
 			rules[IdOf(kClone, c.key)] = Codec::Clone(c);
 			if (!e.values.empty() || e.name) {
-				rules[IdOf(kItem, c.key)] = Codec::Item(c.key, e);
+				rules.merge(Codec::Of(c.key, e));
 			}
 		}
 		Change(std::format("New item: {}", a_editorID), {}, rules);

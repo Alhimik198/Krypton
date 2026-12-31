@@ -1,6 +1,7 @@
 #include "BOS/BOSRuntimeTracker.h"
 #include "Core/PerfMonitor.h"
 #include "Core/SaveGuard.h"
+#include "Runtime/BaseFormManager.h"
 #include "Utils/FormUtils.h"
 
 namespace Krypton::BOS
@@ -129,10 +130,21 @@ namespace Krypton::BOS
 		obs.transformChanged = transformChanged;
 		obs.timestamp = FormUtils::FormatTimestampNow();
 
+		// Krypton has given this one another base since. That is no work of the rules read at the start: what those gave
+		// it was the base before our first change.
+		const auto first = Runtime::BaseFormManager::FirstBaseOf(refID);
+		if (first != 0) {
+			obs.originalBaseID = obs.postBosBaseID = first;
+			obs.baseSwapped = false;
+		}
+
 		std::unique_lock lock(mutex_);
 		// Preserve earliest pre-BOS original base if InitItemImpl fires multiple times on cell re-attach
 		if (const auto it = observations_.find(refID); it != observations_.end()) {
 			obs.originalBaseID = it->second.originalBaseID;
+			if (first != 0) {
+				obs.postBosBaseID = it->second.postBosBaseID;
+			}
 			obs.originalPos = it->second.originalPos;
 			obs.originalRot = it->second.originalRot;
 			obs.originalScale = it->second.originalScale;
