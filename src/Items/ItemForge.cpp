@@ -992,8 +992,16 @@ namespace Krypton::Items
 		std::map<std::string, std::set<std::string>> elsewhere;
 		for (const auto& [id, gone] : changed) {
 			if (const auto owner = gone ? std::string{} : store->RuleOwner(id); !owner.empty() && owner != current) {
-				const auto rule = ReadRule(id);
-				elsewhere[owner].insert(rule ? json::parse(*rule).value("name", id) : id);
+				const auto  key = KeyOf(id);
+				const auto  at = key.rfind('#');
+				if (Is(id, kItem) && at != std::string::npos) {  // in the language of the panel, unlike the name in the files
+					const auto f = FieldByKey(key.substr(at + 1));
+					const auto label = LabelOf(Resolve(key.substr(0, at)));
+					elsewhere[owner].insert(std::format("{} ({})", label.empty() ? key.substr(0, at) : label, UI::Tr(f ? Info(*f).label : "Name")));
+				} else {
+					const auto rule = ReadRule(id);
+					elsewhere[owner].insert(rule ? json::parse(*rule).value("name", id) : id);
+				}
 			}
 		}
 		for (const auto& [owner, names] : elsewhere) {
