@@ -105,7 +105,7 @@ namespace Krypton::UI
 			Items
 		};
 		Mode                CurrentMode() const { return mode_; }
-		std::optional<Mode> Back() const { return back_; }  // the mode this one was opened from
+		std::optional<Mode> Back() const { return back_ ? back_ : fromBuild_ ? std::optional{ Mode::Build } : std::nullopt; }  // where Back leads
 		void                GoBack();
 		void                ToBuild();
 		// a_back: offer the way back; the object in hand is put away.
@@ -137,6 +137,7 @@ namespace Krypton::UI
 		PanelRegistry() = default;
 
 		const PanelDesc* Find(std::string_view a_id) const;
+		void             Leave(Mode a_to, bool a_back);  // changes mode_ and the way back
 		bool             AboutObject(std::string_view a_id) const;  // a section of the selected object
 
 		std::vector<PanelDesc>   panels_;
@@ -145,7 +146,9 @@ namespace Krypton::UI
 		std::string              lastTargetSection_{ "ObjectFxTab" };  // reopened when an object is picked
 		bool                     lastHadTarget_{ false };
 		Mode                     mode_{ Mode::Properties };
-		std::optional<Mode>      back_;
+		// Two steps are enough: going round between Items and Properties replaces the first one.
+		std::optional<Mode>      back_;               // Properties or Items
+		bool                     fromBuild_{ false };  // building is at the start of the way
 		int                      clickFrames_{ 0 };  // a click may come a frame before its object
 		bool                     handWasOn_{ false };
 		std::set<std::string, std::less<>> windows_;  // open ones

@@ -97,8 +97,7 @@ namespace Krypton::UI
 			focusWindow_ = a_id;
 		} else {
 			if (mode_ != Mode::Properties) {
-				back_ = mode_;
-				mode_ = Mode::Properties;
+				Leave(Mode::Properties, true);
 			}
 			selected_ = a_id;
 		}
@@ -115,36 +114,47 @@ namespace Krypton::UI
 		}
 	}
 
-	void PanelRegistry::ToBuild()
+	void PanelRegistry::Leave(Mode a_to, bool a_back)
 	{
-		mode_ = Mode::Build;
-		back_.reset();
+		if (!a_back) {
+			fromBuild_ = false;
+			back_.reset();
+		} else if (mode_ == Mode::Build) {
+			fromBuild_ = true;
+			back_.reset();
+		} else if (mode_ != a_to) {
+			back_ = mode_;
+		}
+		mode_ = a_to;
 	}
+
+	void PanelRegistry::ToBuild() { Leave(Mode::Build, false); }
 
 	void PanelRegistry::ToItems(bool a_back)
 	{
-		if (mode_ == Mode::Items) {
+		if (mode_ == Mode::Items && a_back) {
 			return;
 		}
 		Building::BuildMode::GetSingleton()->SetActive(false);  // nothing stays in the hand
-		back_ = a_back ? std::optional{ mode_ } : std::nullopt;
-		mode_ = Mode::Items;
+		Leave(Mode::Items, a_back);
 	}
 
 	void PanelRegistry::GoBack()
 	{
-		switch (back_.value_or(Mode::Properties)) {
+		const auto to = Back().value_or(Mode::Properties);
+		const bool fromBuild = fromBuild_ && to != Mode::Build;
+		switch (to) {
 		case Mode::Build: ToBuild(); break;
 		case Mode::Items: ToItems(false); break;
 		default: ToProperties(false); break;
 		}
+		fromBuild_ = fromBuild;
 	}
 
 	void PanelRegistry::ToProperties(bool a_back)
 	{
 		Building::BuildMode::GetSingleton()->SetActive(false);  // nothing stays in the hand
-		back_ = a_back && mode_ != Mode::Properties ? std::optional{ mode_ } : std::nullopt;
-		mode_ = Mode::Properties;
+		Leave(Mode::Properties, a_back);
 		if (lastHadTarget_ && !AboutObject(selected_)) {
 			selected_ = lastTargetSection_;
 		}
@@ -162,8 +172,7 @@ namespace Krypton::UI
 		const bool hasTarget = a_ctx.snap.active;
 		const bool opened = opened_.exchange(false);
 		if (opened) {
-			mode_ = Mode::Properties;
-			back_.reset();
+			Leave(Mode::Properties, false);
 			selected_ = hasTarget ? lastTargetSection_ : std::string{};
 			windows_.clear();
 		}

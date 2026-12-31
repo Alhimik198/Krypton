@@ -295,13 +295,13 @@ namespace Krypton::API::SpfBridge
                 { "project", PlacementStore::GetSingleton()->Current().empty() ? json(nullptr) : json(PlacementStore::GetSingleton()->Current()) },
                 { "placed_here", std::ranges::count_if(PlacementStore::GetSingleton()->Rows(), [](const auto& r) { return Made::Has(Made::Kind::Placed, r.data.id); }) },
                 { "unsaved", { { "added", pending.added }, { "moved", pending.moved }, { "removed", pending.removed }, { "sets", pending.touchedSets } } } };
-			if (r.hasPose) {
+			if (r.hasPose && b->IsActive()) {  // the last result outlives the mode
 				out["ghost"] = { { "position", Vec(r.pos) }, { "angle", Vec(r.rotDeg) }, { "on_surface", r.onSurface }, { "surface", Vec(r.surfacePos) }, { "model", r.hasModel },
 					{ "on_navmesh", r.onNavmesh }, { "overlaps", r.overlapRef }, { "snapped_to", r.snapRef } };
 			} else {
 				out["ghost"] = nullptr;
 			}
-			out["under_pointer"] = r.hoverRef ? json{ { "form_id", r.hoverRef }, { "base", r.hoverBase }, { "placed", r.hoverPlaced } } : json(nullptr);
+			out["under_pointer"] = r.hoverRef && b->IsActive() ? json{ { "form_id", r.hoverRef }, { "base", r.hoverBase }, { "placed", r.hoverPlaced } } : json(nullptr);
 			return out;
 		}
 

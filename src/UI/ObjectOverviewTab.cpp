@@ -109,15 +109,18 @@ namespace Krypton::UI::ObjectOverview
 		const auto& r = a_snap.report;
 		const int   total = CountObjectEffects(a_snap);
 
+		ImGui::PushTextWrapPos(0.0f);
 		ImGui::TextColored(Theme::kAccent, "%s", TrF("Everything Krypton changes on \"{}\" ({})", r.objectDisplayName, total).c_str());
 
 		if (total == 0) {
 			ImGui::Separator();
 			ImGui::TextColored(Theme::kMuted, "%s", Tr("Nothing is changed on this object yet."));
 			ImGui::TextColored(Theme::kMuted, "%s", Tr("Use the buttons above to change it: Model, Position, Light, Sound..."));
+			ImGui::PopTextWrapPos();
 			return;
 		}
 		ImGui::TextColored(Theme::kMuted, "%s", Tr("Switch entries on / off here, or remove them. Unsaved ones are kept only until you save or discard."));
+		ImGui::PopTextWrapPos();
 
 		const float tableH = std::max(160.0f, ImGui::GetContentRegionAvail().y - 26.0f);
 		constexpr auto flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH |
