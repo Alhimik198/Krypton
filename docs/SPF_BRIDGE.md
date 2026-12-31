@@ -36,7 +36,7 @@
 ### state, panel, select
 - `blocked`: `main_menu`, `loading_screen`, `console`, `game_paused`, `dialog`, `save_window`, `free_look`.
 - `selected`: `form_id`, `spec`, `name`, `plugin`, `base`, `model`, `loaded`, `disabled`, `position`, `angle`, `scale`; `null`, если ничего не выбрано.
-- Панель открывается в свойствах. `section: "BuildTab"` включает строительство, любой раздел объекта — свойства. `ViewTab` — отдельное окно: ответ называет его в `section`, а раздел рядом с ним в `beside`; открыто ли оно, видно в `state` по `view_window`.
+- Панель открывается в свойствах. `section: "BuildTab"` включает строительство, `section: "ItemTab"` — предметы, любой раздел объекта — свойства. `ViewTab` — отдельное окно: ответ называет его в `section`, а раздел рядом с ним в `beside`; открыто ли оно, видно в `state` по `view_window`.
 - Закрыть панель, выбрать другой объект или снять выбор при несохранённых просмотрах нельзя: ответ `unsaved`. `discard: true` откатывает их, `save: true` сохраняет. Вопрос на экране при этом не появляется.
 
 ### ui, pointer, text, key

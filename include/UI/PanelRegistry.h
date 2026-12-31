@@ -6,8 +6,9 @@
 // (Save / Discard / status). The middle of the screen stays free for the game, so objects can be
 // clicked and the gizmo dragged.
 //
-// The right dock is in one of two modes. Properties: the sections of the selected object, all of them
-// as buttons above the open one. Building: the catalog and everything for placing objects. The panel
+// The right dock is in one of three modes. Properties: the sections of the selected object, all of them
+// as buttons above the open one. Building: the catalog and everything for placing objects. Items: stats
+// of weapons, armor and other items, which need no object in the world. The panel
 // always opens in Properties. View modes have a window of their own and work in both.
 //
 // Every section is registered here, so a new feature is one Add() call: an id, a group, an order, a
@@ -35,6 +36,7 @@ namespace Krypton::UI
 		Main,   // a button of its own above the section
 		More,   // in the list under "More" (rarely needed)
 		Build,  // the building mode: fills the right dock
+		Items,  // the items mode: fills the right dock
 		Window  // a window over the scene, in either mode
 	};
 
@@ -89,18 +91,26 @@ namespace Krypton::UI
 		const std::vector<PanelDesc>&   All() const { return panels_; }
 		std::vector<const ToolbarItem*> Toolbar(ToolbarAlign a_align) const;
 
-		// The open section; "BuildTab" in the building mode.
+		// The open section; "BuildTab" in the building mode, "ItemTab" in the items mode.
 		const std::string& Selected() const;
 		// Shows a section wherever it lives: switches the mode, or opens its window.
 		void Select(std::string_view a_id);
 		// The section to show for the object being picked (or the one already picked).
 		void SelectForTarget(std::string_view a_id);
 
-		// The two modes.
-		bool Building() const { return building_; }
-		bool CanGoBack() const { return !building_ && back_; }  // the properties were opened from building
-		void ToBuild();
-		void ToProperties(bool a_back);  // a_back: offer the way back; the object in hand is put away
+		enum class Mode : std::uint8_t
+		{
+			Properties,
+			Build,
+			Items
+		};
+		Mode                CurrentMode() const { return mode_; }
+		std::optional<Mode> Back() const { return back_; }  // the mode this one was opened from
+		void                GoBack();
+		void                ToBuild();
+		// a_back: offer the way back; the object in hand is put away.
+		void ToProperties(bool a_back);
+		void ToItems(bool a_back);
 
 		bool WindowOpen(std::string_view a_id) const { return windows_.contains(a_id); }
 		void CloseWindow(std::string_view a_id);
@@ -116,6 +126,7 @@ namespace Krypton::UI
 		void DrawTabs(const PanelContext& a_ctx);
 		void DrawSection(const PanelContext& a_ctx);
 		void DrawBuild(const PanelContext& a_ctx);
+		void DrawItems(const PanelContext& a_ctx);
 		// Sections with a window of their own. a_free: the part of the screen between the docks.
 		void DrawWindows(const PanelContext& a_ctx, const ImVec4& a_free);
 
@@ -133,8 +144,9 @@ namespace Krypton::UI
 		std::string              selected_;
 		std::string              lastTargetSection_{ "ObjectFxTab" };  // reopened when an object is picked
 		bool                     lastHadTarget_{ false };
-		bool                     building_{ false };
-		bool                     back_{ false };
+		Mode                     mode_{ Mode::Properties };
+		std::optional<Mode>      back_;
+		int                      clickFrames_{ 0 };  // a click may come a frame before its object
 		bool                     handWasOn_{ false };
 		std::set<std::string, std::less<>> windows_;  // open ones
 		std::string              focusWindow_;

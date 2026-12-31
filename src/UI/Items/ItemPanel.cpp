@@ -3,6 +3,7 @@
 #include "Items/ItemForge.h"
 #include "UI/Localization.h"
 #include "UI/PanelRegistry.h"
+#include "UI/Settings.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 #include "Utils/FormUtils.h"
@@ -49,7 +50,6 @@ namespace Krypton::UI::ItemPanel
 		struct State
 		{
 			RE::FormID current{ 0 };
-			RE::FormID lastTarget{ 0 };  // selected object's base we followed last
 			int        tab{ 0 };
 
 			std::mutex                     m;  // guards the lists filled on the main thread
@@ -68,7 +68,9 @@ namespace Krypton::UI::ItemPanel
 			std::map<RE::FormID, std::string> labels;  // target / ingredient names from the scan
 
 			char search[128]{};
-			Source       source{ Source::Mods };
+			Source       source{ Source::Inventory };
+			bool         sourceLoaded{ false };
+			int          listFrame{ -2 };  // the frame the list was drawn last
 			std::string  plugin;  // filter: lower-case name, empty: all
 			RE::FormType type{ RE::FormType::None };
 			char         pluginQuery[64]{};
@@ -405,17 +407,30 @@ namespace Krypton::UI::ItemPanel
 		// The list of items to pick from: any mod's, the inventory's or the clones. True: one was picked.
 		bool DrawBrowser(const ImVec2& a_size)
 		{
+			if (!g.sourceLoaded) {
+				g.sourceLoaded = true;
+				g.source = static_cast<Source>(Settings::GetSingleton()->Get().itemSource);
+			}
+			// The inventory may have changed while the list was out of sight.
+			const int frame = ImGui::GetFrameCount();
+			if (frame > g.listFrame + 1 && g.source == Source::Inventory) {
+				RefreshInventory();
+			}
+			g.listFrame = frame;
+
 			const auto chip = [](Source a_s, const char* a_label) {
 				if (Widgets::Chip(a_label, g.source == a_s)) {
 					g.source = a_s;
+					Settings::GetSingleton()->Edit().itemSource = static_cast<int>(a_s);
+					Settings::GetSingleton()->SaveAsync();
 					if (a_s == Source::Inventory) {
 						RefreshInventory();
 					}
 				}
 			};
-			chip(Source::Mods, Tr("From mods"));
-			ImGui::SameLine();
 			chip(Source::Inventory, Tr("Inventory"));
+			ImGui::SameLine();
+			chip(Source::Mods, Tr("From mods"));
 			ImGui::SameLine();
 			chip(Source::Clones, Tr("Clones"));
 
@@ -929,7 +944,7 @@ namespace Krypton::UI::ItemPanel
 			ImGui::TextColored(Theme::kMuted, "%s", TrF("{} free FormIDs", forge->FreeCloneSlots()).c_str());
 		}
 
-		void Draw(const PanelContext& a_ctx)
+		void Draw()
 		{
 			auto* forge = I::ItemForge::GetSingleton();
 			if (const auto p = g.pendingSelect.exchange(0)) {
@@ -940,15 +955,6 @@ namespace Krypton::UI::ItemPanel
 				if (!g.toast.empty()) {
 					Widgets::Notify(g.toast);
 					g.toast.clear();
-				}
-			}
-
-			// Follow the selected object when it is an item.
-			const auto base = a_ctx.snap.active ? a_ctx.snap.report.currentBaseID : 0;
-			if (base != g.lastTarget) {
-				g.lastTarget = base;
-				if (I::IsEditableItem(RE::TESForm::LookupByID(base))) {
-					Select(base);
 				}
 			}
 
@@ -980,7 +986,7 @@ namespace Krypton::UI::ItemPanel
 			auto* form = RE::TESForm::LookupByID(g.current);
 			if (!form || !I::IsEditableItem(form)) {
 				ImGui::Spacing();
-				ImGui::TextWrapped("%s", Tr("Choose an item of any mod below, or select one in the world. Its stats change for every copy in the game."));
+				ImGui::TextWrapped("%s", Tr("Choose an item below. Its stats change for every copy in the game. For an item lying in the world, click it and press Item stats."));
 				const auto edited = forge->EditedForms();
 				const auto clones = forge->Clones();
 				if (!edited.empty() || !clones.empty()) {
@@ -1035,20 +1041,18 @@ namespace Krypton::UI::ItemPanel
 	void Open(RE::FormID a_item)
 	{
 		Select(a_item);
-		auto* reg = PanelRegistry::GetSingleton();
-		if (reg->Building()) {
-			reg->ToProperties(true);
-		}
-		reg->Select("ItemTab");
+		PanelRegistry::GetSingleton()->ToItems(true);
 	}
+
+	bool Unsaved() { return I::ItemForge::GetSingleton()->Dirty(); }
 
 	void Register()
 	{
-		PanelRegistry::GetSingleton()->Add({ .id = "ItemTab", .group = TrN("Object"), .title = TrN("Item"),
+		PanelRegistry::GetSingleton()->Add({ .id = "ItemTab", .group = TrN("Items"), .title = TrN("Items"),
 			.tooltip = TrN("Stats of weapons, armor and other items; new items cloned from them; loot lists and recipes."),
-			.order = 350, .needs = PanelNeeds::Always, .place = PanelPlace::More,
+			.order = 350, .needs = PanelNeeds::Always, .place = PanelPlace::Items,
 			.badge = [](const PanelContext&) { return static_cast<int>(I::ItemForge::GetSingleton()->EditCount(g.current)); },
 			.dirty = [](const PanelContext&) { return I::ItemForge::GetSingleton()->Dirty(); },
-			.draw = [](const PanelContext& c) { Draw(c); } });
+			.draw = [](const PanelContext&) { Draw(); } });
 	}
 }

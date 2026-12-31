@@ -34,6 +34,7 @@
 #include "UI/TransformGizmo.h"
 #include "UI/Widgets.h"
 #include "Utils/FormUtils.h"
+#include "Items/ItemForge.h"
 #include "UI/ItemPanel.h"
 #include "KryptonVersion.h"
 
@@ -360,6 +361,13 @@ namespace Krypton::UI
 				}
 			} else if (!r.matchingRules.empty()) {
 				ImGui::TextColored(kWarn, "%s", TrF("{} Base Object Swapper rule(s) target this object (conditions not met)", r.matchingRules.size()).c_str());
+			}
+
+			if (Items::IsEditableItem(RE::TESForm::LookupByID(r.currentBaseID))) {
+				if (ImGui::Button(Tr("Item stats##target"))) {
+					ItemPanel::Open(r.currentBaseID);
+				}
+				Widgets::Tooltip(Tr("Weight, price, damage, armor rating, loot lists and recipes of this item. They change for every copy in the game."));
 			}
 
 			if (!r.currentModelPath.empty()) {
@@ -1259,16 +1267,16 @@ namespace Krypton::UI
 			if (io.WantTextInput || Widgets::IsDialogOpen() || OverlayRenderer::GetSingleton()->IsFreeLook()) {
 				return;
 			}
-			// Esc: an open list or menu first, then out of building, then the panel (which asks when something is
+			// Esc: an open list or menu first, then out of building or items, then the panel (which asks when something is
 			// unsaved). The object in hand and the save window have an Esc of their own.
 			if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !Building::BuildMode::GetSingleton()->IsActive() && !BuildSave::IsOpen() &&
 				!DataPlaceUI::IsOpen() && !ProjectUI::IsOpen() && !ImGui::IsAnyMouseDown()) {
 				if (ImGui::GetCurrentContext()->OpenPopupStack.Size > 0) {
 					ImGui::ClosePopupToLevel(ImGui::GetCurrentContext()->OpenPopupStack.Size - 1, true);
-				} else if (auto* reg = PanelRegistry::GetSingleton(); reg->Building()) {
+				} else if (auto* reg = PanelRegistry::GetSingleton(); reg->Back()) {
+					reg->GoBack();
+				} else if (reg->CurrentMode() != PanelRegistry::Mode::Properties) {
 					reg->ToProperties(false);
-				} else if (reg->CanGoBack()) {
-					reg->ToBuild();
 				} else {
 					InspectorUI::RequestClose();
 				}
@@ -1465,19 +1473,29 @@ namespace Krypton::UI
 			reg->AddToolbar({ .id = "mode", .align = ToolbarAlign::Left, .order = 10,
 				.draw = [](const PanelContext&) {
 					auto*      r = PanelRegistry::GetSingleton();
-					const bool building = r->Building();
+					const auto mode = r->CurrentMode();
+					using Mode = PanelRegistry::Mode;
+					const auto button = [](const char* a_label, bool a_on) { return a_on ? Widgets::PrimaryButton(a_label) : ImGui::Button(a_label); };
 					const auto show = []() { Settings::GetSingleton()->Edit().rightDockOpen = true; };
-					if (building ? ImGui::Button(Tr("Properties##mode")) : Widgets::PrimaryButton(Tr("Properties##mode"))) {
+					if (button(Tr("Properties##mode"), mode == Mode::Properties)) {
 						r->ToProperties(false);
 						show();
 					}
 					Widgets::Tooltip(Tr("Click an object in the world and change it: light, sound, material, position..."));
 					ImGui::SameLine(0.0f, 2.0f);
-					if (building ? Widgets::PrimaryButton(Tr("Building##mode")) : ImGui::Button(Tr("Building##mode"))) {
+					if (button(Tr("Building##mode"), mode == Mode::Build)) {
 						r->ToBuild();
 						show();
 					}
 					Widgets::Tooltip(Tr("Build: pick an object in the catalog and place it in the world."));
+					ImGui::SameLine(0.0f, 2.0f);
+					const bool unsaved = ItemPanel::Unsaved();
+					if (button(std::format("{}{}###itemsMode", Tr("Items"), unsaved ? " *" : "").c_str(), mode == Mode::Items)) {
+						r->ToItems(false);
+						show();
+					}
+					Widgets::Tooltip(unsaved ? Tr("Item changes are not saved yet.") :
+					                           Tr("Stats of weapons, armor and other items; new items cloned from them; loot lists and recipes."));
 				} });
 			reg->AddToolbar({ .id = "pick", .align = ToolbarAlign::Left, .order = 100,
 				.draw = [](const PanelContext& c) {
@@ -1726,16 +1744,20 @@ namespace Krypton::UI
 
 		if (ui.rightDockOpen) {
 			if (BeginDock("##KryptonRight", false, ui.rightDockW, top, bottom)) {
-				if (reg->Building()) {
-					reg->DrawBuild(ctx);
-				} else {
-					if (reg->CanGoBack()) {
-						if (Widgets::PrimaryButton(Tr("< Back to building"))) {
-							reg->ToBuild();
-						}
-						Widgets::Tooltip(Tr("The catalog is where you left it. (Esc)"));
-						ImGui::Separator();
+				using Mode = PanelRegistry::Mode;
+				if (const auto back = reg->Back()) {
+					const char* label = *back == Mode::Build ? Tr("< Back to building") : *back == Mode::Items ? Tr("< Back to items") : Tr("< Back to properties");
+					if (Widgets::PrimaryButton(label)) {
+						reg->GoBack();
 					}
+					Widgets::Tooltip(*back == Mode::Build ? Tr("The catalog is where you left it. (Esc)") : Tr("Everything is where you left it. (Esc)"));
+					ImGui::Separator();
+				}
+				if (reg->CurrentMode() == Mode::Build) {
+					reg->DrawBuild(ctx);
+				} else if (reg->CurrentMode() == Mode::Items) {
+					reg->DrawItems(ctx);
+				} else {
 					if (snap.active) {
 						DrawTargetHeader(snap);
 						ImGui::Separator();

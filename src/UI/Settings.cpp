@@ -43,6 +43,7 @@ namespace Krypton::UI
 			data_.rightDockW = std::clamp(j.value("rightDockW", 0.0f), 0.0f, 4000.0f);
 			data_.leftDockOpen = j.value("leftDockOpen", true);
 			data_.rightDockOpen = j.value("rightDockOpen", true);
+			data_.itemSource = std::clamp(j.value("itemSource", 1), 0, 2);
 			data_.buildUi = j.value("buildUi", std::string{});
 			if (const auto r = j.find("recentRefs"); r != j.end() && r->is_array()) {
 				for (const auto& v : *r) {
@@ -70,6 +71,7 @@ namespace Krypton::UI
 		j["leftDockOpen"] = data_.leftDockOpen;
 		j["rightDockOpen"] = data_.rightDockOpen;
 		j["recentRefs"] = data_.recentRefs;
+		j["itemSource"] = data_.itemSource;
 		j["buildUi"] = data_.buildUi;
 		std::thread([text = j.dump(2)]() {
 			static std::mutex s_mutex;

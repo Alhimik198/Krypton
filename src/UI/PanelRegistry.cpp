@@ -8,6 +8,7 @@ namespace Krypton::UI
 	namespace
 	{
 		const std::string kBuildId{ "BuildTab" };
+		const std::string kItemsId{ "ItemTab" };
 
 		void SectionTooltip(const PanelDesc& a_p, int a_count, bool a_dirty)
 		{
@@ -45,7 +46,7 @@ namespace Krypton::UI
 	{
 		std::vector<const PanelDesc*> out;
 		for (const auto& p : panels_) {
-			if (p.place == PanelPlace::Build || p.place == PanelPlace::Window) {
+			if (p.place == PanelPlace::Build || p.place == PanelPlace::Items || p.place == PanelPlace::Window) {
 				continue;
 			}
 			if ((p.needs == PanelNeeds::Target && !a_ctx.snap.active) || (p.needs == PanelNeeds::NoTarget && a_ctx.snap.active)) {
@@ -79,20 +80,25 @@ namespace Krypton::UI
 		return p && (p->needs == PanelNeeds::Target || std::string_view(p->group) == "Object");
 	}
 
-	const std::string& PanelRegistry::Selected() const { return building_ ? kBuildId : selected_; }
+	const std::string& PanelRegistry::Selected() const 
+	{
+		return mode_ == Mode::Build ? kBuildId : mode_ == Mode::Items ? kItemsId : selected_;
+	}
 
 	void PanelRegistry::Select(std::string_view a_id)
 	{
 		const auto* p = Find(a_id);
 		if (p && p->place == PanelPlace::Build) {
 			ToBuild();
+		} else if (p && p->place == PanelPlace::Items) {
+			ToItems(true);
 		} else if (p && p->place == PanelPlace::Window) {
 			windows_.emplace(a_id);
 			focusWindow_ = a_id;
 		} else {
-			if (building_) {
-				building_ = false;
-				back_ = true;
+			if (mode_ != Mode::Properties) {
+				back_ = mode_;
+				mode_ = Mode::Properties;
 			}
 			selected_ = a_id;
 		}
@@ -101,7 +107,7 @@ namespace Krypton::UI
 	void PanelRegistry::SelectForTarget(std::string_view a_id)
 	{
 		lastTargetSection_ = a_id;
-		if (building_) {
+		if (mode_ != Mode::Properties) {
 			ToProperties(true);
 		}
 		if (lastHadTarget_) {
@@ -111,15 +117,34 @@ namespace Krypton::UI
 
 	void PanelRegistry::ToBuild()
 	{
-		building_ = true;
-		back_ = false;
+		mode_ = Mode::Build;
+		back_.reset();
+	}
+
+	void PanelRegistry::ToItems(bool a_back)
+	{
+		if (mode_ == Mode::Items) {
+			return;
+		}
+		Building::BuildMode::GetSingleton()->SetActive(false);  // nothing stays in the hand
+		back_ = a_back ? std::optional{ mode_ } : std::nullopt;
+		mode_ = Mode::Items;
+	}
+
+	void PanelRegistry::GoBack()
+	{
+		switch (back_.value_or(Mode::Properties)) {
+		case Mode::Build: ToBuild(); break;
+		case Mode::Items: ToItems(false); break;
+		default: ToProperties(false); break;
+		}
 	}
 
 	void PanelRegistry::ToProperties(bool a_back)
 	{
 		Building::BuildMode::GetSingleton()->SetActive(false);  // nothing stays in the hand
-		building_ = false;
-		back_ = a_back;
+		back_ = a_back && mode_ != Mode::Properties ? std::optional{ mode_ } : std::nullopt;
+		mode_ = Mode::Properties;
 		if (lastHadTarget_ && !AboutObject(selected_)) {
 			selected_ = lastTargetSection_;
 		}
@@ -137,7 +162,8 @@ namespace Krypton::UI
 		const bool hasTarget = a_ctx.snap.active;
 		const bool opened = opened_.exchange(false);
 		if (opened) {
-			building_ = back_ = false;
+			mode_ = Mode::Properties;
+			back_.reset();
 			selected_ = hasTarget ? lastTargetSection_ : std::string{};
 			windows_.clear();
 		}
@@ -154,8 +180,20 @@ namespace Krypton::UI
 				selected_ = lastTargetSection_;  // picking an object reopens the section used last time
 			}
 		}
-		if (clicked_.exchange(false) && hasTarget && !AboutObject(selected_)) {
-			selected_ = lastTargetSection_;
+		if (clicked_.exchange(false)) {
+			clickFrames_ = 3;
+		}
+		if (clickFrames_ > 0) {
+			--clickFrames_;
+			if (hasTarget) {
+				clickFrames_ = 0;
+				if (mode_ == Mode::Items) {
+					ToProperties(true);
+				}
+				if (!AboutObject(selected_)) {
+					selected_ = lastTargetSection_;
+				}
+			}
 		}
 		const auto vis = Visible(a_ctx);
 		const auto it = std::ranges::find_if(vis, [&](const PanelDesc* p) { return p->id == selected_; });
@@ -276,6 +314,15 @@ namespace Krypton::UI
 	{
 		if (const auto* p = Find(kBuildId); p && p->draw) {
 			p->draw(a_ctx);
+		}
+	}
+
+	void PanelRegistry::DrawItems(const PanelContext& a_ctx)
+	{
+		if (const auto* p = Find(kItemsId); p && p->draw) {
+			ImGui::BeginChild("##itemsMode", ImVec2(0.0f, std::max(160.0f, ImGui::GetContentRegionAvail().y)));
+			p->draw(a_ctx);
+			ImGui::EndChild();
 		}
 	}
 
