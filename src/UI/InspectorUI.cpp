@@ -1313,32 +1313,36 @@ namespace Krypton::UI
 			if (!s_closeRequested.exchange(false) || Widgets::IsDialogOpen()) {
 				return;
 			}
-			if (ItemPanel::Unsaved()) {  // these first: they would act until the game ends and then be lost
-				Widgets::Ask(Tr("Close with unsaved changes?"), Tr("Your changes of items (stats, names, new items, loot) are not saved. Without saving they are taken back."),
-					{ Widgets::DialogChoice{ Tr("Save and close"), []() {
-						  if (ItemPanel::Save()) {
-							  Queue([]() { InspectorUI::RequestClose(); });  // the selected object may have something unsaved too
-						  }
-					  }, false, true },
-						Widgets::DialogChoice{ Tr("Close without saving"), []() {
-							 ItemPanel::Discard();
-							 Queue([]() { InspectorUI::RequestClose(); });
-						 }, true, false } });
-				return;
-			}
-			if (!InspectorUI::HasUnsaved(a_snap)) {
+			const bool items = ItemPanel::Unsaved(), object = InspectorUI::HasUnsaved(a_snap);
+			if (!items && !object) {
 				Queue([]() { Session()->ClosePanel(); });
 				return;
 			}
-			Widgets::Ask(Tr("Close with unsaved changes?"),
-				TrF("\"{}\" has unsaved previews ({}). Closing the panel throws them away.", a_snap.report.objectDisplayName, DirtyList(a_snap)),
-				{ Widgets::DialogChoice{ Tr("Save and close"), []() {
-					  Queue([]() {
-						  Session()->SaveAllDirty();
+			std::string text;
+			if (object) {
+				text = TrF("\"{}\" has unsaved previews ({}). Closing the panel throws them away.", a_snap.report.objectDisplayName, DirtyList(a_snap));
+			}
+			if (items) {
+				text += (text.empty() ? "" : "\n") + std::string(Tr("Your changes of items (stats, names, new items, loot) are not saved. Without saving they are taken back."));
+			}
+			Widgets::Ask(Tr("Close with unsaved changes?"), text,
+				{ Widgets::DialogChoice{ Tr("Save and close"), [items, object]() {
+					  if (items && !ItemPanel::Save()) {
+						  return;  // still open, with the reason on the screen
+					  }
+					  Queue([object]() {
+						  if (object) {
+							  Session()->SaveAllDirty();
+						  }
 						  Queue([]() { Session()->ClosePanel(); });
 					  });
 				  }, false, true },
-					Widgets::DialogChoice{ Tr("Close without saving"), []() { Queue([]() { Session()->ClosePanel(); }); }, true, false } });
+					Widgets::DialogChoice{ Tr("Close without saving"), [items]() {
+						 if (items) {
+							 ItemPanel::Discard();
+						 }
+						 Queue([]() { Session()->ClosePanel(); });
+					 }, true, false } });
 		}
 
 		void TrackRecent(const Preview::SessionSnapshot& a_snap)

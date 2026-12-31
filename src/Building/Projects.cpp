@@ -209,7 +209,9 @@ namespace Krypton::Building
 			}
 			copy.items = it->second.items;
 			copy.loose = it->second.loose;
-			copy.edits = it->second.edits;  // for an export; switched on, the ones another project holds stay there
+			copy.edits = it->second.edits;  // for an export; switched on, the ones another project holds wait
+			copy.heldEdits = it->second.heldEdits;
+			JoinHeld(copy, true);
 		}
 		std::map<std::string, std::string> newKey;  // rules of placed objects follow the copies
 		for (auto& p : copy.items) {
@@ -283,7 +285,12 @@ namespace Krypton::Building
 		}
 		WriteState();
 		SyncLoaded();
-		Core::QueueMainTask([]() { GetSingleton()->KeepEdits(); });  // after the changes TakeOut() has queued
+		Core::QueueMainTask([a_off]() {  // after the changes TakeOut() has queued
+			if (a_off) {
+				GetSingleton()->RaiseHeld();
+			}
+			GetSingleton()->KeepEdits();
+		});
 		logger::info("[Projects] '{}' switched {}.", a_name, a_off ? "off" : "on");
 		return {};
 	}
@@ -359,6 +366,9 @@ namespace Krypton::Building
 		WorldEdits::AvoidOwnSource(now, a_name);
 		set.edits = std::move(now);
 		set.loose = std::move(loose);
+		std::erase_if(set.heldEdits, [&](const WorldEdit& e) { return have.contains(Runtime::NormalizeSpecKey(e.refSpec)); });
+		JoinHeld(set, true);  // waited for another project all the time
+		set.heldRules.clear();  // RulesOf() has them
 		set.rules = std::move(rules);
 		set.off = set.out = true;
 		if (!WriteSetFile(a_name, set)) {
@@ -419,7 +429,13 @@ namespace Krypton::Building
 					keep(e.label.empty() ? e.refSpec : e.label, o != others.end() ? o->second : std::string{});
 				}
 			}
-			std::erase_if(*list, [&](const WorldEdit& e) { return others.contains(Runtime::NormalizeSpecKey(e.refSpec)); });
+			std::erase_if(*list, [&](const WorldEdit& e) {
+				const bool taken = others.contains(Runtime::NormalizeSpecKey(e.refSpec));
+				if (taken) {
+					set.heldEdits.push_back(e);
+				}
+				return taken;
+			});
 		}
 		const auto  lostEdits = before - set.edits.size() - set.loose.size();
 		std::size_t lostRules = 0;
@@ -433,6 +449,7 @@ namespace Krypton::Building
 					return false;
 				}
 				keep(RuleName(kv.first, kv.second), o->second);
+				set.heldRules[kv.first] = kv.second;
 				return true;
 			});
 		}
@@ -501,7 +518,9 @@ namespace Krypton::Building
 		std::vector<std::string> out;
 		std::scoped_lock         lk(mutex_);
 		for (const auto& [name, set] : sets_) {
-			for (const auto& [id, text] : set.rules) {
+			auto rules = set.rules;
+			rules.insert(set.heldRules.begin(), set.heldRules.end());
+			for (const auto& [id, text] : rules) {
 				if ((id.starts_with("clone|") || id.starts_with("item|")) && ProjectRules::AboutNewItem(id)) {
 					out.push_back(text);
 				}
@@ -515,7 +534,9 @@ namespace Krypton::Building
 		std::unordered_set<std::string> out;
 		std::scoped_lock                lk(mutex_);
 		for (const auto& [name, set] : sets_) {
-			for (const auto& [id, text] : set.rules) {
+			auto rules = set.rules;
+			rules.insert(set.heldRules.begin(), set.heldRules.end());
+			for (const auto& [id, text] : rules) {
 				if (!id.starts_with("model|")) {
 					continue;
 				}
@@ -689,7 +710,110 @@ namespace Krypton::Building
 				out[id] = r->dump();
 			}
 		}
+		std::scoped_lock lk(mutex_);
+		if (const auto it = sets_.find(a_name); it != sets_.end()) {
+			out.insert(it->second.heldRules.begin(), it->second.heldRules.end());
+		}
 		return out;
+	}
+
+	void PlacementStore::JoinHeld(SetData& a_set, bool a_whole)
+	{
+		std::vector<WorldEdit> rest;
+		for (auto& e : a_set.heldEdits) {
+			const auto same = [&](const WorldEdit& o) { return Runtime::NormalizeSpecKey(o.refSpec) == Runtime::NormalizeSpecKey(e.refSpec); };
+			if (std::ranges::any_of(a_set.edits, same) || std::ranges::any_of(a_set.loose, same)) {
+				continue;
+			}
+			const bool complete = !e.source.empty() && !e.cellSpec.empty();
+			(complete ? a_set.edits : a_whole ? a_set.loose : rest).push_back(std::move(e));
+		}
+		a_set.heldEdits = std::move(rest);
+	}
+
+	void PlacementStore::HoldForeign(const std::string& a_name, SetData& a_set) const
+	{
+		const auto others = EditsOfOthers(a_name);
+		std::erase_if(a_set.edits, [&](const WorldEdit& e) {
+			const bool taken = others.contains(Runtime::NormalizeSpecKey(e.refSpec));
+			if (taken) {
+				a_set.heldEdits.push_back(e);
+			}
+			return taken;
+		});
+		std::scoped_lock lk(mutex_);
+		for (const auto& [id, text] : a_set.rules) {
+			if (const auto o = ruleOwner_.find(id); o != ruleOwner_.end() && o->second != a_name) {
+				a_set.heldRules[id] = text;
+			}
+		}
+	}
+
+	void PlacementStore::RaiseHeld()
+	{
+		std::vector<std::string> names;
+		{
+			std::scoped_lock lk(mutex_);
+			for (const auto& [name, set] : sets_) {
+				if (!set.off && !set.lives && !(set.heldRules.empty() && set.heldEdits.empty())) {
+					names.push_back(name);
+				}
+			}
+		}
+		for (const auto& name : names) {
+			const auto others = EditsOfOthers(name);
+			SetData    set, back;
+			{
+				std::scoped_lock lk(mutex_);
+				set = sets_.at(name);
+				for (const auto& [id, text] : set.heldRules) {
+					if (!ruleOwner_.contains(id)) {
+						back.rules[id] = text;
+					}
+				}
+			}
+			std::erase_if(back.rules, [](const auto& kv) { return ProjectRules::Read(kv.first).has_value(); });
+			for (const auto& e : set.heldEdits) {
+				if (!others.contains(Runtime::NormalizeSpecKey(e.refSpec)) && !Runtime::TransformOverrideEngine::GetSingleton()->FindPersistentRecord(e.refSpec)) {
+					back.edits.push_back(e);
+				}
+			}
+			if (back.rules.empty() && back.edits.empty()) {
+				continue;
+			}
+			if (auto err = PutBack(back); !err.empty()) {
+				logger::error("[Projects] What '{}' had waiting could not be put in use: {}", name, err);
+				continue;
+			}
+			std::erase_if(set.heldRules, [&](const auto& kv) { return back.rules.contains(kv.first); });
+			std::erase_if(set.heldEdits, [&](const WorldEdit& e) { return std::ranges::contains(back.edits, e.refSpec, &WorldEdit::refSpec); });
+			set.edits.insert(set.edits.end(), back.edits.begin(), back.edits.end());
+			std::vector<std::string> own;
+			for (const auto& [id, text] : back.rules) {
+				if (!ProjectRules::Read(id)) {  // a plugin is missing: kept in the project's file
+					set.rules[id] = text;
+				} else if (ProjectRules::PlacedOf(id).empty()) {
+					own.push_back(id);
+				}
+			}
+			WriteSetFile(name, set);
+			{
+				std::scoped_lock lk(mutex_);
+				sets_[name] = set;
+				for (const auto& id : own) {
+					ruleOwner_[id] = name;
+				}
+				for (const auto& e : back.edits) {
+					claims_.erase(Runtime::NormalizeSpecKey(e.refSpec));  // PutBack() gave them to the project in use
+				}
+			}
+			WriteState();
+			RescanPlacedRules();
+			SyncLoaded();
+			ShowRules(back.rules);
+			logger::info("[Projects] '{}': {} rule(s) and {} change(s) of existing objects are in use now, no other project holds them any more.", name, back.rules.size(),
+				back.edits.size());
+		}
 	}
 
 	std::string PlacementStore::SetOfLocked(const std::string& a_id) const
@@ -1058,12 +1182,14 @@ namespace Krypton::Building
 			}
 			if (!set.lives) {
 				set.lives = true;
+				JoinHeld(set, false);
+				set.heldRules.clear();  // set.rules has them since the export
 				// The project's file first: from here on it is the only list of these changes.
 				if (!WriteSetFile(name, set)) {
 					continue;
 				}
 				std::scoped_lock lk(mutex_);
-				sets_[name].lives = true;
+				sets_[name] = set;
 				changed = true;
 			}
 			std::set<std::string> deleted;
@@ -1073,8 +1199,26 @@ namespace Krypton::Building
 				}
 			}
 			std::size_t handed = 0, rules = 0;
-			std::set<std::string> newer;
+			std::set<std::string> newer, foreign;  // foreign: in the common files for another project, whose they stay
+			{
+				std::scoped_lock lk(mutex_);
+				for (const auto& [other, s] : sets_) {
+					if (other != name && !s.off && !s.lives) {
+						for (const auto& e : s.edits) {
+							foreign.insert(Runtime::NormalizeSpecKey(e.refSpec));
+						}
+					}
+				}
+				for (const auto& [id, owner] : ruleOwner_) {
+					if (owner != name) {
+						foreign.insert(id);
+					}
+				}
+			}
 			for (const auto& e : set.edits) {
+				if (foreign.contains(Runtime::NormalizeSpecKey(e.refSpec))) {
+					continue;
+				}
 				// Moved again after the export and not saved in the project yet: that stays Krypton's.
 				if (const auto r = e.moved ? engine->FindPersistentRecord(e.refSpec) : std::nullopt; r && !SamePlace(e, *r)) {
 					newer.insert(Runtime::NormalizeSpecKey(e.refSpec));
@@ -1089,7 +1233,7 @@ namespace Krypton::Building
 				handed += done ? 1 : 0;
 			}
 			for (const auto& [id, text] : set.rules) {
-				if (ProjectRules::Read(id)) {  // unchanged since the export, or the project would be marked as changed
+				if (!foreign.contains(id) && ProjectRules::Read(id)) {  // unchanged since the export, or the project would be marked as changed
 					rules += ProjectRules::Drop(id) ? 1 : 0;
 				}
 			}
@@ -1275,6 +1419,7 @@ namespace Krypton::Building
 			}
 			set = it->second;
 		}
+		HoldForeign(a_name, set);
 		if (auto err = PutBack(set); !err.empty()) {
 			return err;
 		}
@@ -1285,9 +1430,9 @@ namespace Krypton::Building
 		}
 		{
 			std::scoped_lock lk(mutex_);
-			sets_[a_name].lives = sets_[a_name].off = sets_[a_name].out = false;
+			sets_[a_name] = set;
 			for (const auto& [id, text] : set.rules) {
-				if (ProjectRules::PlacedOf(id).empty()) {
+				if (ProjectRules::PlacedOf(id).empty() && !set.heldRules.contains(id)) {
 					ruleOwner_[id] = a_name;
 				}
 			}
@@ -1339,6 +1484,9 @@ namespace Krypton::Building
 		set.out = set.off && !set.lives;
 		for (auto& p : set.items) {
 			p.set = name;
+		}
+		if (!set.off && !set.lives) {
+			HoldForeign(name, set);
 		}
 		if (!WriteSetFile(name, set)) {
 			return kNoWrite;
@@ -1559,6 +1707,8 @@ namespace Krypton::Building
 			std::scoped_lock lk(mutex_);
 			set = sets_.at(a_req.project);
 		}
+		const auto waiting = set.heldEdits;
+		JoinHeld(set, false);  // the mod has all of the project
 		if (set.items.empty() && set.edits.empty() && rules.empty()) {
 			return "The project is empty: there is nothing to export.";
 		}
@@ -1726,6 +1876,8 @@ namespace Krypton::Building
 		if (set.mod != sets_.at(a_req.project).mod) {
 			set.lives = false;  // another mod, not seen loaded yet
 		}
+		std::erase_if(set.edits, [&](const WorldEdit& e) { return std::ranges::contains(waiting, e.refSpec, &WorldEdit::refSpec); });
+		set.heldEdits = waiting;  // here they go on waiting until the mod is in use
 		if (!WriteSetFile(a_req.project, set)) {
 			return kNoWrite;
 		}

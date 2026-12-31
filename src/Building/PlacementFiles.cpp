@@ -2,6 +2,7 @@
 #include "Building/PlacementStore.h"
 #include "Building/ProjectRules.h"
 #include "Core/DataPlace.h"
+#include "Core/MainTask.h"
 #include "Runtime/EffectCommon.h"
 #include "UI/Localization.h"
 #include "Utils/FormUtils.h"
@@ -233,7 +234,10 @@ namespace Krypton::Building
 				std::erase_if(gone.items, [&](const Placement& p) { return a_keep.objects.contains(p.id); });
 				std::erase_if(gone.edits, [&](const WorldEdit& e) { return a_keep.edits.contains(Runtime::NormalizeSpecKey(e.refSpec)); });
 				std::erase_if(gone.rules, [&](const auto& kv) { return a_keep.rules.contains(kv.first); });
-				if (!WriteSetFile(a_name, gone)) {
+				gone.heldRules.clear();  // RulesOf() has them
+				auto whole = gone;  // what waited for another project was never in the world: for the file alone
+				JoinHeld(whole, true);
+				if (!WriteSetFile(a_name, whole)) {
 					return "Could not write the file. See Krypton.log.";
 				}
 			}
@@ -280,7 +284,7 @@ namespace Krypton::Building
 					p.eslID = 0;
 				}
 			}
-			std::erase_if(ruleOwner_, [&](const auto& kv) { return a_keep.rules.contains(kv.first); });
+			std::erase_if(ruleOwner_, [&](const auto& kv) { return kv.second == a_name && a_keep.rules.contains(kv.first); });
 			// What another project holds too is that one's (this may be a copy, or the change went over to the other).
 			std::erase_if(gone.edits, [&](const WorldEdit& e) {
 				const auto key = Runtime::NormalizeSpecKey(e.refSpec);
@@ -318,6 +322,10 @@ namespace Krypton::Building
 		}
 		++revertCount_;  // undo steps of its objects would bring them back
 		WriteState();
+		Core::QueueMainTask([]() {
+			GetSingleton()->RaiseHeld();
+			GetSingleton()->KeepEdits();
+		});
 		if (!keptBack.rules.empty() || !keptBack.edits.empty()) {
 			RescanPlacedRules();
 			ShowRules(keptBack.rules);
@@ -344,6 +352,16 @@ namespace Krypton::Building
 			for (const auto& r : j->value("rules", nlohmann::json::array())) {
 				if (const auto id = ProjectRules::IdOf(r); !id.empty()) {
 					a_out.rules[id] = r.dump();
+				}
+			}
+			for (const auto& r : j->value("heldRules", nlohmann::json::array())) {
+				if (const auto id = ProjectRules::IdOf(r); !id.empty()) {
+					a_out.heldRules[id] = r.dump();
+				}
+			}
+			for (const auto& o : j->value("heldEdits", nlohmann::json::array())) {
+				if (auto e = WorldEdits::FromJson(o, true); e) {
+					a_out.heldEdits.push_back(std::move(*e));
 				}
 			}
 			a_out.nextID = std::max<std::uint32_t>(0x800, ReadHex(*j, "nextID", 0x800));
@@ -403,6 +421,12 @@ namespace Krypton::Building
 			for (const auto& [id, text] : a_set.rules) {
 				rules.push_back(nlohmann::json::parse(text));
 			}
+		}
+		for (const auto& [id, text] : a_set.heldRules) {
+			j["heldRules"].push_back(nlohmann::json::parse(text));
+		}
+		for (const auto& e : a_set.heldEdits) {
+			j["heldEdits"].push_back(WorldEdits::ToJson(e));
 		}
 		auto& objs = j["objects"] = nlohmann::json::array();
 		for (const auto& p : a_set.items) {

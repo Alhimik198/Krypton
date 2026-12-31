@@ -240,6 +240,7 @@ namespace Krypton::Building
 		void SettleExports();
 		// After it: what must stay hidden or moved whatever the save says about it.
 		void KeepEdits();
+		void RaiseHeld();  // main thread: a project went; what others have waiting for the same things comes into use
 		// A project that lives in its mod is shown by Krypton again.
 		std::string TakeBack(const std::string& a_name);
 		// Deleted projects are kept in Placements\_deleted.
@@ -302,10 +303,14 @@ namespace Krypton::Building
 			bool                   off{ false };
 			bool                   out{ false };  // off, and its rules and edits are here alone, not in the common files
 			std::vector<WorldEdit> loose;         // while out: unsaved changes of objects too far away to be saved whole
+			std::map<std::string, std::string> heldRules;  // while on: another project has these in use; ours wait here
+			std::vector<WorldEdit> heldEdits;
 			std::string            mod;               // exported to this mod
 			bool                   modStale{ false };  // changed since
 			bool                   lives{ false };     // its plugin has been seen loaded from the mod
 		};
+		void HoldForeign(const std::string& a_name, SetData& a_set) const;  // what another project has in use waits in a_set
+		static void JoinHeld(SetData& a_set, bool a_whole);  // and back; a_whole: incomplete edits go to loose, else they go on waiting
 
 		// PlacementFiles.cpp
 		bool ReadSetFile(const std::filesystem::path& a_path, SetData& a_out) const;

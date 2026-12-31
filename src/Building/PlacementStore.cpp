@@ -303,7 +303,7 @@ namespace Krypton::Building
 				});
 			}
 			out.push_back({ name, set.kind, set.items.size(), std::ranges::contains(active, PluginFileOf(name)),
-				std::ranges::contains(active, LegacyPluginOf(name)), set.nextID, set.edits.size() + set.loose.size(), rules, set.off, set.mod, set.modStale, set.lives, set.lives && !ModOnLocked(name) });
+				std::ranges::contains(active, LegacyPluginOf(name)), set.nextID, set.edits.size() + set.loose.size() + set.heldEdits.size(), rules + set.heldRules.size(), set.off, set.mod, set.modStale, set.lives, set.lives && !ModOnLocked(name) });
 		}
 		return out;
 	}
