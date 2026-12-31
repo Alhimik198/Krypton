@@ -198,7 +198,9 @@ namespace Krypton::Building
 		if (auto err = SaveItemsOf(a_from); !err.empty()) {
 			return err;
 		}
-		SetData copy;
+		SetData               copy;
+		std::set<std::string> mine;
+		bool                  live = false;
 		copy.rules = RulesOf(a_from);
 		copy.off = copy.out = true;  // both on would put everything twice in the world
 		{
@@ -211,8 +213,29 @@ namespace Krypton::Building
 			copy.loose = it->second.loose;
 			copy.edits = it->second.edits;  // for an export; switched on, the ones another project holds wait
 			copy.heldEdits = it->second.heldEdits;
-			JoinHeld(copy, true);
+			live = !it->second.off && !it->second.lives;
+			if (live) {
+				std::erase_if(copy.items, [&](const Placement& p) { return !std::ranges::contains(items_, p.id, &Placement::id); });
+				for (auto& p : copy.items) {
+					p = *std::ranges::find(items_, p.id, &Placement::id);  // where it stands now
+				}
+				for (const auto& e : copy.edits) {
+					mine.insert(Runtime::NormalizeSpecKey(e.refSpec));
+				}
+				for (const auto& [spec, project] : claims_) {
+					if (project == a_from) {
+						mine.insert(spec);
+					}
+				}
+			}
 		}
+		if (live) {  // as they are in the world: what was made since the project's file was written is claimed only
+			const auto  others = EditsOfOthers(a_from);
+			std::size_t skipped = 0;
+			copy.loose.clear();
+			copy.edits = WorldEdits::Collect(copy.edits, skipped, [&](const std::string& a_spec) { return mine.contains(a_spec) && !others.contains(a_spec); }, &copy.loose);
+		}
+		JoinHeld(copy, true);
 		std::map<std::string, std::string> newKey;  // rules of placed objects follow the copies
 		for (auto& p : copy.items) {
 			const auto old = FormUtils::ToLower(p.id);

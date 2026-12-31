@@ -1067,8 +1067,8 @@ namespace Krypton::UI::ItemPanel
 		std::string err;
 		std::string note;
 		const bool  ok = I::ItemForge::GetSingleton()->Save(err, &note);
-		Widgets::Notify(note);
 		Widgets::Notify(ok ? std::string{ Tr("Item changes saved.") } : TrF("Save failed: {}", err));
+		Widgets::Notify(note);  // last: the status line shows the newest one
 		return ok;
 	}
 
